@@ -24,6 +24,8 @@ type undoEntry struct {
 	notes        []string
 	routineID    string
 	blockID      string
+	savedDigest  string
+	projectPath  string
 }
 
 type paletteDragState struct {
@@ -104,6 +106,14 @@ type App struct {
 	versions          []ProjectVersion
 	versionRestoring  bool
 	routineFileFilter string
+
+	// Unsaved-change tracking and confirmation modal.
+	projectDirty  bool
+	savedDigest   string
+	unsavedOpen   bool
+	unsavedLabel  string
+	unsavedAction func()
+	forceClose    bool
 
 	// Export dialog / remembered export destination state.
 	exportOpen        bool
@@ -224,6 +234,7 @@ func newApp() *App {
 	a.syncEditors()
 	a.pendingFit = true
 	a.syncRememberedExportDir()
+	a.savedDigest = projectDigest(a.proj)
 	a.status = "示例工程「LED 闪烁」已载入：在画布上拖动代码块，或从左侧点击 / 拖入积木"
 	return a
 }
@@ -363,6 +374,8 @@ func (a *App) currentEntry() undoEntry {
 		notes:        append([]string{}, p.ImportNotes...),
 		routineID:    a.curRoutineID,
 		blockID:      a.selectedBlockID,
+		savedDigest:  a.savedDigest,
+		projectPath:  a.projectPath,
 	}
 }
 
@@ -376,6 +389,7 @@ func (a *App) recordUndo(e undoEntry) {
 
 func (a *App) pushUndo() {
 	a.recordUndo(a.currentEntry())
+	a.projectDirty = true
 }
 
 func (a *App) restoreEntry(e undoEntry) {
@@ -391,6 +405,9 @@ func (a *App) restoreEntry(e undoEntry) {
 	p.ImportedFrom = e.importedFrom
 	p.ImportNotes = e.notes
 	a.proj = p
+	a.projectPath = e.projectPath
+	a.savedDigest = e.savedDigest
+	a.syncDirtyFromBaseline()
 	a.curRoutineID = e.routineID
 	if p.RoutineByID(a.curRoutineID) == nil {
 		a.curRoutineID = p.MainRoutine
@@ -439,6 +456,7 @@ func (a *App) redoAction() {
 
 func (a *App) markEdit() {
 	a.symDirty = true
+	a.projectDirty = true
 	if !a.editSessionActive {
 		a.pushUndo()
 		a.editSessionActive = true
@@ -1133,14 +1151,24 @@ func (a *App) startImport() {
 		}
 		chosen := paths[0]
 		a.win.Update(func() {
+			a.dialogBusy = false
 			a.beginImport(chosen)
 		})
 	}()
 }
 
-// beginImport scans a folder on a background goroutine. The caller must have
-// set dialogBusy = true.
 func (a *App) beginImport(chosen string) {
+	chosen = strings.TrimSpace(chosen)
+	if chosen == "" {
+		return
+	}
+	a.guardUnsaved("导入工程文件夹（会替换当前工程）", func() {
+		a.startImportFolder(chosen)
+	})
+}
+
+func (a *App) startImportFolder(chosen string) {
+	a.dialogBusy = true
 	a.lastImportDir = chosen
 	a.busyText = "正在识别工程：" + filepath.Base(chosen) + " …"
 	a.status = "正在扫描源码并拆分函数…"
@@ -1161,6 +1189,7 @@ func (a *App) beginImport(chosen string) {
 			a.symDirty = true
 			a.proj = proj
 			a.projectPath = ""
+			a.markProjectUnsavedNew()
 			a.syncRememberedExportDir()
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
@@ -1169,8 +1198,8 @@ func (a *App) beginImport(chosen string) {
 			a.leftTab = 1
 			a.editSessionActive = false
 			a.syncEditors()
-			a.status = fmt.Sprintf("导入完成：保留 %d 个原工程文件，识别 %d 个函数 / %d 个子程序画布（芯片 %s）", report.FilesKept, report.Functions, report.Routines-1, report.Chip)
-			msg := fmt.Sprintf("已导入「%s」：%d 个源码文件，%d 个函数", filepath.Base(chosen), report.FilesKept, report.Functions)
+			a.status = fmt.Sprintf("导入完成：保留 %d 个原工程文件，识别 %d 个函数 / %d 个子程序画布（芯片 %s，尚未保存，Ctrl+S 保存）", report.FilesKept, report.Functions, report.Routines-1, report.Chip)
+			msg := fmt.Sprintf("已导入「%s」：%d 个源码文件，%d 个函数（新工程未保存，Ctrl+S 保存）", filepath.Base(chosen), report.FilesKept, report.Functions)
 			if len(report.Modules) > 0 {
 				msg += "，模块线索：" + strings.Join(report.Modules, "、")
 			}
@@ -1222,7 +1251,7 @@ func (a *App) runAILayout() {
 	}
 	prompt := strings.TrimSpace(a.aiPrompt)
 	if prompt == "" {
-		a.aiError = "请先描述想要的工程功能，例如：PA5 每秒翻转 LED，并用串口打印状态"
+		a.aiError = "请先描述想要的工程功能，例如：用 ESP8266 做一个每 2 秒翻转 LED 的工程"
 		return
 	}
 	cfg := NormalizeAIConfig(a.aiDraft)
@@ -1234,16 +1263,30 @@ func (a *App) runAILayout() {
 		a.aiError = "API Key 为空：请在下方填写自定义 API Key（支持任意 OpenAI 兼容接口）"
 		return
 	}
+	targetChip := ResolveAIChip(prompt, a.proj.Chip)
+	label := "AI 生成版图（会替换当前工程）"
+	if targetChip.Name != a.proj.Chip {
+		label = fmt.Sprintf("AI 生成版图（将切换芯片 %s → %s，并替换当前工程）", a.proj.Chip, targetChip.Name)
+	}
+	a.guardUnsaved(label, func() {
+		a.startAILayoutGeneration(prompt, cfg, targetChip)
+	})
+}
+
+func (a *App) startAILayoutGeneration(prompt string, cfg AIConfig, targetChip *ChipSpec) {
+	if a.aiGenerating || targetChip == nil {
+		return
+	}
 	a.aiGenID++
 	id := a.aiGenID
-	chip := a.proj.Chip
+	oldChip := a.proj.Chip
 	base := a.proj.DeepCopy()
 	a.aiGenerating = true
 	a.aiError = ""
 	a.aiSummary = ""
-	a.status = "正在请求 AI 生成版图…"
+	a.status = "正在请求 AI 生成版图（目标芯片 " + targetChip.Name + "）…"
 	go func() {
-		res, err := GenerateAILayout(context.Background(), cfg, chip, prompt, base)
+		res, err := GenerateAILayout(context.Background(), cfg, targetChip.Name, prompt, base)
 		if a.win == nil {
 			return
 		}
@@ -1260,6 +1303,9 @@ func (a *App) runAILayout() {
 			a.pushUndo()
 			a.symDirty = true
 			a.proj = res.Project
+			a.projectPath = ""
+			a.markProjectUnsavedNew()
+			a.syncRememberedExportDir()
 			a.curRoutineID = a.proj.MainRoutine
 			a.clearSelection()
 			a.pendingFit = true
@@ -1270,10 +1316,16 @@ func (a *App) runAILayout() {
 			a.aiSummary = res.Summary
 			a.aiOpen = false
 			a.status = res.Summary
+			if !strings.EqualFold(oldChip, a.proj.Chip) {
+				a.status = fmt.Sprintf("已切换芯片 %s → %s · ", oldChip, a.proj.Chip) + a.status
+			}
 			if res.Description != "" {
 				a.status += " · " + res.Description
 			}
-			toast := "AI 版图已应用到主画布（Ctrl+Z 可撤销）"
+			toast := fmt.Sprintf("AI 版图已应用（芯片 %s，新工程未保存，Ctrl+S 保存，Ctrl+Z 可撤销）", a.proj.Chip)
+			if !strings.EqualFold(oldChip, a.proj.Chip) {
+				toast = fmt.Sprintf("已从 %s 切换到 %s，", oldChip, a.proj.Chip) + toast
+			}
 			if len(res.Warnings) > 0 {
 				toast += fmt.Sprintf("，另有 %d 条提示", len(res.Warnings))
 			}

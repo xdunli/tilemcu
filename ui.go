@@ -97,6 +97,7 @@ func (a *App) view(c *ui.Context) {
 	a.versionDialog(c, p)
 	a.compileDialog(c, p)
 	a.exportDialog(c, p)
+	a.unsavedDialog(c, p)
 }
 
 // ---- Header ----
@@ -124,6 +125,9 @@ func (a *App) header(c *ui.Context, p palette) {
 				a.projectNameEdit = v
 			}
 		})
+		if a.projectDirty {
+			badge(c, p, "● 未保存", p.Warn, p.WarnSoft)
+		}
 
 		chipName := a.proj.Chip
 		chipSel := ui.Select(c, &chipName, ChipNames()).Width(168).FontSize(11.5).Label("目标芯片")
@@ -1210,6 +1214,13 @@ func (a *App) statusBar(c *ui.Context, p palette) {
 			msg = a.busyText
 		}
 		ui.Text(c, msg).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(msg)
+		if a.projectDirty {
+			ui.Text(c, "● 未保存 · Ctrl+S 保存").FontSize(10.5).Bold().TextColor(p.Warn).SingleLine().Tooltip("当前工程有尚未写入磁盘的修改，关闭或替换工程前会提醒保存")
+		} else if strings.TrimSpace(a.projectPath) != "" {
+			ui.Text(c, "已保存").FontSize(10.5).TextColor(p.Success).SingleLine().Tooltip(a.projectPath)
+		} else {
+			ui.Text(c, "示例工程").FontSize(10.5).TextColor(p.Text4).SingleLine().Tooltip("当前为内置示例工程；编辑后按 Ctrl+S 保存为 .tilemcu")
+		}
 		totalEdges := 0
 		for _, r := range a.proj.Routines {
 			totalEdges += len(r.Edges)

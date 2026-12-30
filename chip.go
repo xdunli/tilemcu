@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -34,6 +35,7 @@ var chipDB []*ChipSpec
 
 func init() {
 	chipDB = buildChips()
+	chipPromptAliases = buildChipPromptAliases()
 }
 
 func rangePort(port string, from, to int) []string {
@@ -342,6 +344,175 @@ func ChipByName(name string) *ChipSpec {
 		}
 	}
 	return nil
+}
+
+type chipPromptAlias struct {
+	key  string
+	name string
+}
+
+var chipPromptAliases []chipPromptAlias
+
+func normalizeChipToken(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func chipPromptTokens(s string) []string {
+	var out []string
+	var b strings.Builder
+	flush := func() {
+		if b.Len() > 0 {
+			out = append(out, b.String())
+			b.Reset()
+		}
+	}
+	for _, r := range strings.ToUpper(s) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+func buildChipPromptAliases() []chipPromptAlias {
+	byKey := map[string]string{}
+	add := func(key, name string) {
+		key = normalizeChipToken(key)
+		if key == "" || name == "" {
+			return
+		}
+		if _, exists := byKey[key]; !exists {
+			byKey[key] = name
+		}
+	}
+	// Exact chip names first so family aliases never shadow a real part number.
+	for _, c := range chipDB {
+		add(c.Name, c.Name)
+	}
+	for _, c := range chipDB {
+		add(c.Family, c.Name)
+		for _, part := range strings.FieldsFunc(c.Family, func(r rune) bool { return r == '/' || r == ',' }) {
+			add(part, c.Name)
+		}
+	}
+	// Common family and module aliases.
+	for key, name := range map[string]string{
+		"STM32":        DefaultChipName,
+		"STM32F103":    DefaultChipName,
+		"STM32F103C8":  DefaultChipName,
+		"BLUEPILL":     DefaultChipName,
+		"STM32F407":    "STM32F407VGT6",
+		"STM32F030":    "STM32F030F4P6",
+		"STM32G030":    "STM32G030F6P6",
+		"STM32L412":    "STM32L412C8TX",
+		"STM32H723":    "STM32H723VET6",
+		"ESP8266":      "ESP8266EX",
+		"ESP8266EX":    "ESP8266EX",
+		"ESP8266MOD":   "ESP8266EX",
+		"ESP12":        "ESP8266EX",
+		"ESP12E":       "ESP8266EX",
+		"ESP12F":       "ESP8266EX",
+		"NODEMCU":      "ESP8266EX",
+		"ESP32WROOM":   "ESP32",
+		"ESP32WROOM32": "ESP32",
+		"ESP32DEVKIT":  "ESP32",
+		"ESP32C3":      "ESP32-C3",
+		"ESP32S3":      "ESP32-S3",
+		"ESP32C6":      "ESP32-C6",
+		"ESP32C2":      "ESP32-C2",
+		"ESP32S2":      "ESP32-S2",
+		"GD32":         "GD32F103C8T6",
+		"GD32F103":     "GD32F103C8T6",
+		"GD32F303":     "GD32F303CCT6",
+		"GD32F407":     "GD32F407VET6",
+		"STC32":        "STC32G12K128",
+		"STC8":         "STC8051U",
+		"STC8051":      "STC8051U",
+		"PY32F030":     "PY32F030K18T",
+		"ASR":          "ASR6601",
+		"ASR6601":      "ASR6601",
+		"TL3238":       "TL3238E1",
+	} {
+		if ChipByName(name) != nil {
+			add(key, name)
+		}
+	}
+	out := make([]chipPromptAlias, 0, len(byKey))
+	for key, name := range byKey {
+		out = append(out, chipPromptAlias{key: key, name: name})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i].key) != len(out[j].key) {
+			return len(out[i].key) > len(out[j].key)
+		}
+		return out[i].key < out[j].key
+	})
+	return out
+}
+
+// DetectChipFromPrompt returns the MCU explicitly named in a natural-language
+// prompt (e.g. "做一个 ESP8266 的工程"), or nil if the prompt names no chip.
+func DetectChipFromPrompt(prompt string) *ChipSpec {
+	tokens := chipPromptTokens(prompt)
+	if len(tokens) == 0 {
+		return nil
+	}
+	bestKey := ""
+	bestName := ""
+	consider := func(cand string) {
+		if cand == "" || len(cand) <= len(bestKey) {
+			return
+		}
+		for _, al := range chipPromptAliases {
+			if al.key == cand {
+				bestKey, bestName = al.key, al.name
+				return
+			}
+		}
+	}
+	for _, tok := range tokens {
+		consider(tok)
+	}
+	for i := 0; i+1 < len(tokens); i++ {
+		consider(tokens[i] + tokens[i+1])
+	}
+	for i := 0; i+2 < len(tokens); i++ {
+		consider(tokens[i] + tokens[i+1] + tokens[i+2])
+	}
+	if bestName == "" {
+		compact := strings.Join(tokens, "")
+		for _, al := range chipPromptAliases {
+			if len(al.key) >= 5 && strings.Contains(compact, al.key) {
+				bestKey, bestName = al.key, al.name
+				break
+			}
+		}
+	}
+	if bestName == "" {
+		return nil
+	}
+	return ChipByName(bestName)
+}
+
+// ResolveAIChip chooses the chip for an AI layout request: an explicit chip
+// mentioned in the prompt wins, otherwise the current project chip is kept.
+func ResolveAIChip(prompt, currentChip string) *ChipSpec {
+	if c := DetectChipFromPrompt(prompt); c != nil {
+		return c
+	}
+	if c := ChipByName(currentChip); c != nil {
+		return c
+	}
+	return ChipByName(DefaultChipName)
 }
 
 func ChipNames() []string {

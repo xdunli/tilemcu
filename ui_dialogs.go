@@ -437,7 +437,7 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 		modalCard(panel, p, 800, 700)
 		panel.Children(func() {
 			dialogHeader(c, p, "AI 生成版图",
-				"用中文描述想要的工程功能，AI 返回积木与连线并自动排版。接口、API Key、模型都可自定义（任意 OpenAI 兼容 /v1/chat/completions 接口）。",
+				"用中文描述想要的工程功能，AI 返回积木与连线并自动排版。需求里写明芯片（如 ESP8266 / ESP32-S3 / STM32F407）会自动切换目标芯片；未写明则沿用当前工程芯片。",
 				func() { a.aiOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
@@ -448,6 +448,7 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
 						examples := []string{
 							"PA5 接 LED，每 500ms 翻转一次",
+							"用 ESP8266 做一个每 2 秒翻转 GPIO2 LED 的工程",
 							"PA0 采集 ADC，并通过 USART1 每秒打印电压值",
 							"用 Ra-01 LoRa 模块初始化并每 2 秒发送一次 hello",
 							"初始化 BU03 UWB 模块并循环测距，通过串口打印距离",
@@ -466,7 +467,22 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 							})
 						}
 					})
-					ui.Text(c, "目标芯片："+a.proj.Chip+"。生成成功后会替换当前工程主画布（可用 Ctrl+Z 撤销）；会尽量复用工程已有子程序。").FontSize(10.8).TextColor(p.Text3).Wrap()
+					ui.Text(c, "目标芯片："+a.proj.Chip+"。AI 会根据需求描述自动识别芯片并切换。").FontSize(10.8).TextColor(p.Text3).Wrap()
+					if detected := DetectChipFromPrompt(a.aiPrompt); detected != nil {
+						if detected.Name != a.proj.Chip {
+							ui.Text(c, "已识别需求芯片："+detected.Name+"（生成时会从 "+a.proj.Chip+" 切换为该芯片并新建未保存工程）").FontSize(10.8).Bold().TextColor(p.Accent).Wrap()
+						} else {
+							ui.Text(c, "已识别需求芯片："+detected.Name+"（与当前工程芯片一致）").FontSize(10.8).TextColor(p.Success).Wrap()
+						}
+					} else {
+						ui.Text(c, "未在需求中指定芯片时沿用当前工程芯片；例如写「做 ESP8266 的工程」会自动切换为 ESP8266EX。").FontSize(10.5).TextColor(p.Text3).Wrap()
+					}
+					ui.Text(c, "生成结果会作为新的未保存工程替换当前画布（Ctrl+Z 可撤销）；如果当前工程有未保存修改，点击生成时会先弹出保存确认。").FontSize(10.5).TextColor(p.Text3).Wrap()
+					if a.projectDirty {
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.WarnSoft).Border(1, alphaColor(p.Warn, 0.45)).Children(func() {
+							ui.Text(c, "当前工程有未保存修改：生成前会询问「保存并继续 / 不保存，继续 / 取消」。").FontSize(10.8).TextColor(p.Warn).Wrap()
+						})
+					}
 
 					// Custom API configuration.
 					ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {

@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen
+	return a.dialogBusy || a.unsavedOpen || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -23,6 +23,9 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	a.projectPath = path
 	if path != "" {
 		a.lastProjectDir = filepath.Dir(path)
+		a.markProjectSaved()
+	} else {
+		a.markProjectUnsavedNew()
 	}
 	a.syncRememberedExportDir()
 	main := p.Main()
@@ -46,11 +49,17 @@ func (a *App) newFromTemplate(t ProjectTemplate) {
 	if t.Build == nil {
 		return
 	}
+	a.guardUnsaved("从模板新建工程「"+t.Name+"」（会替换当前工程）", func() {
+		a.applyTemplate(t)
+	})
+}
+
+func (a *App) applyTemplate(t ProjectTemplate) {
 	p := t.Build()
 	a.pushUndo()
-	a.adoptProject(p, "", "已从模板新建工程：「"+t.Name+"」（芯片 "+p.Chip+"，Ctrl+S 保存为 .tilemcu）", 0)
+	a.adoptProject(p, "", "已从模板新建工程：「"+t.Name+"」（芯片 "+p.Chip+"，尚未保存，Ctrl+S 保存为 .tilemcu）", 0)
 	a.templateOpen = false
-	a.toast("已创建模板工程「" + t.Name + "」")
+	a.toast("已创建模板工程「" + t.Name + "」（未保存，Ctrl+S 保存）")
 }
 
 func (a *App) startTemplates() {
@@ -96,6 +105,7 @@ func (a *App) startOpenProject() {
 		}
 		chosen := paths[0]
 		a.win.Update(func() {
+			a.dialogBusy = false
 			a.beginOpenProject(chosen)
 		})
 	}()
@@ -105,6 +115,12 @@ func (a *App) beginOpenProject(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
+	a.guardUnsaved("打开其他工程（会替换当前工程）", func() {
+		a.loadProjectFile(path)
+	})
+}
+
+func (a *App) loadProjectFile(path string) {
 	a.dialogBusy = true
 	a.busyText = "正在打开工程：" + filepath.Base(path) + " …"
 	a.status = "正在读取 .tilemcu 工程文件…"
@@ -135,8 +151,14 @@ func (a *App) beginOpenProject(path string) {
 // ---- Save / Save As ----
 
 func (a *App) startSaveProject(saveAs bool) {
+	a.startSaveProjectThen(saveAs, nil)
+}
+
+func (a *App) startSaveProjectThen(saveAs bool, after func()) {
 	if !saveAs && a.projectPath != "" {
-		a.saveProjectTo(a.projectPath)
+		if a.saveProjectTo(a.projectPath) && after != nil {
+			after()
+		}
 		return
 	}
 	if a.dialogBusy {
@@ -171,7 +193,9 @@ func (a *App) startSaveProject(saveAs bool) {
 			if strings.TrimSpace(chosen) == "" {
 				return
 			}
-			a.saveProjectTo(EnsureTileMCUExtension(chosen))
+			if a.saveProjectTo(EnsureTileMCUExtension(chosen)) && after != nil {
+				after()
+			}
 		})
 	}()
 }
@@ -192,6 +216,7 @@ func (a *App) saveProjectTo(path string) bool {
 	}
 	a.projectPath = path
 	a.lastProjectDir = filepath.Dir(path)
+	a.markProjectSaved()
 	if !changed {
 		a.status = "工程内容未变化，已确认保存：" + path
 		a.toast("工程内容未变化")
@@ -268,6 +293,15 @@ func (a *App) restoreVersion(path string) {
 	if a.versionRestoring {
 		return
 	}
+	a.guardUnsaved("恢复历史版本（会替换当前画布）", func() {
+		a.startRestoreVersion(path)
+	})
+}
+
+func (a *App) startRestoreVersion(path string) {
+	if a.versionRestoring {
+		return
+	}
 	a.versionRestoring = true
 	go func() {
 		p, err := OpenProjectFile(path)
@@ -283,6 +317,7 @@ func (a *App) restoreVersion(path string) {
 			a.pushUndo()
 			label := filepath.Base(path)
 			a.adoptProject(p, a.projectPath, "已恢复版本「"+label+"」（尚未写入磁盘，按 Ctrl+S 保存）", -1)
+			a.markProjectUnsavedNew()
 			a.versionOpen = false
 			a.toast("已恢复版本「" + label + "」，按 Ctrl+S 保存生效")
 		})

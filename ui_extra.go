@@ -199,6 +199,7 @@ func (a *App) duplicateSelectedBlocks() {
 	}
 	if len(created) == 0 {
 		a.undo = a.undo[:len(a.undo)-1]
+		a.syncDirtyFromBaseline()
 		return
 	}
 	// Preserve edges between duplicated blocks.
@@ -512,12 +513,24 @@ func (a *App) startImportFile() {
 		}
 		chosen := paths[0]
 		a.win.Update(func() {
+			a.dialogBusy = false
 			a.beginImportFile(chosen)
 		})
 	}()
 }
 
 func (a *App) beginImportFile(chosen string) {
+	chosen = strings.TrimSpace(chosen)
+	if chosen == "" {
+		return
+	}
+	a.guardUnsaved("导入单个 C/H 文件（会替换当前工程）", func() {
+		a.startImportFileParse(chosen)
+	})
+}
+
+func (a *App) startImportFileParse(chosen string) {
+	a.dialogBusy = true
 	a.lastImportDir = filepath.Dir(chosen)
 	a.busyText = "正在解析源文件：" + filepath.Base(chosen) + " …"
 	a.status = "正在把单个源文件转换为可视化块…"
@@ -537,6 +550,7 @@ func (a *App) beginImportFile(chosen string) {
 			a.pushUndo()
 			a.proj = proj
 			a.projectPath = ""
+			a.markProjectUnsavedNew()
 			a.syncRememberedExportDir()
 			a.symDirty = true
 			a.curRoutineID = proj.MainRoutine
@@ -546,8 +560,8 @@ func (a *App) beginImportFile(chosen string) {
 			a.leftTab = 1
 			a.editSessionActive = false
 			a.syncEditors()
-			a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d", filepath.Base(chosen), report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
-			a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块", filepath.Base(chosen), report.Functions, report.PatternBlocks, report.FallbackBlocks))
+			a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d（尚未保存，Ctrl+S 保存）", filepath.Base(chosen), report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
+			a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块（未保存，Ctrl+S 保存）", filepath.Base(chosen), report.Functions, report.PatternBlocks, report.FallbackBlocks))
 		})
 	}()
 }

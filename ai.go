@@ -180,7 +180,7 @@ JSON schema:
 {"name":"snake_case_name","description":"一句话中文说明","chip":"%s","blocks":[{"type":"block.type","label":"中文短标签","params":{"key":"value"}}],"edges":[[fromIndex,toIndex,"fromPort","toPort"]]}
 
 规则：
-- 目标芯片固定为 %s（%s，封装 %s，%dKB Flash / %dKB RAM）。不要更换芯片。
+- 目标芯片为 %s（%s，封装 %s，%dKB Flash / %dKB RAM）。必须严格使用该芯片的引脚与外设，不要更换为其他芯片；JSON 的 "chip" 字段填写 "%s"。
 - 只能使用下面 BLOCK CATALOG 中的 type，不能发明新类型。
 - blocks 数量 1 到 14 个，按执行顺序排列；每个 block 的 params 必须覆盖关键参数并取合法值。
 - 引脚必须从该芯片可用引脚中选择：%s
@@ -197,11 +197,11 @@ JSON schema:
 - 需要内联原生 C 代码时可用 code.custom（单块）、code.global（全局变量区）、code.function（独立函数定义，params: signature/code/source）。
 - 普通块按顺序连线："out" -> "in"。UART 写寄存器/I2C/SPI 等参数要合理。
 - edges 使用 blocks 数组的 0-based 下标：[fromIndex, toIndex, fromPort, toPort]；fromPort 默认 "out"，toPort 默认 "in"。
-- 例：LED 闪烁 = gpio.init(PA5) -> flow.loop("1") -> [1,"body"] gpio.toggle(PA5) -> flow.delay(500)。
+- 例：LED 闪烁 = gpio.init(<引脚>) -> flow.loop("1") -> [1,"body"] gpio.toggle(<引脚>) -> flow.delay(500)。示例中的 <引脚> 必须替换为该芯片的合法引脚。
 - 不要输出与流程无关的说明；description 用用户语言简短描述。
 
 BLOCK CATALOG (type | label | category | params):
-%s`, chip.Name, chip.Name, chip.Core, chip.Package, chip.FlashKB, chip.RAMKB, pins,
+%s`, chip.Name, chip.Name, chip.Core, chip.Package, chip.FlashKB, chip.RAMKB, chip.Name, pins,
 		strings.Join(chip.UART, ", "), strings.Join(chip.I2C, ", "), strings.Join(chip.SPI, ", "),
 		strings.Join(chip.Timers, ", "), strings.Join(chip.ADC, ", "), modules, cat.String())
 	return []map[string]string{
@@ -401,6 +401,9 @@ func GenerateAILayout(ctx context.Context, cfg AIConfig, chipName string, prompt
 		return nil, errors.New("请先描述你想要的工程功能")
 	}
 	chip := ChipByName(chipName)
+	if detected := DetectChipFromPrompt(prompt); detected != nil {
+		chip = detected
+	}
 	if chip == nil {
 		if current != nil {
 			chip = ChipByName(current.Chip)
@@ -820,8 +823,13 @@ func parseAILayout(raw string, chip *ChipSpec, existing *Project) (*AILayoutResu
 
 	proj := NewProject(planName, chip.Name)
 	proj.Description = description
-	if existing != nil && strings.TrimSpace(existing.BusinessCode) != "" {
+	if existing != nil && strings.EqualFold(existing.Chip, chip.Name) && strings.TrimSpace(existing.BusinessCode) != "" {
 		proj.BusinessCode = existing.BusinessCode
+	}
+	if rc := strings.TrimSpace(firstAnyString(obj, "chip")); rc != "" {
+		if rcChip := ChipByName(rc); rcChip != nil && !strings.EqualFold(rcChip.Name, chip.Name) {
+			warnings = append(warnings, fmt.Sprintf("AI 返回的 chip 为 %s，与本次目标芯片 %s 不一致，已强制按目标芯片生成", rcChip.Name, chip.Name))
+		}
 	}
 	main := proj.Main()
 	created := make([]*Block, len(entries))

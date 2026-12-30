@@ -53,6 +53,18 @@ func main() {
 		if len(iconPNG) > 0 {
 			_ = app.win.SetIcon(iconPNG)
 		}
+		app.win.OnClose(func(e *mygo.CloseEvent) {
+			if app.forceClose || !app.projectDirty {
+				return
+			}
+			e.PreventDefault()
+			app.guardUnsaved("退出 TileMCU（未保存的修改将丢失）", func() {
+				app.forceClose = true
+				if app.win != nil {
+					app.win.Close()
+				}
+			})
+		})
 		app.win.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if len(e.Paths) == 0 {
 				return
@@ -68,7 +80,6 @@ func main() {
 					app.toast("已有导入 / 导出任务正在进行，请稍候")
 					return
 				}
-				app.dialogBusy = true
 				app.beginImport(p)
 			} else if isTileProjectFile(p) {
 				if app.dialogBusy {
@@ -81,7 +92,6 @@ func main() {
 					app.toast("已有任务正在进行，请稍候")
 					return
 				}
-				app.dialogBusy = true
 				app.beginImportFile(p)
 			} else {
 				app.lastImportDir = filepath.Dir(p)
@@ -95,12 +105,10 @@ func main() {
 			st, err := os.Stat(first)
 			if err == nil {
 				if st.IsDir() {
-					app.dialogBusy = true
 					app.beginImport(first)
 				} else if isTileProjectFile(first) {
 					app.beginOpenProject(first)
 				} else if isImportableSourceFile(first) {
-					app.dialogBusy = true
 					app.beginImportFile(first)
 				}
 			}
