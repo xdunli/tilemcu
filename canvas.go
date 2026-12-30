@@ -1,0 +1,738 @@
+package main
+
+import (
+	"math"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	blockWidth  float32 = 212
+	blockHeight float32 = 96
+)
+
+func portWorldPos(b *Block, def *BlockDef, output bool, portID string) (float32, float32, bool) {
+	if b == nil || def == nil {
+		return 0, 0, false
+	}
+	ports := def.Inputs
+	if output {
+		ports = def.Outputs
+	}
+	idx := -1
+	for i, p := range ports {
+		if p.ID == portID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return 0, 0, false
+	}
+	n := len(ports)
+	if n == 0 {
+		return 0, 0, false
+	}
+	var x, y float32
+	if output {
+		x = b.X + blockWidth
+	} else {
+		x = b.X
+	}
+	switch n {
+	case 1:
+		y = b.Y + blockHeight/2
+	case 2:
+		if idx == 0 {
+			y = b.Y + blockHeight*0.36
+		} else {
+			y = b.Y + blockHeight*0.68
+		}
+	case 3:
+		y = b.Y + blockHeight*float32(0.28+float32(idx)*0.22)
+	default:
+		y = b.Y + blockHeight*float32(idx+1)/float32(n+1)
+	}
+	return x, y, true
+}
+
+func (a *App) worldToScreen(wx, wy float32) (float32, float32) {
+	return a.panX + wx*a.zoom, a.panY + wy*a.zoom
+}
+
+func (a *App) screenToWorld(lx, ly float32) (float32, float32) {
+	return (lx - a.panX) / a.zoom, (ly - a.panY) / a.zoom
+}
+
+func hitBlockRect(b *Block, wx, wy float32) bool {
+	if b == nil {
+		return false
+	}
+	return wx >= b.X && wx <= b.X+blockWidth && wy >= b.Y && wy <= b.Y+blockHeight
+}
+
+func (a *App) hitBlockAt(r *Routine, wx, wy float32) *Block {
+	if r == nil {
+		return nil
+	}
+	for i := len(r.Blocks) - 1; i >= 0; i-- {
+		b := r.Blocks[i]
+		if hitBlockRect(b, wx, wy) {
+			return b
+		}
+	}
+	return nil
+}
+
+func (a *App) hitPortAt(r *Routine, wx, wy float32, output bool) (*Block, *BlockDef, string) {
+	if r == nil {
+		return nil, nil, ""
+	}
+	rad := float32(15) / a.zoom
+	if rad < 10 {
+		rad = 10
+	}
+	// Prefer the selected block's ports, then reverse draw order.
+	check := func(b *Block) (*Block, *BlockDef, string) {
+		def := BlockDefByType(b.Type)
+		if def == nil {
+			return nil, nil, ""
+		}
+		ports := def.Inputs
+		if output {
+			ports = def.Outputs
+		}
+		for _, p := range ports {
+			px, py, ok := portWorldPos(b, def, output, p.ID)
+			if !ok {
+				continue
+			}
+			dx, dy := wx-px, wy-py
+			if dx*dx+dy*dy <= rad*rad {
+				return b, def, p.ID
+			}
+		}
+		return nil, nil, ""
+	}
+	if sb := r.BlockByID(a.selectedBlockID); sb != nil {
+		if b, d, p := check(sb); b != nil {
+			return b, d, p
+		}
+	}
+	for i := len(r.Blocks) - 1; i >= 0; i-- {
+		if b, d, p := check(r.Blocks[i]); b != nil {
+			return b, d, p
+		}
+	}
+	return nil, nil, ""
+}
+
+func cubicPoint(p0x, p0y, c1x, c1y, c2x, c2y, p1x, p1y, t float32) (float32, float32) {
+	u := 1 - t
+	tt, uu := t*t, u*u
+	uuu, ttt := uu*u, tt*t
+	return uuu*p0x + 3*uu*t*c1x + 3*u*tt*c2x + ttt*p1x,
+		uuu*p0y + 3*uu*t*c1y + 3*u*tt*c2y + ttt*p1y
+}
+
+func edgeBezierPoints(x1, y1, x2, y2 float32) (c1x, c1y, c2x, c2y float32) {
+	dx := x2 - x1
+	if dx >= 0 {
+		// Forward edges: keep control points inside the gap so short links
+		// stay a smooth S-curve instead of looping back over themselves.
+		off := dx * 0.45
+		if off > 140 {
+			off = 140
+		}
+		return x1 + off, y1, x2 - off, y2
+	}
+	off := -dx*0.45 + 40
+	if off < 70 {
+		off = 70
+	}
+	if off > 180 {
+		off = 180
+	}
+	return x1 + off, y1, x2 - off, y2
+}
+
+func (a *App) hitEdgeAt(r *Routine, wx, wy float32) string {
+	if r == nil {
+		return ""
+	}
+	tol := float32(9) / a.zoom
+	if tol < 4 {
+		tol = 4
+	}
+	best := ""
+	bestDist := tol
+	for _, e := range r.Edges {
+		fb, tb := r.BlockByID(e.From), r.BlockByID(e.To)
+		if fb == nil || tb == nil {
+			continue
+		}
+		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
+		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
+		if !ok1 || !ok2 {
+			continue
+		}
+		c1x, c1y, c2x, c2y := edgeBezierPoints(fx, fy, tx, ty)
+		for i := 0; i <= 24; i++ {
+			t := float32(i) / 24
+			px, py := cubicPoint(fx, fy, c1x, c1y, c2x, c2y, tx, ty, t)
+			d := float32(math.Hypot(float64(wx-px), float64(wy-py)))
+			if d < bestDist {
+				bestDist = d
+				best = e.ID
+			}
+		}
+	}
+	return best
+}
+
+func fitRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "…"
+}
+
+func fitRunesWidth(s string, maxW, fontSize float32) string {
+	if approxTextWidth(s, fontSize) <= maxW {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && approxTextWidth(string(r)+"…", fontSize) > maxW {
+		r = r[:len(r)-1]
+	}
+	if len(r) == 0 {
+		return "…"
+	}
+	return string(r) + "…"
+}
+
+// approxTextWidth estimates rendered width: CJK glyphs are square, Latin and
+// digits about 0.58em, spaces/punctuation narrower. Good enough to keep card
+// titles and summaries from colliding with the type badge.
+func approxTextWidth(s string, fontSize float32) float32 {
+	var w float32
+	for _, r := range s {
+		switch {
+		case r == ' ':
+			w += 0.34
+		case r < 128:
+			w += 0.58
+		default:
+			w += 1.0
+		}
+	}
+	return w * fontSize
+}
+
+func mod32(x, m float32) float32 {
+	if m <= 0 {
+		return 0
+	}
+	v := float32(math.Mod(float64(x), float64(m)))
+	if v < 0 {
+		v += m
+	}
+	return v
+}
+
+// drawCanvas paints the entire block canvas using world→screen coordinates.
+func (a *App) drawCanvas(p *ui.Painter, r ui.Rect, pal palette) {
+	if r.W <= 1 || r.H <= 1 {
+		return
+	}
+	if r.W != a.canvasW || r.H != a.canvasH {
+		a.canvasW, a.canvasH = r.W, r.H
+	}
+	if a.pendingFit {
+		a.computeFit(r.W, r.H)
+	}
+	route := a.currentRoutine()
+	z := a.zoom
+	if z < 0.1 {
+		z = 0.1
+	}
+
+	// Background fill uses the window rect; everything else is drawn in local
+	// canvas coordinates translated to the element's window position.
+	p.Fill(r, pal.CanvasBg, 0)
+	p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
+		a.drawCanvasLocal(p, r.W, r.H, pal, route, z)
+	})
+}
+
+func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *Routine, z float32) {
+	// Grid.
+	stepWorld := float32(40)
+	step := stepWorld * z
+	for step < 20 {
+		stepWorld *= 2
+		step = stepWorld * z
+	}
+	gridCol := pal.CanvasGrid
+	startX := mod32(a.panX, step)
+	for x := startX; x < w; x += step {
+		p.Line(x, 0, x, h, 1, gridCol)
+	}
+	startY := mod32(a.panY, step)
+	for y := startY; y < h; y += step {
+		p.Line(0, y, w, y, 1, gridCol)
+	}
+
+	if route == nil {
+		return
+	}
+
+	// Edges (drawn beneath blocks).
+	for _, e := range route.Edges {
+		fb, tb := route.BlockByID(e.From), route.BlockByID(e.To)
+		if fb == nil || tb == nil {
+			continue
+		}
+		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
+		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
+		if !ok1 || !ok2 {
+			continue
+		}
+		x1, y1 := a.worldToScreen(fx, fy)
+		x2, y2 := a.worldToScreen(tx, ty)
+		c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, x2, y2)
+		col := pal.Edge
+		w := float32(2.2) * z
+		if w < 1.4 {
+			w = 1.4
+		}
+		if e.ID == a.selectedEdgeID {
+			col = pal.EdgeSelected
+			w = float32(3.2) * z
+			if w < 2.2 {
+				w = 2.2
+			}
+		}
+		if e.FromPort == "exit" || e.FromPort == "false" {
+			col = alphaColor(col, 0.72)
+		}
+		var path ui.Path
+		path.MoveTo(x1, y1)
+		path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
+		p.StrokePath(&path, w, col)
+		// Arrowhead at the target input.
+		aw := float32(9) * z
+		if aw < 5 {
+			aw = 5
+		}
+		ah := aw * 0.55
+		var head ui.Path
+		head.MoveTo(x2-1, y2)
+		head.LineTo(x2-aw, y2-ah)
+		head.LineTo(x2-aw, y2+ah)
+		head.Close()
+		p.FillPath(&head, col)
+	}
+
+	// Linking preview.
+	if a.linkFromID != "" {
+		fb := route.BlockByID(a.linkFromID)
+		if fb != nil {
+			sx, sy, ok := portWorldPos(fb, BlockDefByType(fb.Type), true, a.linkFromPort)
+			if ok {
+				x1, y1 := a.worldToScreen(sx, sy)
+				x2, y2 := a.worldToScreen(a.linkMouseX, a.linkMouseY)
+				c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, x2, y2)
+				var path ui.Path
+				path.MoveTo(x1, y1)
+				path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
+				path.Dash(0, 9*z+2, 6*z+1)
+				p.StrokePath(&path, 2.2*z, pal.Accent)
+				var dot ui.Path
+				dot.Circle(x2, y2, 4.5*z)
+				p.FillPath(&dot, pal.Accent)
+			}
+		}
+	}
+
+	// Blocks.
+	drawBlock := func(b *Block) {
+		def := BlockDefByType(b.Type)
+		if def == nil {
+			return
+		}
+		sx, sy := a.worldToScreen(b.X, b.Y)
+		sw, sh := blockWidth*z, blockHeight*z
+		if sx+sw < -40 || sy+sh < -40 || sx > w+40 || sy > h+40 {
+			return
+		}
+		selected := b.ID == a.selectedBlockID
+		radius := float32(11) * z
+		if radius < 4 {
+			radius = 4
+		}
+		card := ui.Rect{X: sx, Y: sy, W: sw, H: sh}
+		bg := pal.Surface2
+		if pal.Dark {
+			bg = ui.Hex("#141c26")
+		} else {
+			bg = pal.Surface
+		}
+		if selected {
+			bg = pal.Surface3
+		}
+		p.Fill(card, bg, radius)
+		borderCol := pal.BorderStrong
+		borderW := float32(1.2)
+		if selected {
+			borderCol = pal.Accent
+			borderW = 2
+		}
+		p.Stroke(card, borderCol, radius, borderW)
+
+		// Category accent strip on the left.
+		catCol := categoryColor(def.Category, pal)
+		stripW := float32(4.5) * z
+		if stripW < 2.5 {
+			stripW = 2.5
+		}
+		p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, catCol, stripW/2)
+
+		// Title.
+		title := BlockLabel(b, a.proj)
+		typeText := def.Name
+		if b.Type == "code.function" {
+			typeText = "导入函数"
+		}
+		titleSize := float32(14.5) * z
+		if titleSize < 7.5 {
+			titleSize = 7.5
+		}
+		typeSize := float32(10.2) * z
+		if typeSize < 6.5 {
+			typeSize = 6.5
+		}
+		typeW := approxTextWidth(typeText, typeSize)
+		showType := sw > 140*z && sw-30*z-typeW > 70*z
+		titleMaxW := sw - 27*z
+		if showType {
+			titleMaxW -= typeW + 9*z
+		}
+		title = fitRunesWidth(title, titleMaxW, titleSize)
+		p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
+
+		// Type / category label on the top right.
+		if showType {
+			p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
+		}
+
+		// Summary.
+		summary := BlockSummary(b, a.proj)
+		sumSize := float32(11.2) * z
+		if sumSize < 7 {
+			sumSize = 7
+		}
+		summary = fitRunesWidth(summary, sw-28*z, sumSize)
+		p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
+
+		// Footer hint: important params (pin / instance) or module badge.
+		footer := blockFooter(b)
+		if footer != "" {
+			fSize := float32(9.8) * z
+			if fSize >= 6.8 {
+				p.Text(sx+15*z, sy+sh-21*z, fitRunesWidth(footer, sw-28*z, fSize), fSize, pal.Text4)
+			}
+		}
+
+		// Ports.
+		drawPorts := func(output bool) {
+			ports := def.Inputs
+			if output {
+				ports = def.Outputs
+			}
+			for _, port := range ports {
+				px, py, ok := portWorldPos(b, def, output, port.ID)
+				if !ok {
+					continue
+				}
+				psx, psy := a.worldToScreen(px, py)
+				hot := false
+				if !output && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
+					hot = true
+				}
+				pr := float32(5.2) * z
+				if pr < 3 {
+					pr = 3
+				}
+				fill := pal.CanvasBg
+				stroke := pal.Edge
+				if selected {
+					stroke = pal.Accent
+				}
+				if hot {
+					fill = pal.Accent
+					stroke = pal.Accent
+					pr *= 1.35
+				}
+				var cpath ui.Path
+				cpath.Circle(psx, psy, pr)
+				p.FillPath(&cpath, fill)
+				p.StrokePath(&cpath, 1.8*z+0.4, stroke)
+				// Port labels for multi-port blocks.
+				label := port.Name
+				if len(ports) > 1 && label != "" {
+					fs := float32(8.8) * z
+					if fs >= 6 {
+						if output {
+							w := float32(len([]rune(label))) * fs * 0.95
+							p.Text(psx-w-10*z, psy-fs*0.55, label, fs, pal.Text3)
+						} else {
+							p.Text(psx+10*z, psy-fs*0.55, label, fs, pal.Text3)
+						}
+					}
+				}
+			}
+		}
+		drawPorts(false)
+		drawPorts(true)
+	}
+
+	for _, b := range route.Blocks {
+		if b.ID != a.selectedBlockID {
+			drawBlock(b)
+		}
+	}
+	if sb := route.BlockByID(a.selectedBlockID); sb != nil {
+		drawBlock(sb)
+	}
+
+	// Empty-state guidance.
+	if len(route.Blocks) == 0 {
+		cx := w / 2
+		cy := h / 2 - 40
+		box := ui.Rect{X: cx - 230, Y: cy - 64, W: 460, H: 190}
+		p.Fill(box, alphaColor(pal.Surface, 0.72), 16)
+		p.Stroke(box, pal.Border, 16, 1)
+		p.Text(cx-56, cy-40, "空画布", 20, pal.Text)
+		p.Text(cx-146, cy+4, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
+		p.Text(cx-170, cy+34, "或点击顶部「AI 版图」，用一句中文描述生成完整流程", 12.5, pal.Text2)
+		p.Text(cx-158, cy+64, "导入杂乱工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
+		p.Text(cx-118, cy+92, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移", 11, pal.Text3)
+	}
+
+	// Drop target hint while dragging a palette item over the canvas.
+	if a.paletteDrag != nil && a.paletteDrag.Moved {
+		hint := "松开鼠标，把「" + a.paletteDrag.Label + "」放到画布"
+		p.Fill(ui.Rect{X: 14, Y: 12, W: 300, H: 30}, pal.AccentSoft, 8)
+		p.Stroke(ui.Rect{X: 14, Y: 12, W: 300, H: 30}, pal.Accent, 8, 1)
+		p.Text(26, 20, hint, 11.5, pal.Accent)
+	}
+}
+
+func blockFooter(b *Block) string {
+	if b == nil {
+		return ""
+	}
+	switch b.Type {
+	case "module.init":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Interface == "SPI" {
+				return "CS " + b.Params["cs"] + " · IRQ " + b.Params["irq"] + " · SPI " + b.Params["spi"]
+			}
+			return m.Interface + " " + b.Params["uart"] + " · " + m.Frequency
+		}
+	case "module.send", "module.recv", "module.command", "uwb.range":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			return m.Name + " · " + m.CategoryName
+		}
+	case "gpio.init", "gpio.write", "gpio.toggle", "gpio.read":
+		return "引脚 " + b.Params["pin"]
+	case "uart.init", "uart.send", "uart.recv", "i2c.init", "i2c.write", "i2c.read", "spi.init", "spi.transfer":
+		return "实例 " + b.Params["instance"]
+	case "call.routine":
+		return "子程序调用"
+	case "code.function":
+		return b.Params["source"]
+	case "flow.loop", "flow.if":
+		return "条件: " + truncateText(b.Params["condition"], 22)
+	}
+	if def := BlockDefByType(b.Type); def != nil {
+		return def.Category
+	}
+	return ""
+}
+
+// canvasInput handles all canvas pointer / wheel / zoom gestures continuously.
+func (a *App) canvasInput(ev ui.InputEvent) bool {
+	route := a.currentRoutine()
+	if route == nil {
+		return false
+	}
+	wx, wy := a.screenToWorld(ev.X, ev.Y)
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button == 1 || ev.Button == 2 {
+			a.panning = true
+			a.panStartMX, a.panStartMY = ev.X, ev.Y
+			a.panStartPanX, a.panStartPanY = a.panX, a.panY
+			return true
+		}
+		if ev.Button != 0 {
+			return false
+		}
+		if b, _, port := a.hitPortAt(route, wx, wy, true); b != nil {
+			a.linkFromID = b.ID
+			a.linkFromPort = port
+			a.linkMouseX, a.linkMouseY = wx, wy
+			a.linkHoverID, a.linkHoverPort = "", ""
+			a.selectedEdgeID = ""
+			return true
+		}
+		if b := a.hitBlockAt(route, wx, wy); b != nil {
+			a.selectBlock(b.ID)
+			a.dragBlockID = b.ID
+			a.dragOffsetX = wx - b.X
+			a.dragOffsetY = wy - b.Y
+			a.dragStartMX, a.dragStartMY = ev.X, ev.Y
+			a.dragMoved = false
+			e := a.currentEntry()
+			a.dragUndo = &e
+			return true
+		}
+		if edgeID := a.hitEdgeAt(route, wx, wy); edgeID != "" {
+			a.selectEdge(edgeID)
+			return true
+		}
+		a.clearSelection()
+		a.panning = true
+		a.panStartMX, a.panStartMY = ev.X, ev.Y
+		a.panStartPanX, a.panStartPanY = a.panX, a.panY
+		return true
+	case ui.InputPointerMove:
+		if a.linkFromID != "" {
+			a.linkMouseX, a.linkMouseY = wx, wy
+			if b, _, port := a.hitPortAt(route, wx, wy, false); b != nil && b.ID != a.linkFromID {
+				a.linkHoverID, a.linkHoverPort = b.ID, port
+			} else {
+				a.linkHoverID, a.linkHoverPort = "", ""
+			}
+			return true
+		}
+		if a.dragBlockID != "" {
+			b := route.BlockByID(a.dragBlockID)
+			if b == nil {
+				a.dragBlockID = ""
+				return true
+			}
+			if !a.dragMoved {
+				dx, dy := ev.X-a.dragStartMX, ev.Y-a.dragStartMY
+				if dx*dx+dy*dy > 9 {
+					if a.dragUndo != nil {
+						a.recordUndo(*a.dragUndo)
+						a.dragUndo = nil
+					}
+					a.dragMoved = true
+					a.editSessionActive = false
+				}
+			}
+			if a.dragMoved {
+				nx := wx - a.dragOffsetX
+				ny := wy - a.dragOffsetY
+				if ev.Mods&ui.Alt == 0 {
+					nx = snapGrid(nx)
+					ny = snapGrid(ny)
+				}
+				if nx < -4000 {
+					nx = -4000
+				}
+				if ny < -4000 {
+					ny = -4000
+				}
+				b.X, b.Y = nx, ny
+				a.status = "移动代码块：" + BlockLabel(b, a.proj)
+			}
+			return true
+		}
+		if a.panning {
+			a.panX = a.panStartPanX + (ev.X - a.panStartMX)
+			a.panY = a.panStartPanY + (ev.Y - a.panStartMY)
+			return true
+		}
+	case ui.InputPointerUp:
+		if a.linkFromID != "" {
+			fromID, fromPort := a.linkFromID, a.linkFromPort
+			a.linkFromID, a.linkFromPort = "", ""
+			a.linkHoverID, a.linkHoverPort = "", ""
+			if ev.Canceled {
+				return true
+			}
+			if tb, _, toPort := a.hitPortAt(route, wx, wy, false); tb != nil && tb.ID != fromID {
+				fb := route.BlockByID(fromID)
+				duplicate := false
+				for _, e := range route.Edges {
+					if e.From == fromID && e.FromPort == fromPort && e.To == tb.ID && e.ToPort == toPort {
+						duplicate = true
+						break
+					}
+				}
+				if duplicate {
+					a.status = "这两个端口已经连接"
+					return true
+				}
+				a.pushUndo()
+				if edge := a.proj.AddEdge(route, fromID, fromPort, tb.ID, toPort); edge != nil {
+					if fb != nil {
+						a.status = "已连接：" + BlockLabel(fb, a.proj) + " → " + BlockLabel(tb, a.proj)
+					}
+					a.selectedEdgeID = edge.ID
+					a.selectedBlockID = ""
+					a.editSessionActive = false
+				} else {
+					a.undo = a.undo[:len(a.undo)-1]
+				}
+			}
+			return true
+		}
+		if a.dragBlockID != "" {
+			if a.dragMoved {
+				if b := route.BlockByID(a.dragBlockID); b != nil {
+					a.status = "已移动代码块：" + BlockLabel(b, a.proj)
+				}
+			}
+			a.dragBlockID = ""
+			a.dragMoved = false
+			a.dragUndo = nil
+			return true
+		}
+		if a.panning {
+			a.panning = false
+			return true
+		}
+	case ui.InputScroll:
+		if ev.Mods&(ui.Ctrl|ui.Super) != 0 {
+			factor := float32(math.Exp(float64(-ev.DY) * 0.0022))
+			a.zoomBy(factor, ev.X, ev.Y)
+			return true
+		}
+		if ev.Mods&ui.Shift != 0 && ev.DX == 0 {
+			a.panX -= ev.DY
+		} else {
+			a.panX -= ev.DX
+			a.panY -= ev.DY
+		}
+		return true
+	case ui.InputZoom:
+		if ev.Scale > 0.05 {
+			a.zoomBy(ev.Scale, ev.X, ev.Y)
+		}
+		return true
+	}
+	return false
+}
+
+var _ = strings.TrimSpace

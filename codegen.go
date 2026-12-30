@@ -1,0 +1,1142 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// GeneratedFile is one output file of the C code generator.
+type GeneratedFile struct {
+	Path    string
+	Content string
+}
+
+// GeneratedProject is the complete set of files produced from a Project.
+type GeneratedProject struct {
+	Files     []GeneratedFile
+	Warnings  []string
+	Routines  int
+	Blocks    int
+	Variables []string
+	UsedMods  []string
+}
+
+type funcDef struct {
+	ID        string
+	Signature string
+	Proto     string
+	Body      string
+	Source    string
+}
+
+type genCtx struct {
+	proj                *Project
+	files               []GeneratedFile
+	warnings            []string
+	warnSet             map[string]bool
+	vars                []string
+	varSet              map[string]bool
+	usedModules         map[string]bool
+	funcDefs            []funcDef
+	funcEmitted         map[string]bool
+	isrOrder            []string
+	isrBodies           map[string]string
+	reached             map[string]bool
+	routineNames        map[string]string
+	pendingRoutineProtos string
+	pendingFuncProtos    string
+	pendingISRProtos     string
+	pendingRoutineDefs   string
+	pendingFuncDefs      string
+	pendingISRDefs       string
+}
+
+func GenerateProject(p *Project) *GeneratedProject {
+	proj := p.DeepCopy()
+	proj.NormalizeForChip()
+	g := &genCtx{
+		proj:         proj,
+		warnSet:      map[string]bool{},
+		varSet:       map[string]bool{},
+		usedModules:  map[string]bool{},
+		funcEmitted:  map[string]bool{},
+		isrBodies:    map[string]string{},
+		reached:      map[string]bool{},
+		routineNames: map[string]string{},
+	}
+	g.collect()
+	mainSrc := g.generate()
+	files := g.files
+	files = append(files,
+		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: tileHalHeader},
+		GeneratedFile{Path: "Core/Inc/board_pins.h", Content: g.boardPinsHeader()},
+		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
+		GeneratedFile{Path: "Core/Src/main.c", Content: mainSrc},
+		GeneratedFile{Path: "Core/Src/blocks.c", Content: g.blocksSource()},
+		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: tilePlatformSource},
+		GeneratedFile{Path: "Makefile", Content: g.makefile()},
+		GeneratedFile{Path: "CMakeLists.txt", Content: g.cmakeLists()},
+		GeneratedFile{Path: "README.md", Content: g.readme()},
+	)
+	// Driver headers for every module used by any block.
+	for _, m := range ListModules() {
+		if g.usedModules[m.Name] {
+			files = append(files, GeneratedFile{Path: "drivers/" + ModuleHeaderFile(m), Content: ModuleDriverHeader(m)})
+			g.usedModules[m.Name] = true
+		}
+	}
+	GP := &GeneratedProject{
+		Files:     files,
+		Warnings:  g.warnings,
+		Routines:  len(proj.Routines),
+		Blocks:    proj.TotalBlocks(),
+		Variables: append([]string{}, g.vars...),
+	}
+	for _, m := range ListModules() {
+		if g.usedModules[m.Name] {
+			GP.UsedMods = append(GP.UsedMods, m.Name)
+		}
+	}
+	return GP
+}
+
+func (g *genCtx) warn(msg string) {
+	if msg == "" || g.warnSet[msg] {
+		return
+	}
+	g.warnSet[msg] = true
+	g.warnings = append(g.warnings, msg)
+}
+
+func (g *genCtx) addVar(raw string) string {
+	name := cVarName(raw)
+	if name != "" && !g.varSet[name] {
+		g.varSet[name] = true
+		g.vars = append(g.vars, name)
+	}
+	return name
+}
+
+var cKeywords = map[string]bool{
+	"auto": true, "break": true, "case": true, "char": true, "const": true, "continue": true,
+	"default": true, "do": true, "double": true, "else": true, "enum": true, "extern": true,
+	"float": true, "for": true, "goto": true, "if": true, "inline": true, "int": true,
+	"long": true, "register": true, "restrict": true, "return": true, "short": true,
+	"signed": true, "sizeof": true, "static": true, "struct": true, "switch": true,
+	"typedef": true, "union": true, "unsigned": true, "void": true, "volatile": true, "while": true,
+	"bool": true, "true": true, "false": true, "NULL": true,
+}
+
+func cVarName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		s = "value"
+	}
+	var b strings.Builder
+	for i, r := range s {
+		ok := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9' && i > 0)
+		if ok {
+			b.WriteRune(r)
+		} else if r == ' ' || r == '-' || r == '.' {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		out = "value"
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		out = "v_" + out
+	}
+	if cKeywords[out] {
+		out = "v_" + out
+	}
+	return out
+}
+
+func (g *genCtx) collect() {
+	for _, r := range g.proj.Routines {
+		for _, b := range r.Blocks {
+			switch b.Type {
+			case "flow.set", "flow.add":
+				if strings.TrimSpace(b.Params["variable"]) != "" {
+					g.addVar(b.Params["variable"])
+				}
+			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range":
+				g.addVar(b.Params["variable"])
+			}
+			if strings.HasPrefix(b.Type, "module.") || b.Type == "uwb.range" {
+				if m := ModuleByName(b.Params["module"]); m != nil {
+					g.usedModules[m.Name] = true
+				} else {
+					g.warn("无线模块参数无效：" + b.Params["module"])
+				}
+			}
+		}
+	}
+}
+
+func (g *genCtx) boardPinsHeader() string {
+	chip := ChipByName(g.proj.Chip)
+	if chip == nil {
+		chip = ChipByName(DefaultChipName)
+	}
+	led := chip.DefaultPinFor("led")
+	var b strings.Builder
+	b.WriteString("/* 板级引脚定义 - 由 TileMCU 根据芯片自动生成 */\n")
+	b.WriteString("#ifndef TILE_BOARD_PINS_H\n#define TILE_BOARD_PINS_H\n\n")
+	b.WriteString(fmt.Sprintf("#define TILE_CHIP_NAME %s\n", strconv.Quote(chip.Name)))
+	b.WriteString(fmt.Sprintf("#define TILE_CHIP_PACKAGE %s\n", strconv.Quote(chip.Package)))
+	b.WriteString(fmt.Sprintf("#define TILE_LED_PIN %s\n\n", strconv.Quote(led)))
+	b.WriteString(fmt.Sprintf("/* 可用引脚（%d 个 GPIO）：\n", len(chip.Pins)))
+	b.WriteString(pinListWrapped(chip.Pins, 96))
+	b.WriteString("*/\n\n#endif /* TILE_BOARD_PINS_H */\n")
+	return b.String()
+}
+
+func pinListWrapped(pins []string, width int) string {
+	var b strings.Builder
+	line := " * "
+	for _, p := range pins {
+		if len(line)+len(p)+2 > width {
+			b.WriteString(line + "\n")
+			line = " * "
+		}
+		line += p + " "
+	}
+	if strings.TrimSpace(line) != "*" {
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+var fnNameRe = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*$`)
+
+func functionNameFromSignature(sig string) string {
+	m := fnNameRe.FindStringSubmatch(strings.TrimSpace(sig))
+	if len(m) >= 2 {
+		return m[1]
+	}
+	return ""
+}
+
+func publicSignature(sig string) string {
+	s := strings.TrimSpace(sig)
+	for {
+		switch {
+		case strings.HasPrefix(s, "static "):
+			s = strings.TrimSpace(strings.TrimPrefix(s, "static "))
+		case strings.HasPrefix(s, "inline "):
+			s = strings.TrimSpace(strings.TrimPrefix(s, "inline "))
+		case strings.HasPrefix(s, "__weak "):
+			s = strings.TrimSpace(strings.TrimPrefix(s, "__weak "))
+		default:
+			return s
+		}
+	}
+}
+
+func isFunctionOnlyRoutine(r *Routine) bool {
+	if r == nil || len(r.Blocks) == 0 {
+		return false
+	}
+	for _, b := range r.Blocks {
+		if b.Type != "code.function" {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *genCtx) routineFuncName(r *Routine) string {
+	if n, ok := g.routineNames[r.ID]; ok {
+		return n
+	}
+	var name string
+	if isFunctionOnlyRoutine(r) {
+		name = functionNameFromSignature(r.Blocks[0].Params["signature"])
+		if name == "" {
+			name = cVarName("imported_" + r.ID)
+		}
+	} else {
+		id := sanitizeCIdent(r.ID)
+		if id == "" {
+			id = "routine"
+		}
+		name = "rtn_" + id
+	}
+	g.routineNames[r.ID] = name
+	return name
+}
+
+func (g *genCtx) routineCallName(id string) string {
+	r := g.proj.RoutineByID(id)
+	if r == nil {
+		return ""
+	}
+	return g.routineFuncName(r)
+}
+
+func indentLines(text string, indent int) string {
+	pad := strings.Repeat("    ", indent)
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	var b strings.Builder
+	for _, ln := range lines {
+		ln = strings.TrimRight(ln, "\r")
+		if strings.TrimSpace(ln) == "" {
+			b.WriteString("\n")
+		} else {
+			b.WriteString(pad + ln + "\n")
+		}
+	}
+	return b.String()
+}
+
+func trimStatementCode(code string) string {
+	lines := strings.Split(strings.ReplaceAll(code, "\r\n", "\n"), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t\r")
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+func cExpr(v string) string {
+	v = strings.TrimSpace(strings.ReplaceAll(v, "\r", ""))
+	for strings.HasSuffix(v, ";") {
+		v = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+	}
+	if v == "" {
+		return "0"
+	}
+	return v
+}
+
+func cStringLit(s string) string {
+	return strconv.QuoteToASCII(s)
+}
+
+func cIntValue(s string, def int) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return def
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return def
+}
+
+func cHexValue(s string, def int) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return def
+	}
+	if n, err := strconv.ParseInt(s, 0, 64); err == nil {
+		return int(n)
+	}
+	return def
+}
+
+func mapModeParam(v string) string {
+	switch v {
+	case "推挽输出":
+		return "TILE_GPIO_OUT_PP"
+	case "开漏输出":
+		return "TILE_GPIO_OUT_OD"
+	case "上拉输入":
+		return "TILE_GPIO_IN_PULLUP"
+	case "下拉输入":
+		return "TILE_GPIO_IN_PULLDOWN"
+	case "浮空输入":
+		return "TILE_GPIO_IN_FLOATING"
+	case "模拟输入":
+		return "TILE_GPIO_ANALOG"
+	}
+	return "TILE_GPIO_OUT_PP"
+}
+
+func mapEdgeParam(v string) string {
+	switch v {
+	case "下降沿":
+		return "TILE_EDGE_FALLING"
+	case "双边沿":
+		return "TILE_EDGE_BOTH"
+	}
+	return "TILE_EDGE_RISING"
+}
+
+func (g *genCtx) sortedOutEdges(r *Routine, from, port string) []Edge {
+	out := []Edge{}
+	for _, e := range r.Edges {
+		if e.From == from && e.FromPort == port {
+			out = append(out, e)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		bi, bj := r.BlockByID(out[i].To), r.BlockByID(out[j].To)
+		if bi == nil || bj == nil {
+			return out[i].ID < out[j].ID
+		}
+		if bi.Y != bj.Y {
+			return bi.Y < bj.Y
+		}
+		if bi.X != bj.X {
+			return bi.X < bj.X
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (g *genCtx) nextBlock(r *Routine, from, port string) string {
+	edges := g.sortedOutEdges(r, from, port)
+	if len(edges) == 0 {
+		return ""
+	}
+	if len(edges) > 1 && port == "out" {
+		g.warn(fmt.Sprintf("块 %s 的输出端口存在多条连线，生成时仅沿第一条继续；分支请使用“条件判断”块", from))
+	}
+	return edges[0].To
+}
+
+func (g *genCtx) emitFromEdge(r *Routine, from, port string, indent int, path map[string]bool) string {
+	target := g.nextBlock(r, from, port)
+	if target == "" {
+		return ""
+	}
+	return g.emitChain(r, target, indent, path)
+}
+
+func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[string]bool) string {
+	if blockID == "" {
+		return ""
+	}
+	if path[blockID] {
+		return strings.Repeat("    ", indent) + "/* 检测到循环连线，已停止展开 */\n"
+	}
+	b := r.BlockByID(blockID)
+	if b == nil {
+		return ""
+	}
+	path[blockID] = true
+	defer delete(path, blockID)
+	g.reached[blockID] = true
+	pad := strings.Repeat("    ", indent)
+	var out strings.Builder
+
+	switch b.Type {
+	case "flow.loop":
+		cond := cExpr(b.Params["condition"])
+		out.WriteString(pad + "while (" + cond + ") {\n")
+		body := g.emitFromEdge(r, b.ID, "body", indent+1, path)
+		if strings.TrimSpace(body) == "" {
+			out.WriteString(pad + "    /* 空循环体 */\n")
+		} else {
+			out.WriteString(body)
+		}
+		out.WriteString(pad + "}\n")
+		out.WriteString(g.emitFromEdge(r, b.ID, "exit", indent, path))
+		return out.String()
+	case "flow.if":
+		cond := cExpr(b.Params["condition"])
+		out.WriteString(pad + "if (" + cond + ") {\n")
+		tb := g.emitFromEdge(r, b.ID, "true", indent+1, path)
+		if strings.TrimSpace(tb) == "" {
+			out.WriteString(pad + "    /* 空分支 */\n")
+		} else {
+			out.WriteString(tb)
+		}
+		out.WriteString(pad + "} else {\n")
+		fb := g.emitFromEdge(r, b.ID, "false", indent+1, path)
+		if strings.TrimSpace(fb) == "" {
+			out.WriteString(pad + "    /* 空分支 */\n")
+		} else {
+			out.WriteString(fb)
+		}
+		out.WriteString(pad + "}\n")
+		return out.String()
+	case "flow.return":
+		out.WriteString(pad + "return " + cExpr(b.Params["value"]) + ";\n")
+		return out.String()
+	case "flow.delay":
+		ms := cIntValue(b.Params["ms"], 500)
+		if ms < 0 {
+			ms = 0
+		}
+		out.WriteString(fmt.Sprintf("%stile_delay_ms(%dU);\n", pad, ms))
+	case "flow.set":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(pad + v + " = " + cExpr(b.Params["value"]) + ";\n")
+	case "flow.add":
+		v := g.addVar(b.Params["variable"])
+		op := strings.TrimSpace(b.Params["op"])
+		if op != "+=" && op != "-=" && op != "*=" {
+			op = "+="
+		}
+		out.WriteString(pad + v + " " + op + " " + cExpr(b.Params["value"]) + ";\n")
+	case "call.routine":
+		target := b.Params["routine"]
+		name := g.routineCallName(target)
+		if name == "" {
+			g.warn("存在未选择目标子程序的“调用子程序”块")
+			out.WriteString(pad + "/* 调用子程序：未指定目标 */\n")
+		} else {
+			out.WriteString(pad + name + "();\n")
+		}
+	case "gpio.init":
+		out.WriteString(fmt.Sprintf("%stile_gpio_init(%s, %s);\n", pad, cStringLit(b.Params["pin"]), cStringLit(mapModeParam(b.Params["mode"]))))
+	case "gpio.write":
+		lv := 1
+		if b.Params["level"] == "低电平" {
+			lv = 0
+		}
+		out.WriteString(fmt.Sprintf("%stile_gpio_write(%s, %d);\n", pad, cStringLit(b.Params["pin"]), lv))
+	case "gpio.toggle":
+		out.WriteString(fmt.Sprintf("%stile_gpio_toggle(%s);\n", pad, cStringLit(b.Params["pin"])))
+	case "gpio.read":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_gpio_read(%s);\n", pad, v, cStringLit(b.Params["pin"])))
+	case "adc.read":
+		v := g.addVar(b.Params["variable"])
+		ch := cIntValue(b.Params["channel"], 0)
+		out.WriteString(fmt.Sprintf("%s%s = tile_adc_read(%s, %d);\n", pad, v, cStringLit(b.Params["instance"]), ch))
+	case "pwm.output":
+		freq := cIntValue(b.Params["frequency"], 1000)
+		duty := cIntValue(b.Params["duty"], 50)
+		out.WriteString(fmt.Sprintf("%stile_pwm_output(%s, %s, %s, %d, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"]), cStringLit(b.Params["pin"]), freq, duty))
+	case "exti.attach":
+		isrName := "isr_" + sanitizeCIdent(b.ID)
+		out.WriteString(fmt.Sprintf("%stile_exti_attach(%s, %s, %s);\n", pad,
+			cStringLit(b.Params["pin"]), cStringLit(mapEdgeParam(b.Params["edge"])), isrName))
+		isrBody := g.emitFromEdge(r, b.ID, "isr", 1, path)
+		if strings.TrimSpace(isrBody) == "" {
+			isrBody = "    /* 空中断处理 */\n"
+		}
+		if _, exists := g.isrBodies[isrName]; !exists {
+			g.isrOrder = append(g.isrOrder, isrName)
+		}
+		g.isrBodies[isrName] = isrBody
+	case "uart.init":
+		baud := cIntValue(b.Params["baud"], 115200)
+		out.WriteString(fmt.Sprintf("%stile_uart_init(%s, %d, %s, %s);\n", pad,
+			cStringLit(b.Params["instance"]), baud, cStringLit(b.Params["tx"]), cStringLit(b.Params["rx"])))
+	case "uart.send":
+		out.WriteString(fmt.Sprintf("%stile_uart_send(%s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["data"])))
+	case "uart.recv":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(pad + "{\n")
+		out.WriteString(pad + "    uint8_t rx_buf[64];\n")
+		out.WriteString(fmt.Sprintf("%s    %s = tile_uart_recv(%s, rx_buf, (int)sizeof(rx_buf));\n", pad, v, cStringLit(b.Params["instance"])))
+		out.WriteString(pad + "}\n")
+	case "i2c.init":
+		speed := cIntValue(b.Params["speed"], 100000)
+		out.WriteString(fmt.Sprintf("%stile_i2c_init(%s, %d, %s, %s);\n", pad,
+			cStringLit(b.Params["instance"]), speed, cStringLit(b.Params["scl"]), cStringLit(b.Params["sda"])))
+	case "i2c.write":
+		addr := cHexValue(b.Params["address"], 0x3C)
+		reg := cHexValue(b.Params["reg"], 0)
+		val := cHexValue(b.Params["value"], 0)
+		out.WriteString(fmt.Sprintf("%stile_i2c_write_reg(%s, 0x%02X, 0x%02X, 0x%02X);\n", pad, cStringLit(b.Params["instance"]), addr, reg, val))
+	case "i2c.read":
+		v := g.addVar(b.Params["variable"])
+		addr := cHexValue(b.Params["address"], 0x3C)
+		reg := cHexValue(b.Params["reg"], 0)
+		out.WriteString(fmt.Sprintf("%s%s = tile_i2c_read_reg(%s, 0x%02X, 0x%02X);\n", pad, v, cStringLit(b.Params["instance"]), addr, reg))
+	case "spi.init":
+		out.WriteString(fmt.Sprintf("%stile_spi_init(%s, %s, %s, %s, %s);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["sck"]), cStringLit(b.Params["mosi"]), cStringLit(b.Params["miso"]), cStringLit(b.Params["cs"])))
+	case "spi.transfer":
+		v := g.addVar(b.Params["variable"])
+		bv := cHexValue(b.Params["tx_byte"], 0)
+		out.WriteString(fmt.Sprintf("%s%s = (int)tile_spi_transfer(%s, 0x%02X);\n", pad, v, cStringLit(b.Params["instance"]), bv&0xff))
+	case "module.init":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			prefix := ModulePrefix(*m)
+			if m.Interface == "SPI" {
+				out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
+					cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(b.Params["rst_n"])))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_Init(%s);\n", pad, prefix, cStringLit(b.Params["uart"])))
+			}
+		} else {
+			g.warn("无线模块初始化块引用了未知模块")
+			out.WriteString(pad + "/* 未知无线模块 */\n")
+		}
+	case "module.send":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s_SendText(%s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["data"])))
+		}
+	case "module.recv":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["variable"])
+			out.WriteString(pad + "{\n")
+			out.WriteString(pad + "    uint8_t rx_buf[64];\n")
+			out.WriteString(fmt.Sprintf("%s    %s = %s_Receive(rx_buf, (int)sizeof(rx_buf));\n", pad, v, ModulePrefix(*m)))
+			out.WriteString(pad + "}\n")
+		}
+	case "module.command":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s_Command(%s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["command"])))
+		}
+	case "uwb.range":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["variable"])
+			out.WriteString(fmt.Sprintf("%s%s = %s_Range();\n", pad, v, ModulePrefix(*m)))
+		}
+	case "code.custom", "code.raw":
+		code := trimStatementCode(b.Params["code"])
+		if strings.TrimSpace(code) != "" {
+			out.WriteString(indentLines(code, indent))
+		}
+	case "code.function":
+		// Function bodies are emitted at file scope in blocks.c.
+		g.registerFunction(b)
+	default:
+		g.warn("跳过未知块类型：" + b.Type)
+		out.WriteString(pad + "/* 未知块类型：" + b.Type + " */\n")
+	}
+	// Continue along the default output port (if present).
+	if def := BlockDefByType(b.Type); def != nil && hasPort(def, true, "out") {
+		out.WriteString(g.emitFromEdge(r, b.ID, "out", indent, path))
+	}
+	return out.String()
+}
+
+func (g *genCtx) registerFunction(b *Block) {
+	if g.funcEmitted[b.ID] {
+		return
+	}
+	g.funcEmitted[b.ID] = true
+	sig := publicSignature(b.Params["signature"])
+	if sig == "" {
+		sig = "void " + cVarName("imported_"+b.ID) + "(void)"
+	}
+	if functionNameFromSignature(sig) == "" {
+		g.warn("函数定义块缺少合法函数名：" + b.Params["signature"])
+	}
+	g.funcDefs = append(g.funcDefs, funcDef{
+		ID:        b.ID,
+		Signature: sig,
+		Proto:     sig + ";",
+		Body:      trimStatementCode(b.Params["code"]),
+		Source:    b.Params["source"],
+	})
+}
+
+func (g *genCtx) emitRoutineBody(r *Routine) string {
+	incoming := map[string]int{}
+	for _, e := range r.Edges {
+		incoming[e.To]++
+	}
+	roots := []*Block{}
+	for _, b := range r.Blocks {
+		if b.Type == "code.function" {
+			g.registerFunction(b)
+			continue
+		}
+		if incoming[b.ID] == 0 {
+			roots = append(roots, b)
+		}
+	}
+	// Any import target only reachable through exti "isr" edges should not be
+	// treated as a root; exclude blocks whose only incoming edges are non-flow.
+	isISRTarget := map[string]bool{}
+	for _, e := range r.Edges {
+		if e.FromPort == "isr" {
+			isISRTarget[e.To] = true
+		}
+	}
+	filtered := roots[:0]
+	for _, b := range roots {
+		if !isISRTarget[b.ID] {
+			filtered = append(filtered, b)
+		}
+	}
+	roots = filtered
+	sort.SliceStable(roots, func(i, j int) bool {
+		if roots[i].Y != roots[j].Y {
+			return roots[i].Y < roots[j].Y
+		}
+		if roots[i].X != roots[j].X {
+			return roots[i].X < roots[j].X
+		}
+		return roots[i].ID < roots[j].ID
+	})
+	var b strings.Builder
+	path := map[string]bool{}
+	hasMainCode := false
+	for _, root := range roots {
+		chunk := g.emitChain(r, root.ID, 1, path)
+		if strings.TrimSpace(chunk) != "" {
+			b.WriteString(chunk)
+			hasMainCode = true
+		}
+	}
+	// Emit blocks that are not reachable from any root (cycles / disconnected by
+	// non-flow edges) so no user code silently disappears.
+	for _, blk := range r.Blocks {
+		if blk.Type == "code.function" || g.reached[blk.ID] || isISRTarget[blk.ID] {
+			continue
+		}
+		chunk := g.emitChain(r, blk.ID, 1, path)
+		if strings.TrimSpace(chunk) != "" {
+			b.WriteString(chunk)
+			hasMainCode = true
+		}
+	}
+	if !hasMainCode && len(r.Blocks) == 0 {
+		return ""
+	}
+	return b.String()
+}
+
+func (g *genCtx) generate() string {
+	main := g.proj.Main()
+	mainBody := g.emitRoutineBody(main)
+
+	var routineProtos strings.Builder
+	var routineDefs strings.Builder
+	for _, r := range g.proj.Routines {
+		if r.ID == main.ID {
+			continue
+		}
+		if isFunctionOnlyRoutine(r) {
+			// Definitions/prototypes come from registerFunction below; nothing
+			// more to emit for this routine.
+			continue
+		}
+		fn := g.routineFuncName(r)
+		routineProtos.WriteString("int " + fn + "(void);\n")
+		body := g.emitRoutineBody(r)
+		var fb strings.Builder
+		fb.WriteString("/* 子程序：" + r.Name + " */\n")
+		fb.WriteString("int " + fn + "(void)\n{\n")
+		if strings.TrimSpace(body) == "" {
+			fb.WriteString("    /* 空子程序 */\n")
+		} else {
+			fb.WriteString(body)
+		}
+		fb.WriteString("    return 0;\n}\n\n")
+		routineDefs.WriteString(fb.String())
+	}
+	// Also register function blocks in main or mixed routines that were not
+	// reached by emitRoutineBody.
+	for _, r := range g.proj.Routines {
+		for _, b := range r.Blocks {
+			if b.Type == "code.function" {
+				g.registerFunction(b)
+			}
+		}
+	}
+
+	// Prototypes / defs for imported functions.
+	var funcProtos strings.Builder
+	var funcDefs strings.Builder
+	for _, fd := range g.funcDefs {
+		funcProtos.WriteString(fd.Proto + "\n")
+		funcDefs.WriteString("/* 导入函数")
+		if fd.Source != "" {
+			funcDefs.WriteString("，来源：" + strings.ReplaceAll(fd.Source, "*/", "* /"))
+		}
+		funcDefs.WriteString(" */\n")
+		funcDefs.WriteString(fd.Signature + "\n{\n")
+		if strings.TrimSpace(fd.Body) != "" {
+			funcDefs.WriteString(indentLines(fd.Body, 1))
+		}
+		funcDefs.WriteString("}\n\n")
+	}
+	// ISR functions append to blocks.c defs and prototypes.
+	var isrProtos strings.Builder
+	var isrDefs strings.Builder
+	for _, name := range g.isrOrder {
+		isrProtos.WriteString("void " + name + "(void);\n")
+		isrDefs.WriteString("/* 外部中断服务函数 */\nvoid " + name + "(void)\n{\n")
+		isrDefs.WriteString(g.isrBodies[name])
+		isrDefs.WriteString("}\n\n")
+	}
+
+	// Save pieces in ctx for blocksHeader/blocksSource files.
+	g.pendingRoutineProtos = routineProtos.String()
+	g.pendingFuncProtos = funcProtos.String()
+	g.pendingISRProtos = isrProtos.String()
+	g.pendingRoutineDefs = routineDefs.String()
+	g.pendingFuncDefs = funcDefs.String()
+	g.pendingISRDefs = isrDefs.String()
+
+	var mainSrc strings.Builder
+	mainSrc.WriteString("/*\n * Generated by TileMCU native code generator.\n")
+	mainSrc.WriteString(" * Project: " + g.proj.Name + "\n")
+	mainSrc.WriteString(" * Chip:    " + g.proj.Chip + "\n")
+	mainSrc.WriteString(" * 说明：本工程可脱离厂商 SDK 直接构建运行（tile_platform.c 为可替换的平台层）。\n")
+	mainSrc.WriteString(" */\n")
+	mainSrc.WriteString("#include \"tile_hal.h\"\n")
+	mainSrc.WriteString("#include \"board_pins.h\"\n")
+	mainSrc.WriteString("#include \"blocks.h\"\n\n")
+	mainSrc.WriteString("/* ===== 用户业务代码（文件作用域，可在软件「业务代码」页编辑） ===== */\n")
+	if strings.TrimSpace(g.proj.BusinessCode) == "" {
+		mainSrc.WriteString("/* 暂无业务代码 */\n")
+	} else {
+		mainSrc.WriteString(trimStatementCode(g.proj.BusinessCode) + "\n")
+	}
+	mainSrc.WriteString("/* ===== 用户业务代码结束 ===== */\n\n")
+	mainSrc.WriteString("int main(void)\n{\n")
+	mainSrc.WriteString("    tile_platform_init();\n")
+	if strings.TrimSpace(mainBody) == "" {
+		mainSrc.WriteString("    /* 主程序暂无代码块：请从左侧拖入代码块 */\n")
+	} else {
+		mainSrc.WriteString(mainBody)
+	}
+	mainSrc.WriteString("    return 0;\n}\n")
+
+	if len(main.Blocks) == 0 {
+		g.warn("主程序画布为空，当前只生成平台初始化框架")
+	}
+	return mainSrc.String()
+}
+
+// pending file sections filled by generate and consumed by blocksHeader/Source.
+func (g *genCtx) blocksHeader() string {
+	var b strings.Builder
+	b.WriteString("/* 自动生成的函数与变量声明 - TileMCU */\n")
+	b.WriteString("#ifndef TILE_BLOCKS_H\n#define TILE_BLOCKS_H\n\n")
+	b.WriteString("#include <stdint.h>\n")
+	b.WriteString("#include \"tile_hal.h\"\n")
+	for _, m := range ListModules() {
+		if g.usedModules[m.Name] {
+			b.WriteString("#include \"" + ModuleHeaderFile(m) + "\"\n")
+		}
+	}
+	b.WriteString("\n/* 流程变量 */\n")
+	if len(g.vars) == 0 {
+		b.WriteString("/* （无） */\n")
+	} else {
+		for _, v := range g.vars {
+			b.WriteString("extern int " + v + ";\n")
+		}
+	}
+	b.WriteString("\n/* 子程序 */\n")
+	if strings.TrimSpace(g.pendingRoutineProtos) == "" {
+		b.WriteString("/* （无） */\n")
+	} else {
+		b.WriteString(g.pendingRoutineProtos)
+	}
+	b.WriteString("\n/* 自定义 / 导入函数 */\n")
+	if strings.TrimSpace(g.pendingFuncProtos) == "" {
+		b.WriteString("/* （无） */\n")
+	} else {
+		b.WriteString(g.pendingFuncProtos)
+	}
+	b.WriteString("\n/* 中断服务函数 */\n")
+	if strings.TrimSpace(g.pendingISRProtos) == "" {
+		b.WriteString("/* （无） */\n")
+	} else {
+		b.WriteString(g.pendingISRProtos)
+	}
+	b.WriteString("\n#endif /* TILE_BLOCKS_H */\n")
+	return b.String()
+}
+
+func (g *genCtx) blocksSource() string {
+	var b strings.Builder
+	b.WriteString("/* 自动生成的流程函数、变量与子程序 - TileMCU */\n")
+	b.WriteString("#include \"blocks.h\"\n\n")
+	b.WriteString("/* 流程变量定义 */\n")
+	if len(g.vars) == 0 {
+		b.WriteString("/* （无流程变量） */\n")
+	} else {
+		for _, v := range g.vars {
+			b.WriteString("int " + v + " = 0;\n")
+		}
+	}
+	b.WriteString("\n")
+	if strings.TrimSpace(g.pendingFuncDefs) != "" {
+		b.WriteString(g.pendingFuncDefs)
+	}
+	if strings.TrimSpace(g.pendingRoutineDefs) != "" {
+		b.WriteString(g.pendingRoutineDefs)
+	}
+	if strings.TrimSpace(g.pendingISRDefs) != "" {
+		b.WriteString(g.pendingISRDefs)
+	}
+	if strings.TrimSpace(g.pendingFuncDefs) == "" && strings.TrimSpace(g.pendingRoutineDefs) == "" && strings.TrimSpace(g.pendingISRDefs) == "" {
+		b.WriteString("/* 暂无子程序与函数定义 */\n")
+	}
+	return b.String()
+}
+
+func (g *genCtx) makefile() string {
+	src := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Src/tile_platform.c"}
+	imported := g.proj.ImportedFrom != "" || len(g.proj.ImportedFiles) > 0 || len(g.proj.ImportedBin) > 0
+	if !imported && len(g.proj.ExtraSources) > 0 {
+		extras := []string{}
+		for rel := range g.proj.ExtraSources {
+			low := strings.ToLower(rel)
+			if strings.HasSuffix(low, ".c") && !strings.HasPrefix(low, "core/") {
+				extras = append(extras, rel)
+			}
+		}
+		sort.Strings(extras)
+		src = append(src, extras...)
+	}
+	return fmt.Sprintf(`# TileMCU generated project (host build)
+CC ?= gcc
+CFLAGS ?= -std=c11 -Wall -Wextra -ICore/Inc -Idrivers -Iextra
+SRC := %s
+
+.PHONY: all run clean
+all: build/tilemcu_sim
+
+build/tilemcu_sim: $(SRC) $(wildcard Core/Inc/*.h drivers/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ $(SRC)
+
+run: build/tilemcu_sim
+	./build/tilemcu_sim
+
+clean:
+	rm -rf build
+`, strings.Join(src, " "))
+}
+
+func (g *genCtx) cmakeLists() string {
+	return `cmake_minimum_required(VERSION 3.16)
+project(tilemcu_generated C)
+set(CMAKE_C_STANDARD 11)
+add_executable(tilemcu_sim
+    Core/Src/main.c
+    Core/Src/blocks.c
+    Core/Src/tile_platform.c)
+target_include_directories(tilemcu_sim PRIVATE Core/Inc drivers)
+target_compile_options(tilemcu_sim PRIVATE -Wall -Wextra)
+`
+}
+
+func (g *genCtx) readme() string {
+	chip := ChipByName(g.proj.Chip)
+	name := g.proj.Chip
+	core := ""
+	if chip != nil {
+		name = chip.Name + " (" + chip.Package + ")"
+		core = chip.Core
+	}
+	var b strings.Builder
+	b.WriteString("# " + g.proj.Name + "\n\n")
+	b.WriteString("由 TileMCU 原生界面生成的嵌入式工程。\n\n")
+	b.WriteString("- 目标芯片：" + name + "\n")
+	if core != "" {
+		b.WriteString("- 内核：" + core + "\n")
+	}
+	b.WriteString(fmt.Sprintf("- 子程序数：%d，代码块：%d，流程变量：%d\n", len(g.proj.Routines), g.proj.TotalBlocks(), len(g.vars)))
+	if len(g.files) > 0 {
+		// no-op; used modules listed below
+	}
+	mods := []string{}
+	for _, m := range ListModules() {
+		if g.usedModules[m.Name] {
+			mods = append(mods, m.Name+"("+m.CategoryName+"/"+m.Interface+")")
+		}
+	}
+	if len(mods) > 0 {
+		b.WriteString("- 使用的 Ai-Thinker 模块：" + strings.Join(mods, "、") + "\n")
+	}
+	b.WriteString("\n## 目录结构\n\n")
+	b.WriteString("- `Core/Inc/tile_hal.h`：平台抽象层接口（GPIO / UART / I2C / SPI / ADC / PWM / EXTI）\n")
+	b.WriteString("- `Core/Src/tile_platform.c`：主机仿真平台层，直接用 gcc 编译运行即可看到外设调用日志\n")
+	b.WriteString("- `Core/Src/main.c`：主程序（含“用户业务代码”区）\n")
+	b.WriteString("- `Core/Src/blocks.c` / `Core/Inc/blocks.h`：流程子程序、变量、中断处理函数\n")
+	b.WriteString("- `drivers/*.h`：Ai-Thinker 模块驱动头（默认给出可编译桩实现，指向 `D:\\Ai-Thinker-*-Driver` 对应官方工程替换即可）\n\n")
+	b.WriteString("## 构建与运行（主机仿真）\n\n")
+	b.WriteString("```bash\nmake run\n# 或\ngcc -std=c11 -Wall -Wextra -ICore/Inc -Idrivers Core/Src/main.c Core/Src/blocks.c Core/Src/tile_platform.c -o tilemcu_sim\n```\n\n")
+	b.WriteString("## 烧录到真实 MCU\n\n")
+	b.WriteString("1. 在目标工程中保留 `Core/Inc/tile_hal.h`、`Core/Src/main.c`、`Core/Src/blocks.c`、`Core/Inc/blocks.h`、`drivers/*.h`。\n")
+	b.WriteString("2. 用目标芯片 SDK（STM32 HAL/LL、ESP-IDF、ASR SDK、Telink SDK、STC 头文件等）实现 `tile_platform.c` 中的 `tile_*` 函数，或直接写一个适配文件替换它。\n")
+	b.WriteString("3. 将 Ai-Thinker 官方驱动文件加入工程，并替换 `drivers/*.h` 的桩函数实现。\n")
+	b.WriteString("4. 按目标构建系统（Keil / CMake / Makefile）加入上述源文件即可，工程不依赖缺失的 `Drivers/STM32F1xx_HAL_Driver` 路径。\n")
+	return b.String()
+}
+
+const tileHalHeader = `/* TileMCU 平台抽象层（Portable HAL）
+ * 主机仿真实现见 tile_platform.c；移植到真实 MCU 时替换同名函数即可。
+ */
+#ifndef TILE_HAL_H
+#define TILE_HAL_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#define TILE_GPIO_OUT_PP      "TILE_GPIO_OUT_PP"
+#define TILE_GPIO_OUT_OD      "TILE_GPIO_OUT_OD"
+#define TILE_GPIO_IN_PULLUP   "TILE_GPIO_IN_PULLUP"
+#define TILE_GPIO_IN_PULLDOWN "TILE_GPIO_IN_PULLDOWN"
+#define TILE_GPIO_IN_FLOATING "TILE_GPIO_IN_FLOATING"
+#define TILE_GPIO_ANALOG      "TILE_GPIO_ANALOG"
+
+#define TILE_EDGE_RISING  "TILE_EDGE_RISING"
+#define TILE_EDGE_FALLING "TILE_EDGE_FALLING"
+#define TILE_EDGE_BOTH    "TILE_EDGE_BOTH"
+
+void tile_platform_init(void);
+void tile_trace(const char *msg);
+void tile_delay_ms(unsigned ms);
+
+void tile_gpio_init(const char *pin, const char *mode);
+void tile_gpio_write(const char *pin, int level);
+void tile_gpio_toggle(const char *pin);
+int  tile_gpio_read(const char *pin);
+void tile_exti_attach(const char *pin, const char *edge, void (*handler)(void));
+
+int  tile_adc_read(const char *instance, int channel);
+void tile_pwm_output(const char *timer, const char *channel, const char *pin, int hz, int duty);
+
+void tile_uart_init(const char *instance, int baud, const char *tx, const char *rx);
+void tile_uart_send(const char *instance, const char *text);
+int  tile_uart_recv(const char *instance, uint8_t *buf, int max_len);
+
+void tile_i2c_init(const char *instance, int speed, const char *scl, const char *sda);
+void tile_i2c_write_reg(const char *instance, int addr, int reg, int value);
+int  tile_i2c_read_reg(const char *instance, int addr, int reg);
+
+void tile_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs);
+uint8_t tile_spi_transfer(const char *instance, uint8_t value);
+
+#endif /* TILE_HAL_H */
+`
+
+const tilePlatformSource = `/* TileMCU 主机仿真平台层
+ * 在 PC 上运行时打印全部外设调用；移植到 MCU 时用真实 SDK 替换实现。
+ */
+#include "tile_hal.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    char pin[16];
+    int level;
+} tile_sim_pin_t;
+
+static tile_sim_pin_t g_pins[32];
+static int g_pin_count = 0;
+
+static tile_sim_pin_t *sim_pin(const char *pin, int create)
+{
+    const char *name = pin ? pin : "?";
+    for (int i = 0; i < g_pin_count; ++i) {
+        if (strcmp(g_pins[i].pin, name) == 0) return &g_pins[i];
+    }
+    if (!create || g_pin_count >= 32) return NULL;
+    strncpy(g_pins[g_pin_count].pin, name, sizeof(g_pins[g_pin_count].pin) - 1);
+    g_pins[g_pin_count].pin[sizeof(g_pins[g_pin_count].pin) - 1] = '\0';
+    g_pins[g_pin_count].level = 0;
+    return &g_pins[g_pin_count++];
+}
+
+void tile_trace(const char *msg)
+{
+    printf("[tile] %s\n", msg ? msg : "");
+}
+
+void tile_platform_init(void)
+{
+    tile_trace("platform init (host simulation)");
+}
+
+void tile_delay_ms(unsigned ms)
+{
+    (void)ms;
+}
+
+void tile_gpio_init(const char *pin, const char *mode)
+{
+    sim_pin(pin, 1);
+    printf("[gpio] init %s as %s\n", pin, mode);
+}
+
+void tile_gpio_write(const char *pin, int level)
+{
+    tile_sim_pin_t *p = sim_pin(pin, 1);
+    if (p) p->level = level ? 1 : 0;
+    printf("[gpio] write %s = %d\n", pin, level ? 1 : 0);
+}
+
+void tile_gpio_toggle(const char *pin)
+{
+    tile_sim_pin_t *p = sim_pin(pin, 1);
+    int level = 0;
+    if (p) {
+        p->level = p->level ? 0 : 1;
+        level = p->level;
+    }
+    printf("[gpio] toggle %s -> %d\n", pin, level);
+}
+
+int tile_gpio_read(const char *pin)
+{
+    tile_sim_pin_t *p = sim_pin(pin, 1);
+    return p ? p->level : 0;
+}
+
+void tile_exti_attach(const char *pin, const char *edge, void (*handler)(void))
+{
+    (void)handler;
+    printf("[exti] attach %s on %s\n", pin, edge);
+}
+
+int tile_adc_read(const char *instance, int channel)
+{
+    printf("[adc] %s channel %d\n", instance, channel);
+    return 0;
+}
+
+void tile_pwm_output(const char *timer, const char *channel, const char *pin, int hz, int duty)
+{
+    printf("[pwm] %s %s pin=%s %dHz duty=%d%%\n", timer, channel, pin, hz, duty);
+}
+
+void tile_uart_init(const char *instance, int baud, const char *tx, const char *rx)
+{
+    printf("[uart] init %s %d bps tx=%s rx=%s\n", instance, baud, tx, rx);
+}
+
+void tile_uart_send(const char *instance, const char *text)
+{
+    printf("[uart] %s send: %s\n", instance, text ? text : "");
+}
+
+int tile_uart_recv(const char *instance, uint8_t *buf, int max_len)
+{
+    (void)buf; (void)max_len;
+    printf("[uart] %s recv (no data)\n", instance);
+    return 0;
+}
+
+void tile_i2c_init(const char *instance, int speed, const char *scl, const char *sda)
+{
+    printf("[i2c] init %s %d Hz scl=%s sda=%s\n", instance, speed, scl, sda);
+}
+
+void tile_i2c_write_reg(const char *instance, int addr, int reg, int value)
+{
+    printf("[i2c] %s write 0x%02X reg 0x%02X = 0x%02X\n", instance, addr, reg, value);
+}
+
+int tile_i2c_read_reg(const char *instance, int addr, int reg)
+{
+    printf("[i2c] %s read 0x%02X reg 0x%02X\n", instance, addr, reg);
+    return 0;
+}
+
+void tile_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs)
+{
+    printf("[spi] init %s sck=%s mosi=%s miso=%s cs=%s\n", instance, sck, mosi, miso, cs);
+}
+
+uint8_t tile_spi_transfer(const char *instance, uint8_t value)
+{
+    printf("[spi] %s transfer 0x%02X\n", instance, value);
+    return 0;
+}
+`

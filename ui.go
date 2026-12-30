@@ -1,0 +1,1197 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) currentPalette() palette {
+	if a.themeDark {
+		return darkPalette()
+	}
+	return lightPalette()
+}
+
+func (a *App) view(c *ui.Context) {
+	p := a.currentPalette()
+	c.SetTheme(p.uiTheme())
+	c.SetMenuPresentation(ui.PopoverMenus)
+
+	if a.pendingToast != "" {
+		msg := a.pendingToast
+		a.pendingToast = ""
+		c.Toast(msg)
+	}
+
+	// Global shortcuts.
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Cmd, ui.KeyY) {
+		a.redoAction()
+	} else if c.Shortcut(ui.Cmd, ui.KeyZ) {
+		a.undoAction()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen {
+		a.startImport()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen {
+		a.startExport()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.aiOpen && !a.guideOpen && !a.pinoutOpen && !a.sourceOpen {
+		a.openAIModal()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyS) && a.sourceOpen && !a.sourceReadOnly {
+		a.saveSourceFile()
+	}
+
+	root := ui.Column(c).Fill().Background(p.Bg).Font(uiFont).FontSize(13).TextColor(p.Text)
+	root.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if d := a.paletteDrag; d != nil && d.Moved {
+			label := fitRunes(d.Label, 18)
+			w := float32(len([]rune(label)))*12.5 + 34
+			dr := ui.Rect{X: d.WinX + 14, Y: d.WinY + 12, W: w, H: 34}
+			pt.Shadow(dr, 8, 0, 6, 16, 0, ui.RGBA(0, 0, 0, 0.32))
+			pt.Fill(dr, p.Accent, 8)
+			pt.Text(dr.X+14, dr.Y+8, label, 12, ui.Hex("#ffffff"))
+		}
+	})
+	root.Children(func() {
+		a.header(c, p)
+		if a.busyText != "" {
+			ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, 14).Gap(8).AlignItems(ui.Center).Background(p.AccentSoft).Children(func() {
+				ui.Box(c).Width(7).Height(7).Radius(4).Background(p.Accent)
+				ui.Text(c, a.busyText).FontSize(11.5).TextColor(p.Accent).SingleLine().Grow(1)
+				ui.Text(c, "请稍候…").FontSize(11).TextColor(p.Text3).SingleLine()
+			})
+		}
+		// Body: left palette / center workspace / right inspector.
+		ui.Row(c).Grow(1).FillWidth().Children(func() {
+			a.leftSidebar(c, p)
+			ui.Box(c).Width(1).FillHeight().Background(p.Border)
+			a.centerArea(c, p)
+			ui.Box(c).Width(1).FillHeight().Background(p.Border)
+			a.rightPanel(c, p)
+		})
+		a.statusBar(c, p)
+	})
+
+	a.pinoutDialog(c, p)
+	a.aiDialog(c, p)
+	a.sourceDialog(c, p)
+	a.guideDialog(c, p)
+}
+
+// ---- Header ----
+
+func (a *App) header(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().Height(50).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface).Children(func() {
+		ui.Box(c).Width(28).Height(28).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
+		})
+		ui.Column(c).Gap(0).Shrink(0).Children(func() {
+			ui.Text(c, "TileMCU").FontSize(14).Bold().TextColor(p.Text).SingleLine()
+			ui.Text(c, "原生可视化开发 · 上手指南").FontSize(9.5).TextColor(p.Text3).SingleLine()
+		})
+
+		nameInput := ui.TextInput(c, &a.projectNameEdit).Width(190).FontSize(12).Label("工程名称")
+		nameInput.OnChange(func() {
+			v := strings.TrimSpace(a.projectNameEdit)
+			if v == "" {
+				a.projectNameEdit = a.proj.Name
+				return
+			}
+			if v != a.proj.Name {
+				a.markEdit()
+				a.proj.Name = v
+				a.projectNameEdit = v
+			}
+		})
+
+		chipName := a.proj.Chip
+		chipSel := ui.Select(c, &chipName, ChipNames()).Width(168).FontSize(11.5).Label("目标芯片")
+		if chipSel.Changed() {
+			a.applyChipChange(chipName)
+		}
+
+		ui.Box(c).Grow(1)
+
+		undoBtn := ui.Button(c, "撤销").Padding(5, 8).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("撤销上一步（Ctrl+Z）")
+		if len(a.undo) == 0 {
+			undoBtn = undoBtn.Disabled(true)
+		}
+		if undoBtn.Clicked() {
+			a.undoAction()
+		}
+		redoBtn := ui.Button(c, "重做").Padding(5, 8).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("重做（Ctrl+Shift+Z）")
+		if len(a.redo) == 0 {
+			redoBtn = redoBtn.Disabled(true)
+		}
+		if redoBtn.Clicked() {
+			a.redoAction()
+		}
+
+		imp := ui.Button(c, "导入工程").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导入杂乱 C / Keil 工程或 TileMCU 工程（Ctrl+O）")
+		if imp.Clicked() && !a.dialogBusy {
+			a.startImport()
+		}
+		exp := ui.Button(c, "导出工程").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导出完整可编译 C 工程，保留原工程源码（Ctrl+E）")
+		if exp.Clicked() && !a.dialogBusy {
+			a.startExport()
+		}
+		aiBtn := ui.PrimaryButton(c, "AI 版图").Padding(6, 11).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
+		if aiBtn.Clicked() {
+			a.openAIModal()
+		}
+		pinBtn := ui.Button(c, "引脚图").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看芯片引脚图、占用情况并一键修复冲突")
+		if pinBtn.Clicked() {
+			a.openPinout("")
+		}
+		guideBtn := ui.Button(c, "上手指南").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看软件使用指南")
+		if guideBtn.Clicked() {
+			a.guideOpen = true
+		}
+		themeLabel := "浅色"
+		if !a.themeDark {
+			themeLabel = "深色"
+		}
+		themeBtn := ui.Button(c, themeLabel).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("切换深色 / 浅色主题")
+		if themeBtn.Clicked() {
+			a.themeDark = !a.themeDark
+		}
+	})
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+}
+
+// ---- Left sidebar ----
+
+func (a *App) leftSidebar(c *ui.Context, p palette) {
+	srcCount := len(a.allSourcePaths())
+	ui.Column(c).Width(284).FillHeight().Shrink(0).Background(p.Surface).Padding(10).Gap(8).Children(func() {
+		ui.Segmented(c, &a.leftTab,
+			"积木",
+			fmt.Sprintf("子程序 %d", len(a.proj.Routines)),
+			fmt.Sprintf("源码 %d", srcCount),
+		).FillWidth().FontSize(11.5)
+
+		switch a.leftTab {
+		case 0:
+			a.paletteTab(c, p)
+		case 1:
+			a.routinesTab(c, p)
+		default:
+			a.sourcesTab(c, p)
+		}
+	})
+}
+
+func (a *App) paletteTab(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().Height(32).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		ui.TextInput(c, &a.paletteSearch).Grow(1).FontSize(12).Label("搜索积木").Placeholder("搜索积木 / 无线模块…")
+		if a.paletteSearch != "" {
+			clear := ui.Button(c, "×").Padding(2, 6).Radius(5).FontSize(12).Cursor(ui.CursorPointer).Tooltip("清空搜索")
+			if clear.Clicked() {
+				a.paletteSearch = ""
+			}
+		}
+	})
+	query := strings.ToLower(strings.TrimSpace(a.paletteSearch))
+	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		col := ui.Column(c).FillWidth().Gap(4).Padding(0, 2, 12, 2)
+		col.Children(func() {
+			if query != "" {
+				shown := 0
+				for _, def := range blockDefs {
+					if def.Hidden {
+						continue
+					}
+					hay := strings.ToLower(def.Name + " " + def.Type + " " + def.Category + " " + def.Description)
+					if !strings.Contains(hay, query) {
+						continue
+					}
+					a.paletteItem(c, p, def.Type, "", def.Name, def.Category+" · "+def.Description, def.Category)
+					shown++
+				}
+				for _, m := range ListModules() {
+					hay := strings.ToLower(m.Name + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir)
+					if !strings.Contains(hay, query) {
+						continue
+					}
+					a.paletteModuleItem(c, p, m)
+					shown++
+				}
+				if shown == 0 {
+					ui.Text(c, "没有匹配的积木或模块。试试搜索“GPIO”“LoRa”“UWB”“串口”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
+				}
+				return
+			}
+			cats := []struct {
+				title string
+				cat   string
+			}{
+				{"控制流程", "控制流程"},
+				{"GPIO / 外设", "GPIO / 外设"},
+				{"通信总线", "通信总线"},
+				{"无线模块操作", "无线模块"},
+				{"自定义代码", "自定义代码"},
+			}
+			for _, cat := range cats {
+				hasAny := false
+				for _, def := range blockDefs {
+					if !def.Hidden && def.Category == cat.cat {
+						hasAny = true
+						break
+					}
+				}
+				if !hasAny {
+					continue
+				}
+				sectionLabel(c, p, cat.title, "")
+				for _, def := range blockDefs {
+					if def.Hidden || def.Category != cat.cat {
+						continue
+					}
+					sub := def.Description
+					if cat.cat == "无线模块" {
+						sub = "通用无线操作积木 · " + def.Description
+					}
+					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
+				}
+			}
+			// Built-in Ai-Thinker module components grouped by category.
+			modCats := []struct{ id, title, badge string }{
+				{"lora", "LoRa 模块组件", "14"},
+				{"g24", "2.4G 模块组件", "4"},
+				{"rf433", "RF433 模块组件", "2"},
+				{"uwb", "UWB 模块组件", "3"},
+			}
+			for _, mc := range modCats {
+				first := true
+				for _, m := range ListModules() {
+					if m.Category != mc.id {
+						continue
+					}
+					if first {
+						sectionLabel(c, p, mc.title, mc.badge)
+						first = false
+					}
+					a.paletteModuleItem(c, p, m)
+				}
+			}
+			ui.Text(c, "共 23 个 Ai-Thinker 官方驱动模块：点击或拖入即可加入「无线模块初始化」组件，导出时自动附带对应驱动头文件。").FontSize(10.5).TextColor(p.Text4).Wrap().Padding(4, 6, 8, 6)
+		})
+	})
+}
+
+func sectionLabel(c *ui.Context, p palette, title, badge string) {
+	ui.Row(c).FillWidth().Padding(6, 6, 4, 2).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(11).Bold().TextColor(p.Text3).SingleLine()
+		if badge != "" {
+			ui.Text(c, badge).FontSize(9.5).TextColor(p.Text4).Padding(1, 5).Radius(6).Background(p.Surface2).SingleLine()
+		}
+	})
+}
+
+func (a *App) paletteItem(c *ui.Context, p palette, kind, presetModule, label, sub, category string) {
+	kindL, modL, labelL, catL := kind, presetModule, label, category
+	item := ui.ButtonBase(c).FillWidth().Height(44).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		Tooltip("点击添加到当前画布中心，或直接拖到画布指定位置")
+	if item.Hovered() {
+		item = item.Background(p.Hover)
+	}
+	item = item.HandleInput(func(ev ui.InputEvent) bool {
+		return a.paletteInput(item, kindL, modL, labelL, catL, ev)
+	})
+	item.Children(func() {
+		ui.Box(c).Width(3).Height(26).Radius(2).Background(categoryColor(catL, p)).Shrink(0)
+		ui.Column(c).Grow(1).Gap(1).Children(func() {
+			ui.Text(c, labelL).FontSize(12.5).TextColor(p.Text).SingleLine()
+			ui.Text(c, fitRunes(sub, 34)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+		})
+		ui.Text(c, "＋").FontSize(14).TextColor(p.Text4).Shrink(0)
+	})
+}
+
+func (a *App) paletteModuleItem(c *ui.Context, p palette, m ModuleSpec) {
+	sub := fmt.Sprintf("%s · %s · %s", m.CategoryName, m.Interface, m.Summary)
+	// Reuse paletteItem with preset module and per-module color category name.
+	a.paletteItem(c, p, "module.init", m.Name, m.Name+" 模块组件", sub, "module:"+m.Category)
+}
+
+func (a *App) routinesTab(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "主程序与函数子程序画布").FontSize(11).TextColor(p.Text3).Grow(1).SingleLine()
+		newBtn := ui.Button(c, "新建子程序").Padding(4, 8).Radius(7).FontSize(11).Cursor(ui.CursorPointer).Tooltip("创建一个新的子程序画布，可在主画布用「调用子程序」调用")
+		if newBtn.Clicked() {
+			a.addRoutineAction()
+		}
+	})
+	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Gap(5).Padding(0, 2, 10, 2).Children(func() {
+			for _, r := range a.proj.Routines {
+				routine := r
+				selected := routine.ID == a.curRoutineID
+				row := ui.Row(c).FillWidth().Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+					main := ui.ButtonBase(c).Grow(1).Padding(8, 9).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					if selected {
+						main = main.Background(p.AccentSoft)
+					} else if main.Hovered() {
+						main = main.Background(p.Hover)
+					}
+					if main.Clicked() {
+						a.selectRoutine(routine.ID)
+						if routine.Imported {
+							a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
+						}
+					}
+					main.Children(func() {
+						col := p.Accent
+						if routine.ID == a.proj.MainRoutine {
+							col = p.Success
+						} else if routine.Imported {
+							col = p.Warn
+						}
+						ui.Box(c).Width(4).Height(28).Radius(2).Background(col).Shrink(0)
+						ui.Column(c).Grow(1).Gap(1).Children(func() {
+							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, fitRunes(routine.Name, 18)).FontSize(12.5).TextColor(p.Text).SingleLine()
+								if routine.ID == a.proj.MainRoutine {
+									badge(c, p, "主程序", p.Success, p.SuccessSoft)
+								}
+								if routine.Imported {
+									badge(c, p, "导入", p.Warn, p.WarnSoft)
+								}
+							})
+							meta := fmt.Sprintf("%d 个块 · %d 条连线", len(routine.Blocks), len(routine.Edges))
+							if routine.SourceRef != "" {
+								meta = routine.SourceRef + " · " + meta
+							}
+							ui.Text(c, meta).FontSize(10).TextColor(p.Text3).SingleLine()
+						})
+					})
+					if routine.ID != a.proj.MainRoutine {
+						del := ui.Button(c, "删").Padding(4, 7).Radius(6).FontSize(10.5).Cursor(ui.CursorPointer).Tooltip("删除子程序画布")
+						if del.Clicked() {
+							a.deleteRoutineAction(routine.ID)
+						}
+					}
+				})
+				_ = row
+			}
+			if a.proj.ImportedFrom != "" {
+				ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+					ui.Text(c, "已导入杂乱工程").FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+					ui.Text(c, "每个识别出的 C 函数都会成为这里的子程序画布，可单独查看调用链、改参数、连线；原始源码完整保留在「源码」页。").FontSize(10.5).TextColor(p.Text3).Wrap()
+				})
+			}
+		})
+	})
+}
+
+func badge(c *ui.Context, p palette, text string, fg, bg ui.Color) {
+	ui.Text(c, text).FontSize(9.5).TextColor(fg).Background(bg).Padding(1, 5).Radius(5).SingleLine()
+}
+
+func (a *App) sourcesTab(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().Shrink(0).Gap(6).Children(func() {
+		addBtn := ui.Button(c, "添加文件").Padding(4, 8).Radius(7).FontSize(11).Cursor(ui.CursorPointer).Grow(1).Tooltip("从磁盘添加 .c / .h 等源码文件到工程")
+		if addBtn.Clicked() && !a.dialogBusy {
+			a.startAddSourceFiles()
+		}
+		newBtn := ui.Button(c, "新建 .c").Padding(4, 8).Radius(7).FontSize(11).Cursor(ui.CursorPointer).Grow(1).Tooltip("新建一个独立业务 C 文件（导出时随工程输出）")
+		if newBtn.Clicked() {
+			a.createNewSourceFile()
+		}
+	})
+	paths := a.allSourcePaths()
+	if len(paths) == 0 {
+		ui.Column(c).Grow(1).FillWidth().Padding(10, 12).Gap(8).Children(func() {
+			ui.Text(c, "还没有源码文件").FontSize(12.5).Bold().TextColor(p.Text2)
+			ui.Text(c, "• 导入杂乱 C / Keil 工程：原工程全部源码会自动保存在这里，可逐文件查看与编辑。\n• 点击上方「添加文件」把已有 .c / .h 加入工程。\n• 点击「新建 .c」添加自己的业务模块，导出时自动写回 extra/ 目录。\n• 中间「业务代码」页可编写 main.c 用户代码区的工程级代码。").FontSize(11.5).TextColor(p.Text3).Wrap()
+		})
+		return
+	}
+	ui.Text(c, fmt.Sprintf("已保留 %d 个源码文件：点击任意文件查看 / 编辑。", len(paths))).FontSize(10.8).TextColor(p.Text3).Wrap()
+	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Gap(3).Padding(0, 2, 10, 2).Children(func() {
+			for _, path := range paths {
+				pp := path
+				_, isExtra := a.proj.ExtraSources[pp]
+				_, isText := a.proj.ImportedFiles[pp]
+				_, isBin := a.proj.ImportedBin[pp]
+				tag := "原工程"
+				tagCol := p.Text3
+				if isExtra {
+					tag = "新增"
+					tagCol = p.Accent
+				} else if isBin {
+					tag = "二进制"
+					tagCol = p.Warn
+				} else if !isText {
+					tag = "文件"
+				}
+				btn := ui.ButtonBase(c).FillWidth().Height(34).Shrink(0).Padding(4, 8).Gap(6).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(pp)
+				if btn.Hovered() {
+					btn = btn.Background(p.Hover)
+				}
+				if btn.Clicked() {
+					a.openSourceFile(pp)
+				}
+				btn.Children(func() {
+					ui.Text(c, pp).FontSize(11.3).TextColor(p.Text2).SingleLine().Grow(1)
+					ui.Text(c, tag).FontSize(9.2).TextColor(tagCol).Shrink(0)
+				})
+			}
+		})
+	})
+}
+
+// ---- Center area ----
+
+func (a *App) centerArea(c *ui.Context, p palette) {
+	ui.Column(c).Grow(1).FillHeight().Background(p.Bg).Children(func() {
+		a.centerToolbar(c, p)
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+		ui.Row(c).FillWidth().Height(40).Shrink(0).Padding(0, 10).AlignItems(ui.Center).Background(p.Bg).Children(func() {
+			ui.Tabs(c, &a.centerTab, "可视化画布", "生成代码", "业务代码").FontSize(12.5)
+		})
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+		switch a.centerTab {
+		case 0:
+			a.canvasView(c, p)
+		case 1:
+			a.codeTab(c, p)
+		default:
+			a.businessTab(c, p)
+		}
+	})
+}
+
+func (a *App) centerToolbar(c *ui.Context, p palette) {
+	r := a.currentRoutine()
+	ui.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 10).Gap(8).AlignItems(ui.Center).Background(p.Surface).Children(func() {
+		routine := r
+		nameIn := ui.TextInput(c, &a.routineNameEdit).Width(150).FontSize(12.5).Label("画布名称")
+		nameIn.OnChange(func() {
+			name := strings.TrimSpace(a.routineNameEdit)
+			if name == "" {
+				a.routineNameEdit = routine.Name
+				return
+			}
+			if name == routine.Name {
+				a.routineNameEdit = name
+				return
+			}
+			for _, other := range a.proj.Routines {
+				if other.ID != routine.ID && other.Name == name {
+					a.routineNameEdit = routine.Name
+					a.toast("已存在同名子程序：" + name)
+					return
+				}
+			}
+			a.markEdit()
+			routine.Name = name
+			a.routineNameEdit = name
+		})
+		chip := ChipByName(a.proj.Chip)
+		if chip != nil {
+			ui.Text(c, fmt.Sprintf("%s · %s · %s", chip.Name, chip.Core, chip.Package)).FontSize(11).TextColor(p.Text3).SingleLine().Tooltip(chip.Note)
+		}
+		ui.Box(c).Grow(1)
+
+		if a.centerTab != 0 {
+			tip := "修改画布与业务代码后，这里的生成结果会实时刷新"
+			if a.centerTab == 1 {
+				tip = "只读预览全部生成文件 · 导出工程可得到完整可编译 C 工程"
+			}
+			ui.Text(c, tip).FontSize(11).TextColor(p.Text3).SingleLine()
+			return
+		}
+
+		if b, _ := a.selectedBlock(); b != nil {
+			dup := ui.Button(c, "复制块").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("复制选中的代码块（Ctrl+D 在右键菜单中也可操作）")
+			if dup.Clicked() {
+				a.duplicateSelectedBlock()
+			}
+			del := ui.Button(c, "删除块").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的代码块")
+			if del.Clicked() {
+				a.deleteSelectedBlock()
+			}
+		} else if a.selectedEdgeID != "" {
+			del := ui.Button(c, "删除连线").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的连线")
+			if del.Clicked() {
+				a.deleteSelectedEdge()
+			}
+		}
+
+		zoomOut := ui.Button(c, "－").Padding(3, 8).Radius(6).FontSize(12).Cursor(ui.CursorPointer).Tooltip("缩小")
+		if zoomOut.Clicked() {
+			w, h := a.canvasW, a.canvasH
+			if w <= 0 {
+				w, h = 800, 600
+			}
+			a.zoomBy(0.85, w/2, h/2)
+		}
+		ui.Text(c, fmt.Sprintf("%d%%", int(a.zoom*100+0.5))).FontSize(11.5).TextColor(p.Text2).Width(42).SingleLine()
+		zoomIn := ui.Button(c, "＋").Padding(3, 8).Radius(6).FontSize(12).Cursor(ui.CursorPointer).Tooltip("放大")
+		if zoomIn.Clicked() {
+			w, h := a.canvasW, a.canvasH
+			if w <= 0 {
+				w, h = 800, 600
+			}
+			a.zoomBy(1.18, w/2, h/2)
+		}
+		fit := ui.Button(c, "适应").Padding(4, 9).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("缩放到适合当前画布全部代码块")
+		if fit.Clicked() {
+			a.requestFit()
+		}
+		layout := ui.Button(c, "自动布局").Padding(4, 9).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("按连线拓扑自动整理当前画布")
+		if layout.Clicked() {
+			a.autoLayoutAction()
+		}
+	})
+}
+
+func (a *App) canvasView(c *ui.Context, p palette) {
+	ui.Column(c).Grow(1).FillWidth().Background(p.CanvasBg).Children(func() {
+		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip()
+		a.canvasEl = canvas
+		canvas = canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
+			a.drawCanvas(pt, r, p)
+		}).HandleInput(func(ev ui.InputEvent) bool {
+			return a.canvasInput(ev)
+		})
+		canvas.ContextMenu(func(m *ui.Menu) {
+			if m.Item("适应画布").Chosen() {
+				a.requestFit()
+			}
+			if m.Item("自动布局").Chosen() {
+				a.autoLayoutAction()
+			}
+			m.Separator()
+			if m.Item("复制所选代码块").Disabled(a.selectedBlockID == "").Chosen() {
+				a.duplicateSelectedBlock()
+			}
+			if m.Item("删除所选").Disabled(a.selectedBlockID == "" && a.selectedEdgeID == "").Chosen() {
+				if a.selectedBlockID != "" {
+					a.deleteSelectedBlock()
+				} else if a.selectedEdgeID != "" {
+					a.deleteSelectedEdge()
+				}
+			}
+			m.Separator()
+			if m.Item("AI 生成版图…").Chosen() {
+				a.openAIModal()
+			}
+			if m.Item("打开引脚图…").Chosen() {
+				a.openPinout("")
+			}
+		})
+		a.canvasEl = canvas
+	})
+}
+
+func (a *App) codeTab(c *ui.Context, p palette) {
+	gen := GenerateProject(a.proj)
+	byPath := map[string]string{}
+	order := []string{}
+	for _, f := range gen.Files {
+		byPath[f.Path] = f.Content
+		order = append(order, f.Path)
+	}
+	// Preferred ordering: main.c first, then blocks, HAL, bus/driver files, build scripts.
+	preferred := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Inc/board_pins.h", "Core/Inc/blocks.h",
+		"Core/Inc/tile_hal.h", "Core/Src/tile_platform.c", "Makefile", "CMakeLists.txt", "README.md"}
+	paths := []string{}
+	seen := map[string]bool{}
+	for _, pth := range preferred {
+		if _, ok := byPath[pth]; ok {
+			paths = append(paths, pth)
+			seen[pth] = true
+		}
+	}
+	sort.Strings(order)
+	for _, pth := range order {
+		if !seen[pth] {
+			paths = append(paths, pth)
+			seen[pth] = true
+		}
+	}
+	if len(paths) == 0 {
+		ui.Column(c).Grow(1).FillWidth().Padding(20).Children(func() {
+			ui.Text(c, "暂无可生成代码").FontSize(13).TextColor(p.Text3)
+		})
+		return
+	}
+	if a.genFile == "" {
+		a.genFile = paths[0]
+	}
+	if _, ok := byPath[a.genFile]; !ok {
+		a.genFile = paths[0]
+	}
+	ui.Row(c).Grow(1).FillWidth().Children(func() {
+		// File list.
+		ui.Column(c).Width(236).FillHeight().Shrink(0).Background(p.Surface).Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf("生成文件 %d 个", len(paths))).FontSize(11).Bold().TextColor(p.Text3).Grow(1).SingleLine()
+			})
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Padding(0, 8, 12, 8).Children(func() {
+					for _, pth := range paths {
+						pp := pth
+						selected := pp == a.genFile
+						item := ui.ButtonBase(c).FillWidth().Height(30).Shrink(0).Padding(4, 8).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(pp)
+						if selected {
+							item = item.Background(p.AccentSoft)
+						} else if item.Hovered() {
+							item = item.Background(p.Hover)
+						}
+						if item.Clicked() {
+							a.genFile = pp
+						}
+						item.Children(func() {
+							ui.Text(c, pp).FontSize(11).TextColor(p.Text2).SingleLine()
+						})
+					}
+				})
+			})
+		})
+		ui.Box(c).Width(1).FillHeight().Background(p.Border)
+		// Code view.
+		ui.Column(c).Grow(1).FillHeight().Background(p.CodeBg).Children(func() {
+			ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface2).Children(func() {
+				ui.Text(c, a.genFile).Font(monoFont).FontSize(11.5).TextColor(p.Text2).SingleLine().Grow(1)
+				ui.Text(c, fmt.Sprintf("%d 行 · 只读预览", strings.Count(byPath[a.genFile], "\n")+1)).FontSize(10.5).TextColor(p.Text3).SingleLine()
+				copyBtn := ui.Button(c, "复制全文").Padding(3, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer).Tooltip("复制当前生成文件内容到剪贴板")
+				if copyBtn.Clicked() {
+					mygo.Clipboard.WriteText(byPath[a.genFile])
+					a.status = "已复制生成文件内容：" + a.genFile
+					a.toast("已复制 " + a.genFile + " 到剪贴板")
+				}
+			})
+			if len(gen.Warnings) > 0 {
+				ui.Row(c).FillWidth().Shrink(0).Padding(5, 12).Gap(6).AlignItems(ui.Center).Background(p.WarnSoft).Children(func() {
+					ui.Text(c, fmt.Sprintf("生成提示（%d）：%s", len(gen.Warnings), gen.Warnings[0])).FontSize(10.8).TextColor(p.Warn).Wrap()
+				})
+			}
+			content := byPath[a.genFile]
+			lines := strings.Split(content, "\n")
+			maxLines := 900
+			truncated := false
+			if len(lines) > maxLines {
+				lines = lines[:maxLines]
+				truncated = true
+			}
+			ui.ScrollBoth(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).Padding(10, 12, 16, 12).Gap(0).Children(func() {
+					for i, line := range lines {
+						lineNo := i + 1
+						disp := strings.ReplaceAll(line, "\t", "    ")
+						if disp == "" {
+							disp = " "
+						}
+						ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, fmt.Sprintf("%4d", lineNo)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine()
+							ui.Text(c, disp).Font(monoFont).FontSize(12.2).TextColor(p.Text2).SingleLine().Selectable()
+						})
+					}
+					if truncated {
+						ui.Text(c, fmt.Sprintf("… 仅预览前 %d 行，完整文件请导出工程查看。", maxLines)).FontSize(11).TextColor(p.Text3).Padding(4, 0)
+					}
+				})
+			})
+		})
+	})
+}
+
+func (a *App) businessTab(c *ui.Context, p palette) {
+	ui.Column(c).Fill().Padding(14).Gap(8).Background(p.Bg).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "工程级业务代码（C 语言）").FontSize(13).Bold().TextColor(p.Text)
+				ui.Text(c, "写入生成工程 main.c 的用户代码区，适合全局变量、辅助函数、状态机；与画布生成的流程一起编译。").FontSize(11).TextColor(p.Text3).Wrap()
+			})
+			openSrc := ui.Button(c, "打开源码页").Padding(4, 9).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("管理工程里的独立 .c / .h 源码文件")
+			if openSrc.Clicked() {
+				a.leftTab = 2
+			}
+		})
+		ta := ui.TextArea(c, &a.businessEdit).Grow(1).FillWidth().Font(monoFont).FontSize(12.5).Background(p.CodeBg).TextColor(p.Text).Padding(12).Label("业务代码")
+		ta.OnChange(func() {
+			if a.businessEdit != a.proj.BusinessCode {
+				a.markEdit()
+				a.proj.BusinessCode = a.businessEdit
+			}
+		})
+		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "提示：可在「源码」页添加额外的 .c/.h 文件；在画布添加「自定义 C 代码」块可写局部语句。").FontSize(10.6).TextColor(p.Text4).Grow(1).Wrap()
+			reset := ui.Button(c, "恢复模板注释").Padding(4, 8).Radius(6).FontSize(11).Cursor(ui.CursorPointer).Tooltip("把业务代码区恢复为空白模板")
+			if reset.Clicked() {
+				a.markEdit()
+				a.proj.BusinessCode = "/* 在这里编写文件作用域的业务代码（全局变量、辅助函数等）。 */\n"
+				a.businessEdit = a.proj.BusinessCode
+				a.editSessionActive = false
+				a.status = "业务代码区已恢复模板内容"
+			}
+		})
+	})
+}
+
+// ---- Right panel ----
+
+func (a *App) rightPanel(c *ui.Context, p palette) {
+	ui.Column(c).Width(336).FillHeight().Shrink(0).Background(p.Surface).Padding(12).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "属性与工程体检").FontSize(12.8).Bold().TextColor(p.Text).Grow(1).SingleLine()
+			issues := ValidateProject(a.proj)
+			errs := 0
+			for _, is := range issues {
+				if is.Severity == "error" {
+					errs++
+				}
+			}
+			if errs > 0 {
+				badge(c, p, fmt.Sprintf("%d 个冲突", errs), p.Danger, p.DangerSoft)
+			} else {
+				badge(c, p, "无引脚冲突", p.Success, p.SuccessSoft)
+			}
+		})
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 14, 2).Children(func() {
+				a.inspectorSection(c, p)
+				a.pinUsageSection(c, p)
+				a.issueSection(c, p)
+				if len(a.aiWarnings) > 0 {
+					a.aiWarningsSection(c, p)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) inspectorSection(c *ui.Context, p palette) {
+	b, r := a.selectedBlock()
+	if b != nil && r != nil {
+		def := BlockDefByType(b.Type)
+		if def == nil {
+			return
+		}
+		ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Width(8).Height(8).Radius(4).Background(categoryColor(def.Category, p))
+				ui.Text(c, def.Name).FontSize(13).Bold().TextColor(p.Text).SingleLine().Grow(1)
+				ui.Text(c, "代码块").FontSize(10).TextColor(p.Text4).SingleLine()
+			})
+			ui.Text(c, def.Description).FontSize(11).TextColor(p.Text3).Wrap()
+			// Label override.
+			ui.Column(c).Gap(3).Children(func() {
+				ui.Text(c, "显示名称（留空使用自动标题）").FontSize(10.8).TextColor(p.Text3).SingleLine()
+				lbl := ui.TextInput(c, &a.labelEdit).FillWidth().FontSize(12).Label("显示名称").Placeholder(BlockLabel(&Block{Type: b.Type, Params: b.Params}, a.proj))
+				lbl.OnChange(func() {
+					v := a.labelEdit
+					if v != b.Label {
+						a.markEdit()
+						b.Label = v
+					}
+				})
+			})
+			chip := ChipByName(a.proj.Chip)
+			for _, pd := range a.visibleParams(b) {
+				pd := pd
+				buf := a.paramBuffer(b, pd)
+				ui.Column(c).FillWidth().Gap(3).Children(func() {
+					ui.Text(c, pd.Label).FontSize(10.8).TextColor(p.Text3).SingleLine()
+					switch pd.Kind {
+					case "select", "pin", "module", "routine":
+						opts := a.optionList(pd, chip)
+						cur := *buf
+						has := false
+						for _, o := range opts {
+							if o == cur {
+								has = true
+								break
+							}
+						}
+						if cur != "" && !has {
+							opts = append([]string{cur}, opts...)
+						}
+						if len(opts) == 0 {
+							opts = []string{""}
+						}
+						sel := ui.Select(c, buf, opts).FillWidth().FontSize(12).Label(pd.Label)
+						sel.OnChange(func() {
+							val := *buf
+							a.markEdit()
+							a.applyParamChange(b, pd, val)
+							a.refreshBlockBuffersKeepLabel()
+						})
+					case "code":
+						area := ui.TextArea(c, buf).FillWidth().Height(84).Font(monoFont).FontSize(12).Label(pd.Label)
+						area.OnChange(func() {
+							val := *buf
+							a.markEdit()
+							a.applyParamChange(b, pd, val)
+						})
+					default:
+						in := ui.TextInput(c, buf).FillWidth().FontSize(12).Label(pd.Label).Placeholder(pd.Placeholder)
+						in.OnChange(func() {
+							val := *buf
+							a.markEdit()
+							a.applyParamChange(b, pd, val)
+						})
+					}
+					if pd.Help != "" {
+						ui.Text(c, pd.Help).FontSize(10).TextColor(p.Text4).Wrap()
+					}
+				})
+			}
+			ui.Row(c).FillWidth().Gap(6).Children(func() {
+				dup := ui.Button(c, "复制代码块").Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+				if dup.Clicked() {
+					a.duplicateSelectedBlock()
+				}
+				del := ui.Button(c, "删除代码块").Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+				if del.Clicked() {
+					a.deleteSelectedBlock()
+				}
+			})
+		})
+		return
+	}
+	if a.selectedEdgeID != "" {
+		route := a.currentRoutine()
+		for _, e := range route.Edges {
+			if e.ID != a.selectedEdgeID {
+				continue
+			}
+			fb, tb := route.BlockByID(e.From), route.BlockByID(e.To)
+			fromName, toName := "?", "?"
+			if fb != nil {
+				fromName = BlockLabel(fb, a.proj)
+			}
+			if tb != nil {
+				toName = BlockLabel(tb, a.proj)
+			}
+			ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+				ui.Text(c, "已选中连线").FontSize(12.5).Bold().TextColor(p.Text)
+				ui.Text(c, fromName+"  ·["+e.FromPort+"]→  "+toName+"  ·["+e.ToPort+"]").FontSize(11.5).TextColor(p.Text2).Wrap()
+				del := ui.Button(c, "删除这条连线").FillWidth().Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+				if del.Clicked() {
+					a.deleteSelectedEdge()
+				}
+			})
+			return
+		}
+	}
+
+	// No selection: show current routine and project summary.
+	route := a.currentRoutine()
+	ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "当前画布").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+			if route.Imported {
+				badge(c, p, "导入函数", p.Warn, p.WarnSoft)
+			} else if route.ID == a.proj.MainRoutine {
+				badge(c, p, "主程序", p.Success, p.SuccessSoft)
+			} else {
+				badge(c, p, "子程序", p.Accent, p.AccentSoft)
+			}
+		})
+		ui.Text(c, route.Name).FontSize(13).TextColor(p.Text).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d 个代码块 · %d 条连线", len(route.Blocks), len(route.Edges))).FontSize(11).TextColor(p.Text3).SingleLine()
+		if route.SourceRef != "" {
+			ui.Text(c, "来源："+route.SourceRef).FontSize(10.8).TextColor(p.Text3).Wrap()
+			src := ui.Button(c, "查看原函数源码").Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+			if src.Clicked() {
+				base := strings.Split(route.SourceRef, ":")[0]
+				a.leftTab = 2
+				if base != "" {
+					if _, ok := a.proj.ImportedFiles[base]; ok {
+						a.openSourceFile(base)
+					} else {
+						for pth := range a.proj.ImportedFiles {
+							if strings.HasSuffix(strings.ReplaceAll(pth, "\\", "/"), "/"+base) || pth == base {
+								a.openSourceFile(pth)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		ui.Text(c, "点击画布上的代码块可编辑参数；从右侧输出端口拖到另一块左侧输入端口即可连线。").FontSize(10.5).TextColor(p.Text4).Wrap()
+	})
+	chip := ChipByName(a.proj.Chip)
+	if chip == nil {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		ui.Text(c, "工程信息").FontSize(12).Bold().TextColor(p.Text2).SingleLine()
+		kvRow(c, p, "工程名", a.proj.Name)
+		kvRow(c, p, "目标芯片", chip.Name)
+		kvRow(c, p, "内核 / 封装", chip.Core+" · "+chip.Package)
+		kvRow(c, p, "存储", fmt.Sprintf("%dKB Flash · %dKB RAM", chip.FlashKB, chip.RAMKB))
+		kvRow(c, p, "画布 / 代码块", fmt.Sprintf("%d 个画布 · %d 个块", len(a.proj.Routines), a.proj.TotalBlocks()))
+		kvRow(c, p, "源码文件", fmt.Sprintf("%d 个", len(a.allSourcePaths())))
+		if a.proj.ImportedFrom != "" {
+			ui.Text(c, "导入源："+a.proj.ImportedFrom).FontSize(10.5).TextColor(p.Text4).Wrap()
+		}
+	})
+}
+
+func kvRow(c *ui.Context, p palette, k, v string) {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, k).FontSize(10.8).TextColor(p.Text3).Width(94).SingleLine()
+		ui.Text(c, v).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine()
+	})
+}
+
+func (a *App) pinUsageSection(c *ui.Context, p palette) {
+	uses := collectPinUses(a.proj)
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "引脚占用").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d 处", len(uses))).FontSize(10.5).TextColor(p.Text3).SingleLine()
+	})
+	if len(uses) == 0 {
+		ui.Text(c, "当前框图还没有使用引脚。加入 GPIO / 串口 / SPI / 无线模块初始化等积木后，这里会列出每个引脚和所属代码块。").FontSize(11).TextColor(p.Text3).Wrap()
+		return
+	}
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		for _, u := range uses {
+			use := u
+			row := ui.ButtonBase(c).FillWidth().Height(32).Shrink(0).Padding(4, 6).Gap(8).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("点击定位到「" + use.RoutineName + " / " + use.BlockLabel + "」")
+			if row.Hovered() {
+				row = row.Background(p.Hover)
+			}
+			if row.Clicked() {
+				a.gotoBlock(use.RoutineID, use.BlockID)
+			}
+			row.Children(func() {
+				ui.Text(c, use.Pin).Font(monoFont).FontSize(11).Bold().TextColor(p.Accent).Width(62).SingleLine()
+				ui.Column(c).Grow(1).Gap(0).Children(func() {
+					ui.Text(c, use.Role).FontSize(11).TextColor(p.Text2).SingleLine()
+					ui.Text(c, use.RoutineName+" · "+use.BlockLabel).FontSize(9.8).TextColor(p.Text3).SingleLine()
+				})
+			})
+		}
+	})
+}
+
+func (a *App) issueSection(c *ui.Context, p palette) {
+	issues := ValidateProject(a.proj)
+	errs, warns := 0, 0
+	for _, is := range issues {
+		if is.Severity == "error" {
+			errs++
+		} else if is.Severity == "warn" {
+			warns++
+		}
+	}
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "工程体检与修复").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+		if errs > 0 {
+			ui.Text(c, fmt.Sprintf("冲突 %d", errs)).FontSize(10.5).TextColor(p.Danger).Bold().SingleLine()
+		}
+		if warns > 0 {
+			ui.Text(c, fmt.Sprintf("警告 %d", warns)).FontSize(10.5).TextColor(p.Warn).Bold().SingleLine()
+		}
+	})
+	if len(issues) == 0 {
+		ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.SuccessSoft).Border(1, alphaColor(p.Success, 0.35)).Children(func() {
+			ui.Text(c, "工程检查通过").FontSize(11.5).Bold().TextColor(p.Success).SingleLine()
+			ui.Text(c, "未发现引脚冲突、无效子程序调用或重复模块初始化。可以继续添加代码块，或导出工程编译。").FontSize(10.8).TextColor(p.Text2).Wrap()
+		})
+		return
+	}
+	ui.Column(c).FillWidth().Gap(7).Children(func() {
+		for _, issue := range issues {
+			iss := issue
+			bg := p.Surface2
+			border := p.Border
+			fg := p.Text3
+			tag := "提示"
+			if iss.Severity == "error" {
+				bg = p.DangerSoft
+				border = alphaColor(p.Danger, 0.45)
+				fg = p.Danger
+				tag = "引脚冲突"
+			} else if iss.Severity == "warn" {
+				bg = p.WarnSoft
+				border = alphaColor(p.Warn, 0.4)
+				fg = p.Warn
+				tag = "警告"
+			}
+			ui.Column(c).FillWidth().Gap(6).Padding(8).Radius(8).Background(bg).Border(1, border).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tag).FontSize(10).Bold().TextColor(fg).Shrink(0).SingleLine()
+					if strings.HasPrefix(iss.Message, "引脚 ") {
+						pinBtn := ui.Button(c, "看引脚图").Padding(2, 6).Radius(5).FontSize(10).Cursor(ui.CursorPointer)
+						if pinBtn.Clicked() {
+							fields := strings.Fields(iss.Message)
+							pin := ""
+							if len(fields) >= 2 {
+								pin = fields[1]
+							}
+							a.openPinout(pin)
+						}
+					}
+				})
+				ui.Text(c, iss.Message).FontSize(11.3).TextColor(p.Text).Wrap()
+				if len(iss.Fixes) > 0 {
+					ui.Text(c, "可执行修复方案：").FontSize(10.3).TextColor(p.Text3).SingleLine()
+					for _, fix := range iss.Fixes {
+						fix := fix
+						fgFix := p.Accent
+						if fix.Delete {
+							fgFix = p.Danger
+						}
+						fb := ui.ButtonBase(c).FillWidth().Padding(5, 8).Gap(6).Radius(6).AlignItems(ui.Center).Background(p.Surface).Border(1, p.BorderStrong).Cursor(ui.CursorPointer).Tooltip(fix.Label)
+						if fb.Hovered() {
+							fb = fb.Background(p.AccentSoft).Border(1, p.Accent)
+						}
+						if fb.Clicked() {
+							a.applyFix(fix)
+						}
+						fb.Children(func() {
+							ui.Text(c, "修复").FontSize(10).Bold().TextColor(fgFix).Shrink(0).SingleLine()
+							ui.Text(c, fix.Label).FontSize(11.2).TextColor(p.Text2).Grow(1).SingleLine()
+						})
+					}
+				}
+			})
+		}
+	})
+}
+
+func (a *App) aiWarningsSection(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "上次 AI 生成提示").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+		clear := ui.Button(c, "清除").Padding(2, 6).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
+		if clear.Clicked() {
+			a.aiWarnings = nil
+		}
+	})
+	ui.Column(c).FillWidth().Gap(3).Padding(8, 10).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		for _, w := range a.aiWarnings {
+			ui.Text(c, "• "+w).FontSize(10.8).TextColor(p.Text3).Wrap()
+		}
+	})
+}
+
+// ---- Status bar ----
+
+func (a *App) statusBar(c *ui.Context, p palette) {
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+	ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).Background(p.Surface).Children(func() {
+		col := p.Accent
+		if a.busyText != "" {
+			col = p.Warn
+		}
+		ui.Box(c).Width(7).Height(7).Radius(4).Background(col).Shrink(0)
+		msg := a.status
+		if a.busyText != "" {
+			msg = a.busyText
+		}
+		ui.Text(c, msg).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(msg)
+		totalEdges := 0
+		for _, r := range a.proj.Routines {
+			totalEdges += len(r.Edges)
+		}
+		ui.Text(c, fmt.Sprintf("芯片 %s · %d 画布 · %d 块 · %d 连线", a.proj.Chip, len(a.proj.Routines), a.proj.TotalBlocks(), totalEdges)).FontSize(10.5).TextColor(p.Text3).SingleLine()
+		ui.Text(c, fmt.Sprintf("缩放 %d%%", int(a.zoom*100+0.5))).FontSize(10.5).TextColor(p.Text3).SingleLine()
+		if a.proj.ImportedFrom != "" {
+			ui.Text(c, "含原工程源码").FontSize(10.5).TextColor(p.Warn).SingleLine()
+		}
+	})
+}
+
+// ---- Action helpers ----
+
+func (a *App) addRoutineAction() {
+	n := 1
+	for {
+		name := fmt.Sprintf("子程序%d", n)
+		exists := false
+		for _, r := range a.proj.Routines {
+			if r.Name == name {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			a.pushUndo()
+			id := fmt.Sprintf("routine_%d", len(a.proj.Routines)+1)
+			for a.proj.RoutineByID(id) != nil {
+				id += "_x"
+			}
+			nr := &Routine{ID: id, Name: name, Blocks: []*Block{}, Edges: []Edge{}}
+			a.proj.Routines = append(a.proj.Routines, nr)
+			a.curRoutineID = nr.ID
+			a.clearSelection()
+			a.pendingFit = true
+			a.syncEditors()
+			a.editSessionActive = false
+			a.status = "已新建子程序画布：" + name
+			return
+		}
+		n++
+	}
+}
+
+func (a *App) deleteRoutineAction(id string) {
+	if id == a.proj.MainRoutine || a.proj.RoutineByID(id) == nil {
+		return
+	}
+	var target *Routine
+	for _, r := range a.proj.Routines {
+		if r.ID == id {
+			target = r
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	name := target.Name
+	a.pushUndo()
+	out := make([]*Routine, 0, len(a.proj.Routines)-1)
+	for _, r := range a.proj.Routines {
+		if r.ID != id {
+			out = append(out, r)
+		}
+	}
+	a.proj.Routines = out
+	// Remove call blocks pointing to the deleted routine.
+	for _, r := range a.proj.Routines {
+		for _, b := range r.Blocks {
+			if b.Type == "call.routine" && b.Params["routine"] == id {
+				b.Params["routine"] = ""
+			}
+		}
+	}
+	if a.curRoutineID == id {
+		a.curRoutineID = a.proj.MainRoutine
+		a.clearSelection()
+		a.pendingFit = true
+	}
+	a.syncEditors()
+	a.editSessionActive = false
+	a.status = "已删除子程序画布：" + name
+}
+
+func (a *App) gotoBlock(routineID, blockID string) {
+	if a.proj.RoutineByID(routineID) == nil {
+		return
+	}
+	if a.curRoutineID != routineID {
+		a.curRoutineID = routineID
+		a.syncEditors()
+		a.pendingFit = true
+	}
+	a.centerTab = 0
+	a.selectBlock(blockID)
+	if b, _ := a.selectedBlock(); b != nil {
+		a.status = "已定位代码块：" + BlockLabel(b, a.proj)
+	}
+}

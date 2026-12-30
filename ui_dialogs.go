@@ -1,0 +1,691 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func modalCard(panel ui.Element, p palette, width, height float32) ui.Element {
+	e := panel.Width(width).Height(height).MaxWidthPercent(94).MaxHeightPercent(92).Padding(0).Gap(0).Radius(14).
+		Background(p.Surface).Border(1, p.BorderStrong).Shadow(0, 18, 54, 0, ui.RGBA(0, 0, 0, 0.32)).Clip()
+	return e
+}
+
+func dialogHeader(c *ui.Context, p palette, title, hint string, close func()) {
+	ui.Row(c).FillWidth().Shrink(0).Padding(14, 20, 8, 20).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, title).FontSize(16).Bold().TextColor(p.Text).SingleLine()
+			if hint != "" {
+				ui.Text(c, hint).FontSize(11.3).TextColor(p.Text3).Wrap()
+			}
+		})
+		closeBtn := ui.Button(c, "关闭").Padding(5, 10).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer)
+		if closeBtn.Clicked() {
+			close()
+		}
+	})
+}
+
+func dialogFooterRow(c *ui.Context, p palette, children func()) {
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+	ui.Row(c).FillWidth().Shrink(0).Padding(10, 20, 12, 20).Gap(8).AlignItems(ui.Center).Children(children)
+}
+
+// ================= Pinout dialog =================
+
+type pinPadLayout struct {
+	Name  string
+	Pad   ui.Rect
+	Label ui.Rect
+	Click ui.Rect
+	Left  bool
+}
+
+func layoutChipPins(pins []string, w, h float32) (ui.Rect, []pinPadLayout) {
+	var body ui.Rect
+	if len(pins) == 0 || w < 40 || h < 40 {
+		return body, nil
+	}
+	n := len(pins)
+	leftN := (n + 1) / 2
+	rightN := n - leftN
+	rows := leftN
+	if rightN > rows {
+		rows = rightN
+	}
+	topMargin := float32(26)
+	bottomMargin := float32(22)
+	rowH := (h - topMargin - bottomMargin) / float32(rows)
+	if rowH > 22 {
+		rowH = 22
+	}
+	if rowH < 9 {
+		rowH = 9
+	}
+	totalH := rowH * float32(rows)
+	bodyW := float32(150)
+	if w < 540 {
+		bodyW = w * 0.30
+		if bodyW < 110 {
+			bodyW = 110
+		}
+	}
+	bodyH := totalH + 22
+	if bodyH < 130 {
+		bodyH = 130
+	}
+	body = ui.Rect{X: w/2 - bodyW/2, Y: (h - bodyH) / 2, W: bodyW, H: bodyH}
+	padW, padH := float32(24), float32(8)
+	pads := make([]pinPadLayout, 0, n)
+	for i, name := range pins {
+		left := i < leftN
+		row := i
+		if !left {
+			row = i - leftN
+		}
+		rowTop := body.Y + 12 + float32(row)*rowH
+		padY := rowTop + rowH/2 - padH/2
+		var padX, labelX, clickX float32
+		if left {
+			padX = body.X - padW - 2
+			clickX = body.X - 176
+			if clickX < 0 {
+				clickX = 0
+			}
+			labelX = padX - 8 - approxTextW(name, 10.5)
+		} else {
+			padX = body.X + body.W + 2
+			clickX = body.X + body.W - 2
+			labelX = padX + padW + 8
+		}
+		clickW := float32(178)
+		if left && body.X < 178 {
+			clickW = body.X
+		}
+		pads = append(pads, pinPadLayout{
+			Name:  name,
+			Pad:   ui.Rect{X: padX, Y: padY, W: padW, H: padH},
+			Label: ui.Rect{X: labelX, Y: padY - 6, W: approxTextW(name, 10.5), H: 20},
+			Click: ui.Rect{X: clickX, Y: rowTop, W: clickW, H: rowH},
+			Left:  left,
+		})
+	}
+	return body, pads
+}
+
+func approxTextW(s string, size float32) float32 {
+	var r float32
+	for _, ch := range s {
+		if ch > 127 {
+			r += size * 0.96
+		} else {
+			r += size * 0.58
+		}
+	}
+	return r
+}
+
+func pinKindColor(kind string, p palette) ui.Color {
+	switch kind {
+	case "system":
+		return ui.Hex("#a78bfa")
+	case "power":
+		return ui.Hex("#f87171")
+	case "gnd":
+		return ui.Hex("#94a3b8")
+	default:
+		return p.Accent
+	}
+}
+
+func (a *App) pinoutDialog(c *ui.Context, p palette) {
+	if !a.pinoutOpen {
+		return
+	}
+	chip := ChipByName(a.proj.Chip)
+	if chip == nil {
+		return
+	}
+	// Choose a sensible default selected pin.
+	if a.pinoutPin == "" || !chip.HasPin(a.pinoutPin) {
+		uses := collectPinUses(a.proj)
+		issues := ValidateProject(a.proj)
+		picked := ""
+		for _, is := range issues {
+			if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 ") {
+				fields := strings.Fields(is.Message)
+				if len(fields) >= 2 && chip.HasPin(fields[1]) {
+					picked = fields[1]
+					break
+				}
+			}
+		}
+		if picked == "" {
+			for _, u := range uses {
+				if chip.HasPin(u.Pin) {
+					picked = u.Pin
+					break
+				}
+			}
+		}
+		if picked == "" {
+			picked = chip.Pins[0]
+		}
+		a.pinoutPin = picked
+	}
+
+	ui.DialogBase(c, &a.pinoutOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 960, 650)
+		panel.Children(func() {
+			dialogHeader(c, p, "引脚图 · "+chip.Name,
+				fmt.Sprintf("%s · %s · %d 个引脚 · 点击左侧引脚查看说明、占用与冲突修复方案（左大图，右信息）", chip.Package, chip.Core, len(chip.Pins)),
+				func() { a.pinoutOpen = false })
+			ui.Row(c).Grow(1).FillWidth().Children(func() {
+				// Left: large pin diagram.
+				ui.Column(c).Grow(1).FillHeight().Padding(12).Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
+						legendItem(c, p, "未占用", p.Surface2, p.Accent, false)
+						legendItem(c, p, "已占用", p.Success, p.Success, true)
+						legendItem(c, p, "冲突", p.Danger, p.Danger, true)
+						legendItem(c, p, "系统/晶振", ui.Hex("#a78bfa"), ui.Hex("#a78bfa"), true)
+						ui.Box(c).Grow(1)
+						ui.Text(c, "引脚图仅显示当前目标芯片的可用引脚").FontSize(10.3).TextColor(p.Text4).SingleLine()
+					})
+					diagram := ui.Box(c).Grow(1).FillWidth().Background(p.CanvasBg).Border(1, p.Border).Radius(10).Clip()
+					diagram = diagram.Draw(func(pt *ui.Painter, r ui.Rect) {
+						a.drawPinout(pt, r, p)
+					}).HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+							for name, rect := range a.pinoutRects {
+								if ev.X >= rect.X && ev.X <= rect.X+rect.W && ev.Y >= rect.Y && ev.Y <= rect.Y+rect.H {
+									a.pinoutPin = name
+									return true
+								}
+							}
+						}
+						return false
+					})
+					_ = diagram
+				})
+				ui.Box(c).Width(1).FillHeight().Background(p.Border)
+				// Right: details for selected pin.
+				ui.Column(c).Width(318).FillHeight().Shrink(0).Background(p.Surface2).Padding(14).Gap(10).Children(func() {
+					ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+						ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 12, 2).Children(func() {
+							a.pinoutDetails(c, p, chip, a.pinoutPin)
+						})
+					})
+					ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "共 "+fmt.Sprintf("%d", len(chip.Pins))+" 个引脚").FontSize(10.5).TextColor(p.Text4).Grow(1).SingleLine()
+						done := ui.PrimaryButton(c, "完成").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+						if done.Clicked() {
+							a.pinoutOpen = false
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func legendItem(c *ui.Context, p palette, label string, bg, fg ui.Color, filled bool) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		dot := ui.Box(c).Width(10).Height(10).Radius(3).Border(1, fg)
+		if filled {
+			dot = dot.Background(bg)
+		}
+		_ = dot
+		ui.Text(c, label).FontSize(10).TextColor(p.Text3).SingleLine()
+	})
+}
+
+func (a *App) drawPinout(pt *ui.Painter, r ui.Rect, p palette) {
+	if r.W < 40 || r.H < 40 {
+		return
+	}
+	chip := ChipByName(a.proj.Chip)
+	if chip == nil {
+		return
+	}
+	uses := collectPinUses(a.proj)
+	useCount := map[string]int{}
+	for _, u := range uses {
+		useCount[u.Pin]++
+	}
+	conflicts := map[string]bool{}
+	for _, is := range ValidateProject(a.proj) {
+		if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 ") {
+			fields := strings.Fields(is.Message)
+			if len(fields) >= 2 {
+				conflicts[fields[1]] = true
+			}
+		}
+	}
+	selected := a.pinoutPin
+	body, pads := layoutChipPins(chip.Pins, r.W, r.H)
+	rects := make(map[string]ui.Rect, len(pads))
+	pt.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
+		pt.Fill(ui.Rect{X: 0, Y: 0, W: r.W, H: r.H}, p.CanvasBg, 0)
+		// Soft glow behind the chip body.
+		pt.Fill(ui.Rect{X: body.X - 10, Y: body.Y - 10, W: body.W + 20, H: body.H + 20}, alphaColor(p.Accent, 0.06), 18)
+		pt.Fill(body, p.Surface2, 12)
+		pt.Stroke(body, p.BorderStrong, 12, 1.6)
+		// Pin-1 marker.
+		notch := ui.Path{}
+		notch.Circle(body.X+14, body.Y+14, 4)
+		pt.StrokePath(&notch, 1.4, p.Text4)
+
+		name := fitRunes(chip.Name, int((body.W-18)/(13*0.62)))
+		nameSize := float32(13.5)
+		if approxTextW(name, nameSize) > body.W-16 {
+			nameSize = 11.5
+		}
+		pt.Text(body.X+(body.W-approxTextW(name, nameSize))/2, body.Y+body.H/2-20, name, nameSize, p.Text)
+		sub := fitRunes(chip.Core, int((body.W-14)/(9.5*0.62)))
+		pt.Text(body.X+(body.W-approxTextW(sub, 9.5))/2, body.Y+body.H/2+2, sub, 9.5, p.Text3)
+		sub2 := fitRunes(chip.Package, int((body.W-14)/(9.2*0.62)))
+		pt.Text(body.X+(body.W-approxTextW(sub2, 9.2))/2, body.Y+body.H/2+18, sub2, 9.2, p.Text4)
+
+		for _, pad := range pads {
+			rects[pad.Name] = pad.Click
+			col := pinKindColor(chip.KindOfPin(pad.Name), p)
+			used := useCount[pad.Name] > 0
+			conflict := conflicts[pad.Name]
+			if conflict {
+				col = p.Danger
+			} else if used && chip.KindOfPin(pad.Name) == "gpio" {
+				col = p.Success
+			}
+			if used || conflict {
+				pt.Fill(pad.Pad, col, 3)
+			} else {
+				pt.Fill(pad.Pad, p.CanvasBg, 3)
+				pt.Stroke(pad.Pad, col, 3, 1.4)
+			}
+			labelCol := p.Text2
+			if used {
+				labelCol = p.Text
+			}
+			if conflict {
+				labelCol = p.Danger
+			}
+			if pad.Name == selected {
+				ring := ui.Rect{X: pad.Pad.X - 4, Y: pad.Pad.Y - 5, W: pad.Pad.W + 8, H: pad.Pad.H + 10}
+				pt.Stroke(ring, p.Accent, 5, 2)
+				labelCol = p.Accent
+			}
+			pt.Text(pad.Label.X, pad.Label.Y, pad.Name, 10.5, labelCol)
+			if conflict {
+				var tri ui.Path
+				cx := pad.Pad.X - 7
+				if pad.Left {
+					// marker sits between label and pad
+					cx = pad.Pad.X - 8
+				} else {
+					cx = pad.Pad.X + pad.Pad.W + 4
+				}
+				tri.MoveTo(cx, pad.Pad.Y + 4)
+				tri.LineTo(cx + 6, pad.Pad.Y - 2)
+				tri.LineTo(cx + 6, pad.Pad.Y + 10)
+				tri.Close()
+				pt.FillPath(&tri, p.Danger)
+			}
+		}
+	})
+	a.pinoutRects = rects
+}
+
+func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string) {
+	if pin == "" {
+		ui.Text(c, "点击左侧引脚查看详细信息").FontSize(12).TextColor(p.Text3)
+		return
+	}
+	kind := chip.KindOfPin(pin)
+	kindLabel := "通用 I/O"
+	if kind == "system" {
+		kindLabel = "系统 / 晶振 / 调试"
+	}
+	// Header card.
+	ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface).Border(1, p.Border).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, pin).Font(monoFont).FontSize(20).Bold().TextColor(p.Accent).SingleLine().Grow(1)
+			badge(c, p, kindLabel, p.Text2, p.Surface2)
+		})
+		ui.Text(c, chip.PinNote(pin)).FontSize(11.5).TextColor(p.Text2).Wrap()
+	})
+
+	uses := []PinUse{}
+	for _, u := range collectPinUses(a.proj) {
+		if u.Pin == pin {
+			uses = append(uses, u)
+		}
+	}
+	// Pin-specific issues (conflicts).
+	issues := []Issue{}
+	for _, is := range ValidateProject(a.proj) {
+		if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 "+pin+" ") {
+			issues = append(issues, is)
+		}
+	}
+
+	if len(issues) > 0 {
+		ui.Column(c).FillWidth().Gap(6).Padding(9).Radius(9).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.45)).Children(func() {
+			ui.Text(c, "检测到引脚冲突").FontSize(11.8).Bold().TextColor(p.Danger).SingleLine()
+			for _, is := range issues {
+				ui.Text(c, is.Message).FontSize(10.8).TextColor(p.Text).Wrap()
+				for _, fix := range is.Fixes {
+					fix := fix
+					fg := p.Accent
+					if fix.Delete {
+						fg = p.Danger
+					}
+					btn := ui.ButtonBase(c).FillWidth().Padding(5, 8).Gap(6).Radius(6).AlignItems(ui.Center).Background(p.Surface).Border(1, p.BorderStrong).Cursor(ui.CursorPointer)
+					if btn.Hovered() {
+						btn = btn.Background(p.AccentSoft).Border(1, p.Accent)
+					}
+					if btn.Clicked() {
+						a.applyFix(fix)
+					}
+					btn.Children(func() {
+						ui.Text(c, "修复").FontSize(10).Bold().TextColor(fg).Shrink(0)
+						ui.Text(c, fix.Label).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(fix.Label)
+					})
+				}
+			}
+		})
+	}
+
+	ui.Text(c, fmt.Sprintf("该引脚被使用 %d 次", len(uses))).FontSize(11.8).Bold().TextColor(p.Text2).SingleLine()
+	if len(uses) == 0 {
+		ui.Text(c, "该引脚当前未被框图占用。可在画布上添加 GPIO、总线或无线模块初始化积木，并在右侧属性检查器里选择此引脚。").FontSize(11).TextColor(p.Text3).Wrap()
+		return
+	}
+	for _, u := range uses {
+		use := u
+		ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, use.Role).FontSize(11.5).Bold().TextColor(p.Text2).Grow(1).SingleLine()
+				if use.Category == "gpio" {
+					badge(c, p, "可共享 GPIO", p.Success, p.SuccessSoft)
+				} else {
+					badge(c, p, "独占外设", p.Accent, p.AccentSoft)
+				}
+			})
+			ui.Text(c, use.RoutineName+" · "+use.BlockLabel).FontSize(10.6).TextColor(p.Text3).Wrap()
+			if use.BlockID != "" {
+				loc := ui.Button(c, "在画布定位此代码块").Padding(4, 8).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+				if loc.Clicked() {
+					a.pinoutOpen = false
+					a.gotoBlock(use.RoutineID, use.BlockID)
+				}
+			}
+		})
+	}
+}
+
+// ================= AI dialog =================
+
+func (a *App) aiDialog(c *ui.Context, p palette) {
+	if !a.aiOpen {
+		return
+	}
+	ui.DialogBase(c, &a.aiOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 800, 700)
+		panel.Children(func() {
+			dialogHeader(c, p, "AI 生成版图",
+				"用中文描述想要的工程功能，AI 返回积木与连线并自动排版。接口、API Key、模型都可自定义（任意 OpenAI 兼容 /v1/chat/completions 接口）。",
+				func() { a.aiOpen = false })
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
+					ui.Text(c, "功能描述").FontSize(11.8).Bold().TextColor(p.Text2).SingleLine()
+					ta := ui.TextArea(c, &a.aiPrompt).FillWidth().Height(112).FontSize(12.5).Label("功能描述").
+						Placeholder("例如：PA5 接 LED，上电初始化后每 500ms 翻转一次；同时用 USART1 每 1 秒打印一次 counter 计数。")
+					_ = ta
+					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+						examples := []string{
+							"PA5 接 LED，每 500ms 翻转一次",
+							"PA0 采集 ADC，并通过 USART1 每秒打印电压值",
+							"用 Ra-01 LoRa 模块初始化并每 2 秒发送一次 hello",
+							"初始化 BU03 UWB 模块并循环测距，通过串口打印距离",
+						}
+						for _, ex := range examples {
+							text := ex
+							chip := ui.ButtonBase(c).Padding(5, 9).Radius(13).Background(p.Surface2).Border(1, p.Border).Cursor(ui.CursorPointer).Tooltip("点击填入示例描述")
+							if chip.Hovered() {
+								chip = chip.Background(p.AccentSoft).Border(1, p.Accent)
+							}
+							if chip.Clicked() {
+								a.aiPrompt = text
+							}
+							chip.Children(func() {
+								ui.Text(c, text).FontSize(10.8).TextColor(p.Text2).SingleLine()
+							})
+						}
+					})
+					ui.Text(c, "目标芯片："+a.proj.Chip+"。生成成功后会替换当前工程主画布（可用 Ctrl+Z 撤销）；会尽量复用工程已有子程序。").FontSize(10.8).TextColor(p.Text3).Wrap()
+
+					// Custom API configuration.
+					ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "AI 接口设置（可自定义）").FontSize(12).Bold().TextColor(p.Text2).Grow(1).SingleLine()
+							if a.aiCfg.APIKey != "" {
+								badge(c, p, "已配置 Key", p.Success, p.SuccessSoft)
+							} else {
+								badge(c, p, "未配置 Key", p.Warn, p.WarnSoft)
+							}
+						})
+						ui.Text(c, "API 地址（完整 chat/completions URL）").FontSize(10.5).TextColor(p.Text3).SingleLine()
+						ui.TextInput(c, &a.aiDraft.Endpoint).FillWidth().Font(monoFont).FontSize(11.5).Label("API 地址").Placeholder(DefaultAIEndpoint)
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							ui.Column(c).Grow(1).Gap(3).Children(func() {
+								ui.Text(c, "模型名称").FontSize(10.5).TextColor(p.Text3).SingleLine()
+								ui.TextInput(c, &a.aiDraft.Model).FillWidth().Font(monoFont).FontSize(11.5).Label("模型名称").Placeholder(DefaultAIModel)
+							})
+							ui.Column(c).Grow(1.5).Gap(3).Children(func() {
+								ui.Text(c, "API Key").FontSize(10.5).TextColor(p.Text3).SingleLine()
+								ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").Placeholder("sk-...")
+							})
+						})
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							saveBtn := ui.Button(c, "保存为默认设置").Padding(4, 9).Radius(6).FontSize(11).Cursor(ui.CursorPointer).Tooltip("写入本机用户配置，下次启动自动加载")
+							if saveBtn.Clicked() {
+								a.saveAISettings()
+							}
+							resetBtn := ui.Button(c, "恢复内置接口").Padding(4, 9).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+							if resetBtn.Clicked() {
+								a.aiDraft.Endpoint = DefaultAIEndpoint
+								a.aiDraft.Model = DefaultAIModel
+								a.aiError = ""
+							}
+							ui.Text(c, "保存位置："+aiUserConfigPath()).FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine().Tooltip(aiUserConfigPath())
+						})
+					})
+					if a.aiError != "" {
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.45)).Children(func() {
+							ui.Text(c, "生成失败").FontSize(11.5).Bold().TextColor(p.Danger).SingleLine()
+							ui.Text(c, a.aiError).FontSize(11).TextColor(p.Text).Wrap()
+						})
+					}
+					if a.aiSummary != "" {
+						ui.Text(c, a.aiSummary).FontSize(10.8).TextColor(p.Text3).Wrap()
+					}
+				})
+			})
+			dialogFooterRow(c, p, func() {
+				if a.aiGenerating {
+					ui.Text(c, "AI 正在思考并生成版图，请稍候…").FontSize(11.5).TextColor(p.Accent).Grow(1).SingleLine()
+					stop := ui.Button(c, "停止等待").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+					if stop.Clicked() {
+						a.cancelAIGeneration()
+					}
+					return
+				}
+				ui.Text(c, "快捷键 Ctrl+B 打开本窗口").FontSize(10.5).TextColor(p.Text4).Grow(1).SingleLine()
+				cancel := ui.Button(c, "取消").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if cancel.Clicked() {
+					a.aiOpen = false
+				}
+				genBtn := ui.PrimaryButton(c, "生成版图").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if genBtn.Clicked() {
+					a.runAILayout()
+				}
+			})
+		})
+	})
+}
+
+// ================= Source file dialog =================
+
+func (a *App) sourceIsExtra(path string) bool {
+	_, ok := a.proj.ExtraSources[path]
+	return ok
+}
+
+func (a *App) sourceDialog(c *ui.Context, p palette) {
+	if !a.sourceOpen {
+		return
+	}
+	path := a.sourcePath
+	isExtra := a.sourceIsExtra(path)
+	_, isImported := a.proj.ImportedFiles[path]
+	_, isBin := a.proj.ImportedBin[path]
+	changed := false
+	if !isBin && !a.sourceReadOnly {
+		if v, ok := a.proj.ExtraSources[path]; ok {
+			changed = v != a.sourceEdit
+		} else if v, ok := a.proj.ImportedFiles[path]; ok {
+			changed = v != a.sourceEdit
+		}
+	}
+	hint := "可在此直接编辑源码并保存；导出时按原路径写回。"
+	if isExtra {
+		hint = "新增源码文件：保存后会随工程导出到 extra/ 目录，并自动加入 Makefile 编译。"
+	} else if isImported {
+		hint = "原工程源码：修改后导出时会写回原相对路径；Ctrl+S 可快速保存。"
+	} else if isBin {
+		hint = "该文件不是 UTF-8 文本（如 Keil 工程、二进制/GBK 文件），已按 Base64 原样保留，导出时原样写回，此处只读。"
+	}
+	ui.DialogBase(c, &a.sourceOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 1000, 720)
+		panel.Children(func() {
+			dialogHeader(c, p, path, hint, func() { a.sourceOpen = false })
+			ui.Row(c).FillWidth().Shrink(0).Padding(0, 20, 8, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+				if isExtra {
+					badge(c, p, "新增源码", p.Accent, p.AccentSoft)
+				} else if isImported {
+					badge(c, p, "原工程源码", p.Warn, p.WarnSoft)
+				} else if isBin {
+					badge(c, p, "非 UTF-8 / 只读", p.Text3, p.Surface2)
+				}
+				if changed {
+					badge(c, p, "● 有未保存修改", p.Warn, p.WarnSoft)
+				}
+				ui.Box(c).Grow(1)
+				lines := strings.Count(a.sourceEdit, "\n") + 1
+				ui.Text(c, fmt.Sprintf("%d 行 · %d 字符", lines, len([]rune(a.sourceEdit)))).FontSize(10.5).TextColor(p.Text3).SingleLine()
+			})
+			if isBin || a.sourceReadOnly {
+				ui.Box(c).Grow(1).FillWidth().Background(p.CodeBg).Clip().Children(func() {
+					ui.ScrollBoth(c).Fill().Children(func() {
+						ui.Text(c, a.sourceEdit).Font(monoFont).FontSize(12.2).TextColor(p.Text3).Padding(12).Wrap()
+					})
+				})
+			} else {
+				area := ui.TextArea(c, &a.sourceEdit).Grow(1).FillWidth().Font(monoFont).FontSize(12.5).Padding(12).Background(p.CodeBg).TextColor(p.Text).Label("源码内容")
+				if a.sourceStart {
+					// mygo puts the initial caret at the end; show source files from line 1.
+					area = area.SetTextSelection(0, 0)
+					a.sourceStart = false
+				}
+				area.OnChange(func() {
+					a.sourceDirty = true
+				})
+			}
+			dialogFooterRow(c, p, func() {
+				if isExtra {
+					del := ui.Button(c, "从工程移除").Padding(6, 12).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("从工程中删除这个新增源码文件（可撤销）")
+					if del.Clicked() {
+						a.deleteExtraSourceFile(path)
+					}
+				}
+				ui.Box(c).Grow(1)
+				if isBin {
+					ui.Text(c, "二进制 / 非 UTF-8 文件不可编辑，导出时原样保留").FontSize(10.8).TextColor(p.Text4).SingleLine()
+					return
+				}
+				closeBtn := ui.Button(c, "关闭").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if closeBtn.Clicked() {
+					a.sourceOpen = false
+				}
+				saveBtn := ui.PrimaryButton(c, "保存修改").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if !changed {
+					saveBtn = saveBtn.Disabled(true)
+				}
+				if saveBtn.Clicked() && changed {
+					a.saveSourceFile()
+				}
+			})
+		})
+	})
+}
+
+// ================= Guide dialog =================
+
+func (a *App) guideDialog(c *ui.Context, p palette) {
+	if !a.guideOpen {
+		return
+	}
+	sections := []struct {
+		title string
+		body  string
+	}{
+		{"1. 可视化画布：拖动代码块与连线",
+			"从左侧「积木」点击（添加到画布中心）或直接拖到画布指定位置；按住代码块拖动可移动，连线从块右侧输出圆点拖到另一个块左侧输入圆点。\n选中代码块或连线后，可在顶部工具栏复制 / 删除，或右键画布使用菜单；右侧检查器可修改引脚、端口、模块、条件等全部参数。\n滚轮平移画布，Ctrl+滚轮缩放，拖动空白处平移；顶部「自动布局」「适应」可整理视图。"},
+		{"2. 子程序（函数级画布）",
+			"左侧「子程序」页签列出主程序与所有子程序，可点「新建子程序」创建函数画布；在主画布里添加「调用子程序」积木并选择目标子程序即可调用。\n导入杂乱工程时，解析出的每个 C 函数都会自动成为独立的子程序画布，不会全部塞进 main；你可以在子程序画布里查看它的控制链并继续编辑。"},
+		{"3. 写业务代码与添加源码文件",
+			"中间「业务代码」页签：编写工程级 C 代码（全局变量、辅助函数、状态机等），会写入生成工程 main.c 的用户代码区。\n左侧「源码」页签：点「添加文件」把已有 .c/.h 加入工程，或点「新建 .c」创建独立业务文件；点击任意文件可编辑并保存，导出时自动输出。\n画布「自定义 C 代码」积木：在流程中插入局部 C 语句；「导入函数」块保留原函数源码。"},
+		{"4. 无线模块组件（Ai-Thinker 全系列）",
+			"左侧「积木」底部的模块组件覆盖 23 个模块：LoRa 14 个（Ra-01 / Ra-01S / Ra-02 / Ra-05 等）、2.4G 4 个（BK2425 / CI24R1 / NRF24L01P / SI24R1）、RF433 2 个（Ai-SG01 系列）、UWB 3 个（BU01 / BU03 / BU04）。\n点击或拖入即添加「无线模块初始化」代码块并自动选中对应模块；再配「无线发送」「无线接收」「无线指令」「UWB 测距」使用。导出工程自动生成对应驱动头文件。"},
+		{"5. AI 描述生成版图（API 可自定义）",
+			"点击顶部「AI 版图」（或按 Ctrl+B），用中文描述功能，例如“PA5 每 500ms 翻转 LED，USART1 每秒打印计数”。AI 返回积木与连线后会自动排版并应用到主画布，可 Ctrl+Z 撤销。\n弹窗内可自定义 API 地址（任意 OpenAI 兼容 /v1/chat/completions）、模型名称、API Key，并点击「保存为默认设置」持久化到本机用户配置；默认已内置官方接口。"},
+		{"6. 引脚图弹窗与冲突修复",
+			"点击顶部「引脚图」打开小窗弹窗：左边大图显示芯片全部引脚（按占用 / 冲突 / 系统着色），右边显示所选引脚的说明、占用位置和修复方案，左右同时可见。\n右侧「工程体检与修复」会列出所有引脚冲突、无效调用、重复初始化，并给出可点击执行的修复按钮（例如改到空闲引脚或删除冲突块），点击即可修改并保留撤销记录。"},
+		{"7. 导入杂乱工程 / 导出完整工程",
+			"「导入工程」支持任意杂乱 Keil / C 工程文件夹（如 STM32F103C8T6-PingPong）：自动识别芯片、Ai-Thinker 模块线索，完整保留原工程所有文本/非文本文件，把 C 函数拆分成子程序画布并识别 main。\n「导出工程」：导入工程会保留全部原文件与原目录结构，并在 TileMCU/ 子目录输出新生成的代码工程与 project.tilemcu.json；全新工程直接输出完整可编译 C 工程（Core/、drivers/、Makefile、CMakeLists.txt、README）。"},
+		{"8. 快捷键与常用操作",
+			"Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+O 导入 · Ctrl+E 导出 · Ctrl+B AI 版图 · Ctrl+S 保存已打开的源码弹窗。\n切换芯片：顶部下拉框选择 STM32 / ESP32 / ESP8266 / STC / PY32 / ASR6601 / TL3238E1 等，引脚与总线选项会自动适配。\n深色 / 浅色主题可在右上角切换；所有拖拽、缩放与画布交互均为原生 GPU 绘制，无 WebView。"},
+	}
+	ui.DialogBase(c, &a.guideOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 780, 720)
+		panel.Children(func() {
+			dialogHeader(c, p, "上手指南 · TileMCU（测试用例上手指南）",
+				"原生 GPU 界面，无 WebView。8 个要点带你从导入工程、拖积木写业务代码，到 AI 生成版图与导出编译。",
+				func() { a.guideOpen = false })
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 20, 14, 20).Gap(10).Children(func() {
+					for _, sec := range sections {
+						s := sec
+						ui.Column(c).FillWidth().Gap(4).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							ui.Text(c, s.title).FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
+							ui.Text(c, s.body).FontSize(11.3).TextColor(p.Text2).Wrap()
+						})
+					}
+				})
+			})
+			dialogFooterRow(c, p, func() {
+				ui.Text(c, "提示：右上角随时可再次打开本指南").FontSize(10.8).TextColor(p.Text4).Grow(1).SingleLine()
+				ok := ui.PrimaryButton(c, "知道了，开始使用").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if ok.Clicked() {
+					a.guideOpen = false
+				}
+			})
+		})
+	})
+}

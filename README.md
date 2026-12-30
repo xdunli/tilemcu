@@ -1,72 +1,93 @@
-# TileMCU
+# TileMCU（测试用例上手指南 · 原生版）
 
-TileMCU 是一个用 Go + [mygo](https://github.com/egoist/mygo) 构建的桌面应用，界面由 mygo 的 GPU 能力直接绘制，编译成单个可执行文件，把框图编辑器、AI 版图、代码生成、导入/导出工程、引脚图、账户与管理页面整合在同一个工作区中。
+TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.com/egoist/mygo) 的 `ui` 包在 GPU 上直接绘制，**没有 WebView、没有内嵌浏览器、没有本地 HTTP 静态服务器**。单个 Go 可执行文件即可运行，用于把嵌入式 C / Keil 工程变成可拖动、可连线、可读执行链路的可视化积木画布，并继续编写业务代码、AI 生成版图、导出完整可编译工程。
 
 > #嘉立创EDA AI生态热身赛
-## 特点
+## 功能一览
 
-- **完整功能**：内置框图编辑器、AI 版图、代码生成、导入/导出工程、引脚图、账户/管理页面等功能。
-- **单一 Go 二进制**：Go 1.27 + mygo v0.11.1（Windows 使用系统 WebView2），启动快、编译快、内存占用低。
-- **全套原生能力桥**：提供完整的 `/native/call` 契约（窗口控制、多窗口/窗口通信、文件系统授权与读写、目录/文件选择器、消息框、通知、剪贴板、主题、外部链接等）。
-- **本地静态服务**：内嵌 `web/dist`，监听 `127.0.0.1:47990`（被占用时顺延到 47991–47999）；已有本地项目与设置可以直接沿用。
-- **在线代理**：保留 `/api/*` 代理与桌面端 WebDAV 代理 `/api/dav-proxy`；可通过环境变量 `TILEMCU_API_BASE` 指定在线服务地址。
+- **原生可视化画布**：积木拖动、端口拖线、贝塞尔连线、缩放 / 平移（滚轮平移、Ctrl+滚轮缩放）、自动布局、适应窗口、右键菜单、撤销 / 重做、复制 / 删除代码块与连线。
+- **丰富的积木库**：控制流程、GPIO / ADC / PWM、UART / I2C / SPI、无线模块、自定义 C 代码、调用子程序等；右侧检查器可编辑全部参数、引脚与端口。
+- **子程序（函数级画布）**：左侧「子程序」可新建 / 切换 / 删除；主画布通过「调用子程序」积木调用。导入工程时解析出的每个 C 函数都会成为独立子程序画布，不会全部塞进 `main`。
+- **23 个 Ai-Thinker 无线模块组件**：
+  - LoRa 14 个：Ra-01 / Ra-01H / Ra-01S / Ra-01S-P / Ra-01SC / Ra-01SC-P / Ra-01SCH / Ra-01SCH-P / Ra-01SH / Ra-01SH-P / Ra-02 / Ra-03SCH / Ra-05 / Ra-05U；
+  - 2.4G 4 个：BK2425 / CI24R1 / NRF24L01P / SI24R1；
+  - RF433 2 个：Ai-SG01 / Ai-SG01-P；
+  - UWB 3 个：BU01 / BU03 / BU04。
+- **多芯片支持**：STM32F103 系列、ESP32 / ESP8266、STC8051U / STC32G12K128、PY32F030K18T、**ASR6601**、**TL3238E1**、ASR6501 / 6502、TL3238 系列等；切换芯片后引脚与外设选项自动适配。
+- **业务代码与源码编辑**：
+  - 中间「生成代码」页只读预览全部生成文件并可复制全文；
+  - 中间「业务代码」页编写工程级 C 代码（全局变量、辅助函数、状态机等），写入生成 `main.c` 的用户业务代码区；
+  - 左侧「源码」页可添加已有 `.c/.h`、新建 `.c`、打开源码弹窗编辑保存（Ctrl+S）；导入的原工程文件（含 GBK 编码文件）会按原编码写回。
+- **AI 描述生成版图**：中文描述需求，AI 返回积木 + 连线并自动排版到主画布，可 Ctrl+Z 撤销。弹窗内可自定义 API 地址（任意 OpenAI 兼容 `/v1/chat/completions`）、模型名称与 API Key，并保存为默认设置。
+- **引脚图弹窗**：左右布局小窗——左侧大图显示芯片全部引脚（未占用 / 已占用 / 冲突 / 系统晶振着色），右侧显示所选引脚说明、所有占用位置与冲突修复按钮；不跳出主界面。
+- **工程体检与冲突修复**：右侧面板列出引脚冲突、无效子程序调用、重复模块初始化，并给出可点击的一键修复（改到空闲引脚或删除冲突块），保留撤销记录。
+- **杂乱 Keil / C 工程导入导出**：
+  - 导入任意杂乱工程文件夹：自动识别芯片与模块线索，保留原工程全部源码 / 工程文件，拆分 C 函数为子程序画布，识别 `main()`；
+  - 导出：导入工程会保留全部原文件与原目录结构，并在 `TileMCU/` 子目录输出新生成的代码工程与 `project.tilemcu.json`；全新工程直接输出完整可编译 C 工程（`Core/`、`drivers/`、`Makefile`、`CMakeLists.txt`、`README.md`）。
+- **其他**：深浅主题切换、软件内上手指南、状态栏进度提示、文件拖入窗口直接导入文件夹。
 
 ## 构建与运行
 
-要求：Windows 10/11（安装 Microsoft Edge WebView2 Runtime，Win11 自带）、Go 1.27.3 及以上。
+要求：Windows 10/11，Go 1.27.5 及以上；原生 GPU 绘制不依赖 WebView2。
 
 ```powershell
 cd D:\tilemcu
 
-# 运行测试
+# 常规测试（离线，约 5 秒）
 go test ./...
 
-# 构建（单文件，约 29 MB）
-go build -trimpath -ldflags "-s -w" -o tilemcu.exe .
+# 实时调用 AI 接口的集成测试（可选，约 25 秒）
+$env:TILEMCU_LIVE_AI = "1"
+go test -run TestLiveAIGenerate -v .
+Remove-Item Env:TILEMCU_LIVE_AI
 
-# 启动
+# 构建原生可执行文件
+go build -o tilemcu.exe .
+
+# 启动（可直接带一个工程文件夹参数，启动后自动导入）
 .\tilemcu.exe
+.\tilemcu.exe D:\Ai-Thinker-LoRa-Driver\Ra-01\STM32F103C8T6-PingPong
 ```
 
-首次启动会创建 `1440x900` 的编辑器主窗口。也可以直接下载仓库中的 `tilemcu.exe` 运行。
+## AI 接口配置
+
+默认接口已内置（OpenAI 兼容接口），配置文件 `ai.local.json` 通过 `go:embed` 编入可执行文件并已被 `.gitignore` 忽略。程序按以下优先级合并配置：
+
+1. 内置 `ai.local.json`（默认 endpoint / model / key）；
+2. 用户在界面「AI 版图」里点「保存为默认设置」写入的 `%APPDATA%\TileMCU\ai.json`（Windows）；
+3. 环境变量 `TILEMCU_AI_ENDPOINT` / `TILEMCU_AI_KEY` / `TILEMCU_AI_MODEL`。
 
 ## 目录结构
 
 ```
 tilemcu/
-├─ main.go          # 应用入口、mygo 窗口与无 WebView2 兜底界面
-├─ native.go        # 原生能力桥：窗口/文件/对话框/剪贴板/菜单等
-├─ server.go        # 内嵌静态资源服务、/native/call、/kernel/call、/api 代理
-├─ server_test.go   # 资源路由、原生能力、文件边界、DAV 代理测试
-├─ native_test.go   # 路径安全、参数解析等单元测试
-├─ web/dist/        # 内嵌的 tilemcu 前端产物（含 rosetack-shell.js）
-├─ go.mod / go.sum
-└─ README.md
+├─ main.go          # 原生入口：mygo 窗口、图标、文件拖入、启动参数
+├─ app.go           # 应用状态、撤销/重做、校验与冲突修复、导入导出、AI、源码管理
+├─ ui.go            # 主界面：顶栏、左侧积木/子程序/源码、画布/代码/业务代码、右侧检查器、状态栏
+├─ ui_dialogs.go    # 原生弹窗：引脚图（左图右信息）、AI 版图、源码编辑、上手指南
+├─ canvas.go        # 自绘画布：积木卡片、贝塞尔连线、端口、命中测试、拖拽/平移/缩放交互
+├─ model.go         # 工程/画布/积木/连线数据模型、自动布局、深拷贝与撤销快照
+├─ blocks.go        # 积木定义库与参数、摘要、端口定义
+├─ chip.go          # 芯片目录（引脚、封装、外设资源、系统引脚说明）
+├─ modules.go       # 23 个 Ai-Thinker 模块组件与驱动头文件生成
+├─ codegen.go       # 生成可编译 C 工程：main.c、blocks.c、tile_hal、board_pins、Makefile 等
+├─ import.go        # 杂乱工程扫描、编码识别（UTF-8/GBK）、C 函数解析与子程序拆分
+├─ export.go        # 导出生成工程 + 原工程文件保留（按原编码写回）
+├─ ai.go            # AI 提示词、OpenAI 兼容请求、JSON 解析、积木类型归一化与别名
+├─ theme.go         # 深色/浅色配色
+├─ core_test.go     # 模块/芯片、demo gcc 编译、杂乱工程导入导出、AI 解析、冲突修复、撤销测试
+├─ ai_live_test.go  # 可选的真实 AI 接口生成测试（TILEMCU_LIVE_AI=1）
+├─ assets/          # 窗口图标
+└─ go.mod / go.sum / README.md
 ```
 
-## 原生能力对照
+## 导入与导出说明
 
-桌面端提供以下原生能力，接口路径与响应格式保持一致：
+- 样例工程 `D:\Ai-Thinker-LoRa-Driver\Ra-01\STM32F103C8T6-PingPong` 导入后会保留 80 个原工程文件（`.c/.h/.s/.uvprojx/.uvoptx/.bat/.md` 等），识别 54 个函数 / 53 个子程序画布并自动识别为 STM32F103C8T6；`USER/main.c` 的 GBK 中文注释在软件内正常显示与编辑，导出时恢复 GBK 编码写回。
+- 导出导入工程时，原文件写到导出目录根下保持相对路径不变，新生成工程写到 `TileMCU/` 子目录；原始 `USER/main.c` 不会被覆盖，方便对比与继续在原 Keil 工程里编译。
+- 全新工程（未导入）导出的 `Core/`、`drivers/`、`Makefile` 可直接由 `gcc` 构建主机可执行文件用于验证逻辑；无线模块驱动头文件为可编译占位实现，面向真实硬件时替换为 `D:\Ai-Thinker-*-Driver` 对应模块目录中的官方驱动即可。
 
-- 系统/应用：`get-system-info`、`app-info`、`set-theme-source`、`notify`、`open-external`
-- 窗口：`window-control`、`window-drag`、`window-open`、`window-swap`、`window-resize`、`window-post`、`set-window-title`、`window-traffic-lights`
-- 对话框与剪贴板：`modal`、`context-menu`（mygo 原生菜单）、`clipboard-read`、`clipboard-write`
-- 文件系统（仅限已授权目录或用户逐个选择的文件）：`fs-authorize-root`、`fs-pick-directory`、`fs-pick-file`、`fs-list`、`fs-read`、`fs-write`、`fs-mkdir`、`fs-rename`、`fs-remove`
-- 其他：`/kernel/call`（返回无内核错误桩）、`/api/*` 与 `/api/dav-proxy` 代理
+## 性能说明
 
-前端通过 `rosetack-shell.js` 注入的 `window.__MCU_DESKTOP__ = true` 与 `window.__rosetackWindowId` 识别桌面环境；`/native/call` 返回原始 JSON 值。
-
-## 更新前端
-
-当前 `web/dist` 是 TileMCU 的前端构建产物，并完成两处桌面适配：
-
-1. 各 HTML 页面在模块脚本前注入 `<script src="/rosetack-shell.js"></script>`；
-2. `rosetack-shell.js` 的 `useNative` 同时兼容原始返回值与 `{ v: ... }` 包装。
-
-如果重新构建了 `tilemcu` 前端，把新的 `dist` 覆盖到 `web/dist` 后按上述两点处理，再重新 `go build` 即可。
-
-## 说明
-
-- 多窗口与 Child WebView 共用同一个本地服务与原生桥；窗口 ID 通过预加载脚本写入 `window.__rosetackWindowId`。
-- 文件系统安全边界：授权根目录后仅允许访问根目录内路径（解析符号链接后判断）；未授权根目录时只允许读取/写入用户通过文件选择器明确选中的文件；根目录本身禁止重命名与删除。
-- `/native/call` 为桌面端本机回环接口；如使用代理或远程访问，请勿暴露 `47990-47999` 端口。
+- 画布内容全部在单个原生 `Draw` 回调内用 `Painter` 绘制，平移/缩放只改变变换参数，不会重新初始化画布或触发加载动画。
+- 每次帧构建只做轻量布局计算；导入扫描、导出写盘、AI 网络请求都在后台 goroutine 执行，完成后回到主线程刷新界面。

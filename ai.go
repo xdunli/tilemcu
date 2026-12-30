@@ -1,0 +1,849 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	DefaultAIEndpoint = "https://go.tilemcu.com/api/ai/chat"
+	DefaultAIModel    = "telechat3-438b-a24b"
+)
+
+//go:embed ai.local.json
+var aiLocalDefaults []byte
+
+// AIConfig stores customizable OpenAI-compatible chat-completions settings.
+type AIConfig struct {
+	Endpoint string `json:"endpoint"`
+	APIKey   string `json:"apiKey"`
+	Model    string `json:"model"`
+}
+
+type AIBlockPlan struct {
+	Type   string
+	Label  string
+	Params map[string]string
+}
+
+type AIPlan struct {
+	Name        string
+	Description string
+	Blocks      []AIBlockPlan
+	Edges       [][4]any
+}
+
+type AILayoutResult struct {
+	Project     *Project
+	PlanName    string
+	Description string
+	Summary     string
+	Warnings    []string
+	Raw         string
+	BlockCount  int
+	EdgeCount   int
+}
+
+func NormalizeAIConfig(c AIConfig) AIConfig {
+	c.Endpoint = strings.TrimSpace(c.Endpoint)
+	c.APIKey = strings.TrimSpace(c.APIKey)
+	c.Model = strings.TrimSpace(c.Model)
+	if c.Endpoint == "" {
+		c.Endpoint = DefaultAIEndpoint
+	}
+	if c.Model == "" {
+		c.Model = DefaultAIModel
+	}
+	return c
+}
+
+func aiUserConfigPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "TileMCU", "ai.json")
+}
+
+// LoadAIConfig merges built-in local defaults, user config and environment
+// overrides (TILEMCU_AI_ENDPOINT / TILEMCU_AI_KEY / TILEMCU_AI_MODEL).
+func LoadAIConfig() AIConfig {
+	cfg := AIConfig{Endpoint: DefaultAIEndpoint, Model: DefaultAIModel}
+	if len(aiLocalDefaults) > 0 {
+		var local AIConfig
+		if json.Unmarshal(aiLocalDefaults, &local) == nil {
+			cfg = NormalizeAIConfig(AIConfig{Endpoint: firstNonEmpty(local.Endpoint, cfg.Endpoint), Model: firstNonEmpty(local.Model, cfg.Model), APIKey: local.APIKey})
+		}
+	}
+	if raw, err := os.ReadFile(aiUserConfigPath()); err == nil {
+		var saved AIConfig
+		if json.Unmarshal(raw, &saved) == nil {
+			cfg = NormalizeAIConfig(AIConfig{Endpoint: firstNonEmpty(saved.Endpoint, cfg.Endpoint), Model: firstNonEmpty(saved.Model, cfg.Model), APIKey: firstNonEmpty(saved.APIKey, cfg.APIKey)})
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("TILEMCU_AI_ENDPOINT")); v != "" {
+		cfg.Endpoint = v
+	}
+	if v := strings.TrimSpace(os.Getenv("TILEMCU_AI_KEY")); v != "" {
+		cfg.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("TILEMCU_AI_MODEL")); v != "" {
+		cfg.Model = v
+	}
+	return NormalizeAIConfig(cfg)
+}
+
+func SaveAIConfig(cfg AIConfig) error {
+	cfg = NormalizeAIConfig(cfg)
+	path := aiUserConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return strings.TrimSpace(b)
+}
+
+func ValidateAIEndpoint(endpoint string) error {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return errors.New("AI API 地址不是合法 URL")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("AI API 地址必须使用 http 或 https")
+	}
+	return nil
+}
+
+func buildAIMessages(prompt string, chipName string) []map[string]string {
+	chip := ChipByName(chipName)
+	if chip == nil {
+		chip = ChipByName(DefaultChipName)
+	}
+	var cat strings.Builder
+	for _, d := range blockDefs {
+		if d.Hidden {
+			continue
+		}
+		cat.WriteString(d.Type + " | " + d.Name + " | " + d.Category + " | params:")
+		if len(d.Params) == 0 {
+			cat.WriteString(" none")
+		}
+		for _, p := range d.Params {
+			cat.WriteString(" " + p.Key + "=" + p.Default)
+			if len(p.Options) > 0 && len(p.Options) <= 8 {
+				cat.WriteString("[" + strings.Join(p.Options, "|") + "]")
+			}
+			if p.Dynamic != "" {
+				cat.WriteString("[chip." + p.Dynamic + "]")
+			}
+			if p.Kind == "module" {
+				cat.WriteString("[module]")
+			}
+			cat.WriteString(";")
+		}
+		cat.WriteString("\n")
+	}
+	pins := strings.Join(chip.Pins, ", ")
+	if len(chip.Pins) > 48 {
+		pins = strings.Join(chip.Pins[:48], ", ") + ", ..."
+	}
+	modules := strings.Join(AllModuleNames(), ", ")
+	system := fmt.Sprintf(`你是 TileMCU 原生嵌入式可视化开发软件的 AI 版图设计师。
+把用户的中文/英文需求转换为一个可生成 C 代码的混合硬件模块+代码块流程图。
+只返回一个 JSON 对象，不要 Markdown 代码围栏，不要解释文字。
+
+JSON schema:
+{"name":"snake_case_name","description":"一句话中文说明","chip":"%s","blocks":[{"type":"block.type","label":"中文短标签","params":{"key":"value"}}],"edges":[[fromIndex,toIndex,"fromPort","toPort"]]}
+
+规则：
+- 目标芯片固定为 %s（%s，封装 %s，%dKB Flash / %dKB RAM）。不要更换芯片。
+- 只能使用下面 BLOCK CATALOG 中的 type，不能发明新类型。
+- blocks 数量 1 到 14 个，按执行顺序排列；每个 block 的 params 必须覆盖关键参数并取合法值。
+- 引脚必须从该芯片可用引脚中选择：%s
+- 可用外设：UART=%s；I2C=%s；SPI=%s；TIMER=%s；ADC=%s
+- 无线模块只能用这些精确名称：%s
+  当需求提到 LoRa / 2.4G / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G 用 GPIO 的 SPI+CS/IRQ/RST 引脚，RF433/UWB 用 UART 实例。
+- 若需要持续运行，使用 flow.loop（condition 默认 "1"），把循环体第一个块连到 flow.loop 的 "body" 端口，退出流程连 "exit"。
+- 条件分支使用 flow.if，true 分支连 "true" 端口，false 分支连 "false" 端口。
+- 普通块按顺序连线："out" -> "in"。UART 写寄存器/I2C/SPI 等参数要合理。
+- edges 使用 blocks 数组的 0-based 下标：[fromIndex, toIndex, fromPort, toPort]；fromPort 默认 "out"，toPort 默认 "in"。
+- 例：LED 闪烁 = gpio.init(PA5) -> flow.loop("1") -> [1,"body"] gpio.toggle(PA5) -> flow.delay(500)。
+- 不要输出与流程无关的说明；description 用用户语言简短描述。
+
+BLOCK CATALOG (type | label | category | params):
+%s`, chip.Name, chip.Name, chip.Core, chip.Package, chip.FlashKB, chip.RAMKB, pins,
+		strings.Join(chip.UART, ", "), strings.Join(chip.I2C, ", "), strings.Join(chip.SPI, ", "),
+		strings.Join(chip.Timers, ", "), strings.Join(chip.ADC, ", "), modules, cat.String())
+	return []map[string]string{
+		{"role": "system", "content": system},
+		{"role": "user", "content": strings.TrimSpace(prompt)},
+	}
+}
+
+type aiChatRequest struct {
+	Model       string              `json:"model"`
+	Messages    []map[string]string `json:"messages"`
+	Temperature float64             `json:"temperature"`
+	Stream      bool                `json:"stream"`
+}
+
+type aiChatResponse struct {
+	Choices []struct {
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func extractMessageContent(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []map[string]any
+	if json.Unmarshal(raw, &parts) == nil {
+		var b strings.Builder
+		for _, part := range parts {
+			for _, k := range []string{"text", "content"} {
+				if v, ok := part[k].(string); ok {
+					b.WriteString(v)
+				}
+			}
+		}
+		return b.String()
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, k := range []string{"text", "content", "reasoning_content"} {
+			if v, ok := obj[k].(string); ok && v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+	cfg = NormalizeAIConfig(cfg)
+	if cfg.APIKey == "" {
+		return "", errors.New("未配置 AI API Key，请在“AI 设置”里填写")
+	}
+	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(aiChatRequest{Model: cfg.Model, Messages: messages, Temperature: 0.2, Stream: false})
+	if err != nil {
+		return "", err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: 95 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("请求 AI 接口失败：%w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return "", fmt.Errorf("读取 AI 响应失败：%w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := strings.TrimSpace(string(body))
+		if len(snippet) > 400 {
+			snippet = snippet[:400]
+		}
+		return "", fmt.Errorf("AI 接口返回 HTTP %d：%s", resp.StatusCode, snippet)
+	}
+	var parsed aiChatResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("AI 响应不是合法 JSON：%w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return "", errors.New("AI 接口错误：" + parsed.Error.Message)
+	}
+	if len(parsed.Choices) == 0 {
+		return "", errors.New("AI 响应中没有 choices 内容")
+	}
+	content := extractMessageContent(parsed.Choices[0].Message.Content)
+	if strings.TrimSpace(content) == "" {
+		return "", errors.New("AI 返回了空内容")
+	}
+	return content, nil
+}
+
+// GenerateAILayout asks the configured AI endpoint for a block layout and
+// validates/assembles it into a real Project (ready for code generation).
+func GenerateAILayout(ctx context.Context, cfg AIConfig, chipName string, prompt string, current *Project) (*AILayoutResult, error) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, errors.New("请先描述你想要的工程功能")
+	}
+	chip := ChipByName(chipName)
+	if chip == nil {
+		if current != nil {
+			chip = ChipByName(current.Chip)
+		}
+		if chip == nil {
+			chip = ChipByName(DefaultChipName)
+		}
+	}
+	raw, err := callAIChat(ctx, cfg, buildAIMessages(prompt, chip.Name))
+	if err != nil {
+		return nil, err
+	}
+	res, err := parseAILayout(raw, chip, current)
+	if err != nil {
+		return nil, err
+	}
+	res.Raw = raw
+	return res, nil
+}
+
+var trailingCommaRe = regexp.MustCompile(`,\s*([}\]])`)
+
+func extractJSONObject(raw string) (string, error) {
+	text := strings.TrimSpace(raw)
+	// Strip Markdown fences if present.
+	fenceRe := regexp.MustCompile("(?s)^```[a-zA-Z0-9_-]*\\s*(.*?)\\s*```$")
+	if m := fenceRe.FindStringSubmatch(text); len(m) == 2 {
+		text = strings.TrimSpace(m[1])
+	}
+	start := strings.Index(text, "{")
+	if start < 0 {
+		return "", errors.New("AI 返回内容中没有 JSON 对象")
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(text); i++ {
+		c := text[i]
+		if inString {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return text[start : i+1], nil
+			}
+		}
+	}
+	return "", errors.New("AI 返回的 JSON 对象不完整")
+}
+
+func decodeJSONObject(raw string) (map[string]any, error) {
+	objText, err := extractJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	try := []string{objText, trailingCommaRe.ReplaceAllString(objText, "$1")}
+	var lastErr error
+	for _, candidate := range try {
+		dec := json.NewDecoder(strings.NewReader(candidate))
+		dec.UseNumber()
+		var obj map[string]any
+		if err := dec.Decode(&obj); err == nil {
+			return obj, nil
+		} else {
+			lastErr = err
+		}
+	}
+	return nil, fmt.Errorf("AI 返回的 JSON 无法解析：%v", lastErr)
+}
+
+func jsonScalarToString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case json.Number:
+		return t.String()
+	case float64:
+		if t == float64(int64(t)) {
+			return strconv.FormatInt(int64(t), 10)
+		}
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case bool:
+		if t {
+			return "1"
+		}
+		return "0"
+	case int:
+		return strconv.Itoa(t)
+	case nil:
+		return ""
+	default:
+		return ""
+	}
+}
+
+func jsonNumberInt(v any) (int, bool) {
+	switch t := v.(type) {
+	case json.Number:
+		if n, err := strconv.Atoi(t.String()); err == nil {
+			return n, true
+		}
+		if f, err := t.Float64(); err == nil {
+			return int(f), true
+		}
+	case float64:
+		return int(t), true
+	case int:
+		return t, true
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(t)); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+var aiBlockAliases = map[string]string{
+	"delay": "flow.delay", "wait": "flow.delay", "loop": "flow.loop", "while": "flow.loop",
+	"if": "flow.if", "condition": "flow.if", "set": "flow.set", "add": "flow.add", "return": "flow.return",
+	"call": "call.routine", "call.subroutine": "call.routine",
+	"gpio.output": "gpio.write", "gpio.input": "gpio.read", "gpio_out": "gpio.write", "gpio_in": "gpio.read",
+	"gpio.init": "gpio.init", "gpio.toggle": "gpio.toggle", "gpio.write": "gpio.write", "gpio.read": "gpio.read",
+	"adc": "adc.read", "adc.sample": "adc.read", "pwm": "pwm.output", "pwm.output": "pwm.output",
+	"exti": "exti.attach", "interrupt": "exti.attach",
+	"uart.tx": "uart.send", "uart.rx": "uart.recv", "uart.write": "uart.send", "uart.read": "uart.recv",
+	"i2c.write": "i2c.write", "i2c.read": "i2c.read", "i2c.scan": "i2c.write",
+	"spi.tx": "spi.transfer", "spi.rx": "spi.transfer", "spi.send": "spi.transfer",
+	"lora.init": "module.init", "lora.send": "module.send", "lora.tx": "module.send", "lora.recv": "module.recv",
+	"lora.rx": "module.recv", "lora.receive": "module.recv", "lora.command": "module.command", "lora.setfreq": "module.command",
+	"g24.init": "module.init", "nrf.init": "module.init", "nrf24.init": "module.init", "rf433.init": "module.init",
+	"uwb.init": "module.init", "uwb.send": "module.send", "uwb.recv": "module.recv", "uwb.range": "uwb.range",
+	"module.initialize": "module.init", "module.tx": "module.send", "module.rx": "module.recv", "module.receive": "module.recv",
+	"wireless.init": "module.init", "wireless.send": "module.send", "wireless.recv": "module.recv",
+	"code": "code.custom", "custom.code": "code.custom", "raw": "code.raw",
+	"gpio.setup": "gpio.init", "gpio.configure": "gpio.init", "uart.setup": "uart.init",
+	"uart.config": "uart.init", "spi.setup": "spi.init", "i2c.setup": "i2c.init",
+	"forever": "flow.loop", "loop.forever": "flow.loop", "main.loop": "flow.loop",
+	"delay.ms": "flow.delay", "sleep": "flow.delay", "wait.ms": "flow.delay",
+	"set.var": "flow.set", "var.set": "flow.set", "var.add": "flow.add", "math.add": "flow.add",
+	"if.else": "flow.if", "branch": "flow.if", "subroutine.call": "call.routine",
+	"pwm.set": "pwm.output", "led.blink": "gpio.toggle",
+}
+
+func resolveAIModuleHint(raw string, category string) string {
+	val := strings.TrimSpace(raw)
+	if val != "" {
+		if m := ModuleByName(val); m != nil {
+			return m.Name
+		}
+	}
+	low := strings.ToLower(val + " " + category)
+	aliases := []struct {
+		key  string
+		name string
+	}{
+		{"sx127", "Ra-01"}, {"ra-01", "Ra-01"}, {"ra01", "Ra-01"}, {"sx126", "Ra-01S"}, {"ra-01s", "Ra-01S"},
+		{"ra-02", "Ra-02"}, {"ra-01h", "Ra-01H"}, {"ra-01sh", "Ra-01SH"}, {"ra-05", "Ra-05"},
+		{"nrf24", "NRF24L01P"}, {"bk2425", "BK2425"}, {"ci24r1", "CI24R1"}, {"si24r1", "SI24R1"},
+		{"sg01", "Ai-SG01"}, {"433", "Ai-SG01"},
+		{"bu01", "BU01"}, {"bu03", "BU03"}, {"bu04", "BU04"}, {"uwb", "BU03"},
+		{"2.4g", "NRF24L01P"}, {"lora", "Ra-01"}, {"rf433", "Ai-SG01"},
+	}
+	for _, a := range aliases {
+		if strings.Contains(low, a.key) {
+			return a.name
+		}
+	}
+	switch category {
+	case "lora":
+		return "Ra-01"
+	case "g24":
+		return "NRF24L01P"
+	case "rf433":
+		return "Ai-SG01"
+	case "uwb":
+		return "BU03"
+	}
+	return ""
+}
+
+func normalizeAIPlanParams(def *BlockDef, raw map[string]string, typeHint string) map[string]string {
+	out := map[string]string{}
+	byLower := map[string]ParamDef{}
+	for _, pd := range def.Params {
+		byLower[strings.ToLower(pd.Key)] = pd
+	}
+	for k, v := range raw {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if pd, ok := byLower[lk]; ok {
+			out[pd.Key] = v
+			continue
+		}
+		// Common synonyms from LLM output.
+		var mapped string
+		switch lk {
+		case "pin", "port", "gpio":
+			mapped = "pin"
+		case "var", "output_var", "variable_name", "result":
+			mapped = "variable"
+		case "duration", "delay_ms", "milliseconds":
+			mapped = "ms"
+		case "port_name", "bus", "peripheral":
+			mapped = "instance"
+		case "message", "payload", "text":
+			mapped = "data"
+		case "cmd", "at", "instruction":
+			mapped = "command"
+		case "module_name", "model", "device":
+			mapped = "module"
+		}
+		if mapped != "" {
+			if pd, ok := byLower[mapped]; ok {
+				out[pd.Key] = v
+			}
+		}
+	}
+	// Infer module for module.* blocks when the plan spoke in terms of lora.* etc.
+	if _, hasModule := byLower["module"]; hasModule {
+		cat := ""
+		switch {
+		case strings.HasPrefix(typeHint, "lora"): cat = "lora"
+		case strings.HasPrefix(typeHint, "g24") || strings.HasPrefix(typeHint, "nrf"): cat = "g24"
+		case strings.HasPrefix(typeHint, "rf433"): cat = "rf433"
+		case strings.HasPrefix(typeHint, "uwb"): cat = "uwb"
+		}
+		mod := resolveAIModuleHint(out["module"], cat)
+		if mod != "" {
+			out["module"] = mod
+		}
+	}
+	return out
+}
+
+type aiBlockEntry struct {
+	Plan       AIBlockPlan
+	OriginalTy string
+}
+
+func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
+	var warnings []string
+	rawBlocks, ok := obj["blocks"]
+	if !ok {
+		rawBlocks, ok = obj["components"]
+	}
+	if !ok {
+		return nil, warnings, errors.New("AI 计划缺少 blocks 数组")
+	}
+	arr, ok := rawBlocks.([]any)
+	if !ok {
+		return nil, warnings, errors.New("AI 计划的 blocks 不是数组")
+	}
+	out := []aiBlockEntry{}
+	seenTypes := 0
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			if s, ok := item.(string); ok {
+				m = map[string]any{"type": s}
+			} else {
+				continue
+			}
+		}
+		origType := strings.ToLower(strings.TrimSpace(firstAnyString(m, "type", "block", "component", "id")))
+		if origType == "" {
+			continue
+		}
+		canonical := origType
+		if alias, ok := aiBlockAliases[origType]; ok {
+			canonical = alias
+		} else {
+			// Tolerate underscore / hyphen variants such as gpio_init → gpio.init.
+			norm := strings.ReplaceAll(strings.ReplaceAll(origType, "_", "."), "-", ".")
+			if alias, ok := aiBlockAliases[norm]; ok {
+				canonical = alias
+			} else if BlockDefByType(norm) != nil {
+				canonical = norm
+			}
+		}
+		if BlockDefByType(canonical) == nil {
+			warnings = append(warnings, "AI 返回了不支持的块类型，已跳过："+origType)
+			continue
+		}
+		def := BlockDefByType(canonical)
+		paramsRaw := map[string]string{}
+		mergeMap := func(mm map[string]any) {
+			for k, v := range mm {
+				if s := jsonScalarToString(v); s != "" {
+					if _, exists := paramsRaw[k]; !exists {
+						paramsRaw[k] = s
+					}
+				}
+			}
+		}
+		if pm, ok := m["params"].(map[string]any); ok {
+			mergeMap(pm)
+		}
+		if cm, ok := m["config"].(map[string]any); ok {
+			mergeMap(cm)
+		}
+		mergeMap(m)
+		normalized := normalizeAIPlanParams(def, paramsRaw, origType)
+		label := strings.TrimSpace(firstAnyString(m, "label", "name", "title"))
+		if len([]rune(label)) > 36 {
+			label = string([]rune(label)[:36])
+		}
+		if label == "" {
+			label = def.Name
+		}
+		seenTypes++
+		out = append(out, aiBlockEntry{Plan: AIBlockPlan{Type: canonical, Label: label, Params: normalized}, OriginalTy: origType})
+	}
+	if len(out) == 0 {
+		return nil, warnings, errors.New("AI 计划没有产生任何可用的代码块")
+	}
+	return out, warnings, nil
+}
+
+func firstAnyString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if s := jsonScalarToString(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func defaultFromPort(def *BlockDef) string {
+	if def == nil {
+		return "out"
+	}
+	if len(def.Outputs) == 1 {
+		return def.Outputs[0].ID
+	}
+	switch def.Type {
+	case "flow.loop":
+		return "body"
+	case "flow.if":
+		return "true"
+	}
+	if hasPort(def, true, "out") {
+		return "out"
+	}
+	if len(def.Outputs) > 0 {
+		return def.Outputs[0].ID
+	}
+	return "out"
+}
+
+func defaultToPort(def *BlockDef) string {
+	if def == nil {
+		return "in"
+	}
+	if len(def.Inputs) == 0 {
+		return "in"
+	}
+	return def.Inputs[0].ID
+}
+
+// parseAILayout validates an AI JSON plan and turns it into a real Project.
+func parseAILayout(raw string, chip *ChipSpec, existing *Project) (*AILayoutResult, error) {
+	if chip == nil {
+		chip = ChipByName(DefaultChipName)
+	}
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	entries, warnings, err := parseBlockPlans(obj)
+	if err != nil {
+		return nil, err
+	}
+	planName := strings.ToLower(strings.TrimSpace(firstAnyString(obj, "name")))
+	if planName == "" && existing != nil {
+		planName = existing.Name
+	}
+	planName = sanitizeCIdent(planName)
+	if planName == "" {
+		planName = "ai_layout"
+	}
+	description := strings.TrimSpace(firstAnyString(obj, "description", "summary"))
+	if len([]rune(description)) > 200 {
+		description = string([]rune(description)[:200])
+	}
+
+	proj := NewProject(planName, chip.Name)
+	proj.Description = description
+	if existing != nil && strings.TrimSpace(existing.BusinessCode) != "" {
+		proj.BusinessCode = existing.BusinessCode
+	}
+	main := proj.Main()
+	created := make([]*Block, len(entries))
+	rawIndexToBlock := make([]*Block, len(entries))
+	for i, ent := range entries {
+		prov := &Block{
+			ID: proj.NextBlockID(), Type: ent.Plan.Type, Label: ent.Plan.Label,
+			X: float32(90 + (i%4)*280), Y: float32(80 + (i/4)*170), Params: ent.Plan.Params,
+		}
+		NormalizeBlockParams(prov, chip, proj, main)
+		main.Blocks = append(main.Blocks, prov)
+		created[i] = prov
+		rawIndexToBlock[i] = prov
+	}
+
+	// Parse edges.
+	edgesRaw, _ := obj["edges"]
+	if edgesRaw == nil {
+		edgesRaw = obj["links"]
+	}
+	edgeCount := 0
+	if edgeList, ok := edgesRaw.([]any); ok {
+		for _, e := range edgeList {
+			var fromIdx, toIdx int
+			var fromPort, toPort string
+			var fromOK, toOK bool
+			switch ev := e.(type) {
+			case []any:
+				if len(ev) >= 2 {
+					fromIdx, fromOK = jsonNumberInt(ev[0])
+					toIdx, toOK = jsonNumberInt(ev[1])
+				}
+				if len(ev) >= 3 {
+					if s, ok := ev[2].(string); ok {
+						fromPort = s
+					}
+				}
+				if len(ev) >= 4 {
+					if s, ok := ev[3].(string); ok {
+						toPort = s
+					}
+				}
+				// Support [from, fromPort, to] form.
+				if len(ev) == 3 {
+					if _, ok := ev[1].(string); ok {
+						if idx, ok2 := jsonNumberInt(ev[2]); ok2 {
+							fromPort = jsonScalarToString(ev[1])
+							toIdx = idx
+							toOK = true
+						}
+					}
+				}
+			case map[string]any:
+				fromIdx, fromOK = jsonNumberInt(ev["from"])
+				if !fromOK {
+					fromIdx, fromOK = jsonNumberInt(ev["source"])
+				}
+				toIdx, toOK = jsonNumberInt(ev["to"])
+				if !toOK {
+					toIdx, toOK = jsonNumberInt(ev["target"])
+				}
+				fromPort = firstAnyString(ev, "fromPort", "from_port", "sourcePort", "source_port", "outPort")
+				toPort = firstAnyString(ev, "toPort", "to_port", "targetPort", "target_port", "inPort")
+			default:
+				continue
+			}
+			if !fromOK || !toOK || fromIdx == toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= len(rawIndexToBlock) || toIdx >= len(rawIndexToBlock) {
+				if len(edgeList) <= 40 {
+					warnings = append(warnings, fmt.Sprintf("已忽略无效连线 [%v, %v]", fromIdx, toIdx))
+				}
+				continue
+			}
+			fb, tb := rawIndexToBlock[fromIdx], rawIndexToBlock[toIdx]
+			if fb == nil || tb == nil {
+				continue
+			}
+			fdef, tdef := BlockDefByType(fb.Type), BlockDefByType(tb.Type)
+			if fromPort == "" {
+				fromPort = defaultFromPort(fdef)
+			}
+			if toPort == "" {
+				toPort = defaultToPort(tdef)
+			}
+			if !hasPort(fdef, true, fromPort) {
+				fromPort = defaultFromPort(fdef)
+			}
+			if !hasPort(tdef, false, toPort) {
+				toPort = defaultToPort(tdef)
+			}
+			if edge := proj.AddEdge(main, fb.ID, fromPort, tb.ID, toPort); edge != nil {
+				edgeCount++
+			}
+		}
+	}
+
+	if edgeCount == 0 && len(main.Blocks) > 1 {
+		// Stack vertically so an unlinked plan still executes top-to-bottom.
+		for i, b := range main.Blocks {
+			b.X = 90
+			b.Y = float32(70 + i*130)
+		}
+		warnings = append(warnings, "AI 未提供有效连线，已按块顺序从上到下生成主流程")
+	} else {
+		proj.AutoLayout(main)
+	}
+
+	gen := GenerateProject(proj)
+	for _, w := range gen.Warnings {
+		found := false
+		for _, e := range warnings {
+			if e == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			warnings = append(warnings, w)
+		}
+	}
+	summary := fmt.Sprintf("AI 已生成版图：%d 个代码块、%d 条连线（芯片 %s）", len(main.Blocks), edgeCount, chip.Name)
+	if planName != "" {
+		summary = "「" + planName + "」" + summary
+	}
+	return &AILayoutResult{
+		Project: proj, PlanName: planName, Description: description, Summary: summary,
+		Warnings: warnings, BlockCount: len(main.Blocks), EdgeCount: edgeCount,
+	}, nil
+}
