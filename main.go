@@ -27,6 +27,16 @@ func isImportableSourceFile(path string) bool {
 //go:embed assets/icon.png
 var iconPNG []byte
 
+// brandLogo is the old M-circuit mark from the Tauri build, decoded once from
+// the transparent 512×512 PNG embedded above.
+var brandLogo *ui.Bitmap
+
+func init() {
+	if b, err := ui.DecodeBitmap(iconPNG); err == nil {
+		brandLogo = b
+	}
+}
+
 const appTitle = "TileMCU · 测试用例上手指南（原生版）"
 
 func main() {

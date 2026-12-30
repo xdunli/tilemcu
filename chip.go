@@ -35,6 +35,7 @@ var chipDB []*ChipSpec
 
 func init() {
 	chipDB = buildChips()
+	initChipCatalog()
 	chipPromptAliases = buildChipPromptAliases()
 }
 
@@ -338,12 +339,7 @@ func ListChips() []*ChipSpec {
 }
 
 func ChipByName(name string) *ChipSpec {
-	for _, c := range chipDB {
-		if strings.EqualFold(c.Name, name) {
-			return c
-		}
-	}
-	return nil
+	return lookupChip(name)
 }
 
 type chipPromptAlias struct {
@@ -352,6 +348,7 @@ type chipPromptAlias struct {
 }
 
 var chipPromptAliases []chipPromptAlias
+var chipPromptAliasMap = map[string]string{}
 
 func normalizeChipToken(s string) string {
 	var b strings.Builder
@@ -395,8 +392,17 @@ func buildChipPromptAliases() []chipPromptAlias {
 		}
 	}
 	// Exact chip names first so family aliases never shadow a real part number.
-	for _, c := range chipDB {
-		add(c.Name, c.Name)
+	// chipBriefs starts with the curated chips, then the full 10k+ catalogue.
+	for _, b := range chipBriefs {
+		add(b.Name, b.Name)
+	}
+	// CubeMX catalogue keys end in a wildcard X; also accept the common
+	// orderable suffix ending in 6 (STM32F411CEU6 → STM32F411CEUX).
+	for i := range catalogEntries {
+		e := &catalogEntries[i]
+		if len(e.Name) > 1 && strings.HasSuffix(e.Name, "X") && strings.HasPrefix(strings.ToUpper(e.Name), "STM32") {
+			add(e.Name[:len(e.Name)-1]+"6", e.Name)
+		}
 	}
 	for _, c := range chipDB {
 		add(c.Family, c.Name)
@@ -442,10 +448,11 @@ func buildChipPromptAliases() []chipPromptAlias {
 		"ASR6601":      "ASR6601",
 		"TL3238":       "TL3238E1",
 	} {
-		if ChipByName(name) != nil {
+		if lookupChip(name) != nil {
 			add(key, name)
 		}
 	}
+	chipPromptAliasMap = byKey
 	out := make([]chipPromptAlias, 0, len(byKey))
 	for key, name := range byKey {
 		out = append(out, chipPromptAlias{key: key, name: name})
@@ -472,11 +479,8 @@ func DetectChipFromPrompt(prompt string) *ChipSpec {
 		if cand == "" || len(cand) <= len(bestKey) {
 			return
 		}
-		for _, al := range chipPromptAliases {
-			if al.key == cand {
-				bestKey, bestName = al.key, al.name
-				return
-			}
+		if name, ok := chipPromptAliasMap[cand]; ok {
+			bestKey, bestName = cand, name
 		}
 	}
 	for _, tok := range tokens {
@@ -493,6 +497,27 @@ func DetectChipFromPrompt(prompt string) *ChipSpec {
 		for _, al := range chipPromptAliases {
 			if len(al.key) >= 5 && strings.Contains(compact, al.key) {
 				bestKey, bestName = al.key, al.name
+				break
+			}
+		}
+	}
+	if bestName == "" {
+		// Family-prefix prompt (e.g. "STM32F411") resolves to the shortest
+		// concrete catalogue part with that prefix.
+		for _, tok := range tokens {
+			if len(tok) < 6 {
+				continue
+			}
+			prefixKey, prefixName := "", ""
+			for _, al := range chipPromptAliases {
+				if len(al.key) >= len(tok) && strings.HasPrefix(al.key, tok) {
+					if prefixName == "" || len(al.key) < len(prefixKey) {
+						prefixKey, prefixName = al.key, al.name
+					}
+				}
+			}
+			if prefixName != "" {
+				bestKey, bestName = prefixKey, prefixName
 				break
 			}
 		}
@@ -516,11 +541,7 @@ func ResolveAIChip(prompt, currentChip string) *ChipSpec {
 }
 
 func ChipNames() []string {
-	out := make([]string, 0, len(chipDB))
-	for _, c := range chipDB {
-		out = append(out, c.Name)
-	}
-	return out
+	return chipCatalogNames()
 }
 
 func (c *ChipSpec) PinNames() []string {
@@ -673,6 +694,29 @@ func (c *ChipSpec) KindOfPin(pin string) string {
 	return "gpio"
 }
 
+func chipForTextKey(key string) *ChipSpec {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if key == "" {
+		return nil
+	}
+	if key == "esp32" {
+		// Classic ESP32 must not shadow the more specific C3/C6/S3/S2 keys.
+		for _, c := range chipDB {
+			if strings.EqualFold(c.Name, "ESP32") {
+				return c
+			}
+		}
+		return nil
+	}
+	for _, c := range chipDB {
+		nameLow := strings.ToLower(c.Name)
+		if nameLow == key || strings.HasPrefix(nameLow, key) {
+			return c
+		}
+	}
+	return chipCatalogPrefix(key)
+}
+
 // DetectChipFromText picks the closest supported chip by matching model names.
 func DetectChipFromText(text string) *ChipSpec {
 	low := strings.ToLower(text)
@@ -691,19 +735,14 @@ func DetectChipFromText(text string) *ChipSpec {
 		if !strings.Contains(low, key) {
 			continue
 		}
-		for _, c := range chipDB {
-			nameLow := strings.ToLower(c.Name)
-			if key == "esp32" {
-				// Classic ESP32 must not shadow the more specific C3/C6/S3/S2 keys.
-				if nameLow == "esp32" {
-					return c
-				}
-				continue
-			}
-			if nameLow == key || strings.HasPrefix(nameLow, key) {
-				return c
-			}
+		if c := chipForTextKey(key); c != nil {
+			return c
 		}
+	}
+	// Any concrete part number from the full catalogue (for example
+	// STM32L476RET6 or CH32V307VCT6) is also recognised.
+	if c := DetectChipFromPrompt(text); c != nil {
+		return c
 	}
 	return nil
 }

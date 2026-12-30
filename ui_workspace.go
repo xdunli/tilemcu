@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.unsavedOpen || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen
+	return a.dialogBusy || a.unsavedOpen || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.

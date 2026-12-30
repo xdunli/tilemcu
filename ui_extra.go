@@ -650,7 +650,15 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 						})
 					}
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						selectCell("目标芯片 chip", "切换芯片后会按新芯片引脚表自动校正积木引脚", &a.settingsChip, ChipNames())
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, "目标芯片 chip").FontSize(11).TextColor(p.Text3).SingleLine()
+							chipBtn := ui.Button(c, fitRunes(a.settingsChip, 28)+"  ▾").FillWidth().Padding(5, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).
+								Tooltip("打开芯片选择器：搜索 1 万+ MCU，按厂商 / 内核 / 系列分类筛选")
+							if chipBtn.Clicked() {
+								a.openChipPicker("settings")
+							}
+							ui.Text(c, "点击弹窗搜索选择；切换芯片后会按新芯片引脚表自动校正积木引脚").FontSize(9.8).TextColor(p.Text4).Wrap()
+						})
 						selectCell("目标平台 target", "每次只导出所选的一个目标：keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {

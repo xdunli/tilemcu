@@ -683,7 +683,7 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 		{"7d. 本地编译检查与错误定位到积木",
 			"点击顶部「编译」按钮，弹出编译检查窗：自动探测本机的 armclang（Keil MDK AC6）、arm-none-eabi-gcc 与主机 gcc，也可手动指定编译器。生成代码写入临时目录后执行语法检查，不会改动你的工程文件。\n编译器报错/警告会解析成诊断卡片，并根据隐藏源映射自动定位到对应的子程序与积木；点击「定位到积木」会切换画布、居中选择并高亮该积木。可展开查看完整编译器输出。"},
 		{"8. 快捷键与常用操作",
-			"Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+S 保存当前源码或工程 · Ctrl+Shift+S 另存为工程 · Ctrl+Shift+O 打开 .tilemcu 工程 · Ctrl+O 导入工程文件夹 · Ctrl+E 导出工程 · Ctrl+B AI 版图。\n切换芯片：顶部下拉框选择 STM32 / GD32 / ESP32 / ESP8266 / STC / PY32 / ASR6601 / TL3238E1 等，引脚与总线选项会自动适配。\n深色 / 浅色主题可在右上角切换；画布采用虚拟绘制，只渲染视口内的积木与连线，拖拽与缩放保持流畅。"},
+			"Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+S 保存当前源码或工程 · Ctrl+Shift+S 另存为工程 · Ctrl+Shift+O 打开 .tilemcu 工程 · Ctrl+O 导入工程文件夹 · Ctrl+E 导出工程 · Ctrl+B AI 版图 · Ctrl+K 搜索芯片。\n切换芯片：点击顶部芯片按钮（或 Ctrl+K）打开搜索弹窗，内置 1 万余款 MCU（STM32CubeMX 全量 + 厂商目录 + 精选型号），支持型号/中文厂商名搜索和按厂商、内核、系列分类筛选，切换后引脚与总线选项自动适配。\n深色 / 浅色主题可在右上角切换；画布采用虚拟绘制，只渲染视口内的积木与连线，拖拽与缩放保持流畅。"},
 	}
 	ui.DialogBase(c, &a.guideOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))

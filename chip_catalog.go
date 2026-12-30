@@ -1,0 +1,1054 @@
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// The full MCU catalogues are ported from the original Tauri build:
+//   - assets/chips-vendor.tsv: 7,678 non-ST parts from 51 vendor catalogues
+//     (originally vendor-catalog-data.ts + vendor-catalog-extra.ts).
+//   - assets/chips-stm32.tsv: 2,717 parts expanded from STM32CubeMX 6.17.0
+//     device list RN0094 Rev 80.
+// The curated chips in chip.go stay first in the picker and keep their
+// hand-written pin tables; catalogue rows are materialised on demand so
+// loading 10k+ parts stays cheap in memory.
+//
+//go:embed assets/chips-vendor.tsv
+var vendorChipCatalogTSV string
+
+//go:embed assets/chips-stm32.tsv
+var stm32ChipCatalogTSV string
+
+const (
+	chipPickerKindAll     = "all"
+	chipPickerKindCurated = "curated"
+	chipPickerKindVendor  = "vendor"
+	chipPickerKindCore    = "core"
+	chipPickerKindFamily  = "family"
+)
+
+// ChipPickerGroup is one category bucket in the chip picker sidebar.
+type ChipPickerGroup struct {
+	ID    string
+	Label string
+	Count int
+}
+
+type chipCatalogEntry struct {
+	Name        string
+	Vendor      string
+	Core        string
+	CoreGroup   string
+	Family      string // the vendor catalogue family id, e.g. catalog-nxp
+	FamilyLabel string
+	ClockMHz    int
+	FlashKB     int
+	RAMKB       int
+	PinCount    int
+	PinKind     string
+	PinArg      string
+	UARTs       []string
+	I2Cs        []string
+	SPIs        []string
+	Timers      []string
+	ADCs        []string
+	HasPWM      bool
+	HasEXTI     bool
+	HasRadio    bool
+	ModelLower  string
+	IDLower     string
+	SearchText  string
+}
+
+// chipBrief is the lightweight row used by the searchable picker. It never
+// holds pin lists or peripheral tables.
+type chipBrief struct {
+	Name        string
+	Vendor      string
+	Core        string
+	CoreGroup   string
+	Family      string
+	FamilyLabel string
+	ClockMHz    int
+	FlashKB     int
+	RAMKB       int
+	PinCount    int
+	Curated     bool
+	Popular     bool
+	ModelLower  string
+	IDLower     string
+	SearchText  string
+	Order       int
+}
+
+var (
+	chipByName        map[string]*ChipSpec
+	catalogEntries    []chipCatalogEntry
+	catalogByName     map[string]int
+	catalogSpecCache  map[int]*ChipSpec
+	catalogMu         sync.Mutex
+	chipBriefs        []chipBrief
+	chipVendorGroups  []ChipPickerGroup
+	chipCoreGroups    []ChipPickerGroup
+	chipFamilyGroups  []ChipPickerGroup
+	chipPickerIndexed bool
+)
+
+var cortexCoreRe = regexp.MustCompile(`(?i)cortex-[am]\d+\+?`)
+var avrWordRe = regexp.MustCompile(`\bavr\b`)
+var picWordRe = regexp.MustCompile(`\bpic\b|pic\d`)
+
+var chipVendorAliases = map[string]string{
+	"stmicroelectronics":    "st 意法 意法半导体 stm32 stm8",
+	"gigadevice":            "gd 兆易 兆易创新",
+	"espressif systems":     "espressif 乐鑫 乐鑫科技 esp8266 esp32",
+	"espressif":             "乐鑫 乐鑫科技",
+	"wch":                   "沁恒 沁恒微 南京沁恒 ch32",
+	"stc micro":             "stc 宏晶 宏晶科技",
+	"artery technology":     "雅特力 雅特力科技 at32",
+	"mindmotion":            "灵动 灵动微 灵动微电子 mm32",
+	"geehy":                 "极海 极海半导体 apm32",
+	"nations technologies":  "国民技术 n32",
+	"fudan microelectronics": "复旦微 复旦微电子 fm",
+	"huada semiconductor":   "华大 华大半导体 hdsc hc32",
+	"jieli technology":      "杰理 杰理科技",
+	"cmsemicon":             "中微 中微半导体 cms",
+	"chipsea":               "芯海 芯海科技 csu",
+	"sinowealth":            "中颖 中颖电子",
+	"puya semiconductor":    "普冉 普冉半导体 py32",
+	"hangshun chip":         "航顺 航顺芯片 hk32",
+	"nuvoton":               "新唐 新唐科技",
+	"renesas":               "瑞萨 瑞萨电子",
+	"infineon":              "英飞凌 xmc",
+	"nxp":                   "恩智浦 lpc kinetis",
+	"microchip":             "微芯 pic avr sam",
+	"holtek":                "合泰 盛群",
+	"texas instruments":     "ti 德州仪器 msp430",
+	"silicon labs":          "芯科 芯科科技 efm32 efr32",
+	"toshiba":               "东芝",
+	"cypress":               "赛普拉斯 psoc",
+	"bouffalo lab":          "博流 博流智能 bl",
+	"beken":                 "博通集成 bk",
+	"telink":                "泰凌 泰凌微 tlsr tl",
+	"winnermicro":           "联盛德 wm",
+	"phyplus":               "奉加微 phy",
+	"bluetrum":              "中科蓝讯 ab",
+	"asr microelectronics":  "翱捷 翱捷科技 asr",
+	"nordic semiconductor":  "北欧 nordic nrf",
+	"realtek":               "瑞昱 ameba",
+	"ambiq":                 "安必奇 apollo",
+	"hpmicro":               "先楫 先楫半导体 hpm",
+	"synwit":                "华芯微特 swm",
+	"fortior tech":          "峰岹",
+	"raspberry pi":          "树莓派 rp2040 rp2350",
+	"padauk":                "应广",
+	"actions semiconductor": "炬芯",
+	"greenwaves":            "青浪 gap",
+	"feeling technology":    "飞凌",
+	"shengxi micro":         "晟矽微",
+	"kungfu":                "芯旺微",
+	"silan micro":           "士兰微",
+	"analog devices":        "adi 亚德诺 maxim",
+	"abov":                  "现代",
+	"sonix":                 "松翰",
+	"actions":               "炬力",
+}
+
+var chipVendorLabels = map[string]string{
+	"stmicroelectronics":     "ST 意法半导体",
+	"gigadevice":             "GigaDevice · 兆易创新",
+	"espressif systems":      "Espressif · 乐鑫科技",
+	"espressif":              "Espressif · 乐鑫科技",
+	"wch":                    "WCH · 沁恒微",
+	"stc micro":              "STC · 宏晶科技",
+	"artery technology":      "Artery · 雅特力",
+	"mindmotion":             "MindMotion · 灵动微",
+	"geehy":                  "Geehy · 极海半导体",
+	"nations technologies":   "Nations · 国民技术",
+	"fudan microelectronics": "复旦微电子",
+	"huada semiconductor":    "华大半导体",
+	"jieli technology":       "杰理科技",
+	"cmsemicon":              "中微半导体",
+	"chipsea":                "芯海科技",
+	"sinowealth":             "中颖电子",
+	"puya semiconductor":     "Puya · 普冉半导体",
+	"hangshun chip":          "航顺芯片",
+	"nuvoton":                "Nuvoton · 新唐科技",
+	"renesas":                "Renesas · 瑞萨",
+	"infineon":               "Infineon · 英飞凌",
+	"nxp":                    "NXP · 恩智浦",
+	"microchip":              "Microchip · 微芯",
+	"holtek":                 "Holtek · 合泰",
+	"texas instruments":      "TI · 德州仪器",
+	"silicon labs":           "Silicon Labs · 芯科",
+	"toshiba":                "Toshiba · 东芝",
+	"cypress":                "Cypress · 赛普拉斯",
+	"bouffalo lab":           "Bouffalo · 博流",
+	"beken":                  "Beken · 博通集成",
+	"telink":                 "Telink · 泰凌微",
+	"winnermicro":            "WinnerMicro · 联盛德",
+	"phyplus":                "PHYPlus · 奉加微",
+	"bluetrum":               "Bluetrum · 中科蓝讯",
+	"asr microelectronics":   "ASR · 翱捷科技",
+	"nordic semiconductor":   "Nordic · 北欧半导体",
+	"realtek":                "Realtek · 瑞昱",
+	"ambiq":                  "Ambiq · 安必奇",
+	"hpmicro":                "HPMicro · 先楫半导体",
+	"synwit":                 "Synwit · 华芯微特",
+	"fortior tech":           "Fortior · 峰岹",
+	"raspberry pi":           "Raspberry Pi · 树莓派",
+	"actions semiconductor":  "Actions · 炬芯科技",
+	"analog devices":         "ADI · 亚德诺",
+	"greenwaves":             "GreenWaves",
+	"feeling technology":     "Feeling · 飞凌",
+	"shengxi micro":          "Shengxi · 晟矽微",
+	"kungfu":                 "KungFu · 芯旺微",
+	"silan micro":            "Silan · 士兰微",
+	"padauk":                 "PADAUK · 应广",
+	"abov":                   "ABOV · 现代",
+	"sonix":                  "Sonix · 松翰",
+}
+
+func initChipCatalog() {
+	chipByName = make(map[string]*ChipSpec, len(chipDB))
+	for _, c := range chipDB {
+		chipByName[strings.ToLower(strings.TrimSpace(c.Name))] = c
+	}
+	catalogByName = map[string]int{}
+	catalogSpecCache = map[int]*ChipSpec{}
+	parseCatalogTSV(vendorChipCatalogTSV, false)
+	parseCatalogTSV(stm32ChipCatalogTSV, true)
+	buildChipBriefs()
+	buildChipPickerGroups()
+	chipPickerIndexed = true
+}
+
+func parseCatalogTSV(data string, stm32 bool) {
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		cols := strings.Split(line, "|")
+		var e chipCatalogEntry
+		if stm32 {
+			if len(cols) < 14 {
+				continue
+			}
+			e.Name = cols[0]
+			e.Family = cols[1]
+			e.FamilyLabel = cols[2]
+			e.Core = cols[3]
+			e.Vendor = "STMicroelectronics"
+			e.ClockMHz, _ = strconv.Atoi(cols[4])
+			e.FlashKB, _ = strconv.Atoi(cols[5])
+			e.RAMKB, _ = strconv.Atoi(cols[6])
+			e.setPinCode(cols[7])
+			e.UARTs = splitCSV(cols[8])
+			e.I2Cs = splitCSV(cols[9])
+			e.SPIs = splitCSV(cols[10])
+			e.Timers = splitCSV(cols[11])
+			e.ADCs = splitCSV(cols[12])
+			for _, f := range strings.Split(cols[13], ",") {
+				switch strings.TrimSpace(f) {
+				case "pwm":
+					e.HasPWM = true
+				case "exti":
+					e.HasEXTI = true
+				case "radio":
+					e.HasRadio = true
+				}
+			}
+		} else {
+			if len(cols) < 15 {
+				continue
+			}
+			e.Name = cols[0]
+			e.Vendor = cols[1]
+			e.Core = cols[2]
+			e.Family = cols[3]
+			e.FamilyLabel = cols[4]
+			e.ClockMHz, _ = strconv.Atoi(cols[5])
+			e.FlashKB, _ = strconv.Atoi(cols[6])
+			e.RAMKB, _ = strconv.Atoi(cols[7])
+			e.setPinCode(cols[8])
+			e.UARTs = splitCSV(cols[9])
+			e.I2Cs = splitCSV(cols[10])
+			e.SPIs = splitCSV(cols[11])
+			e.Timers = splitCSV(cols[12])
+			e.ADCs = splitCSV(cols[13])
+			for _, f := range strings.Split(cols[14], ",") {
+				switch strings.TrimSpace(f) {
+				case "pwm":
+					e.HasPWM = true
+				case "exti":
+					e.HasEXTI = true
+				case "radio":
+					e.HasRadio = true
+				}
+			}
+		}
+		key := strings.ToLower(strings.TrimSpace(e.Name))
+		if key == "" {
+			continue
+		}
+		if _, exists := chipByName[key]; exists {
+			continue
+		}
+		if _, exists := catalogByName[key]; exists {
+			continue
+		}
+		e.CoreGroup = chipCoreGroup(e.Core)
+		e.ModelLower = key
+		e.IDLower = normalizeChipID(e.Name)
+		e.PinCount = catalogPinCount(e.PinKind, e.PinArg)
+		e.SearchText = buildChipSearchText(e.Name, e.Vendor, e.Core, e.CoreGroup, e.Family, e.FamilyLabel)
+		// CubeMX keys use a wildcard X for the temperature/package suffix
+		// (e.g. STM32F411CEUX). Let searches for the orderable STM32F411CEU6
+		// also find the catalogue part.
+		if len(e.Name) > 1 && strings.HasSuffix(e.Name, "X") && strings.HasPrefix(strings.ToUpper(e.Name), "STM32") {
+			variant := e.Name[:len(e.Name)-1] + "6"
+			e.SearchText += " " + strings.ToLower(variant) + " " + normalizeChipID(variant)
+		}
+		catalogByName[key] = len(catalogEntries)
+		catalogEntries = append(catalogEntries, e)
+	}
+}
+
+func (e *chipCatalogEntry) setPinCode(code string) {
+	parts := strings.SplitN(code, ":", 2)
+	e.PinKind = strings.TrimSpace(parts[0])
+	if len(parts) > 1 {
+		e.PinArg = strings.TrimSpace(parts[1])
+	}
+}
+
+func splitCSV(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func normalizeChipID(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func chipVendorAlias(vendor string) string {
+	return chipVendorAliases[strings.ToLower(strings.TrimSpace(vendor))]
+}
+
+func chipVendorLabel(vendor string) string {
+	if l, ok := chipVendorLabels[strings.ToLower(strings.TrimSpace(vendor))]; ok {
+		return l
+	}
+	if strings.TrimSpace(vendor) == "" {
+		return "其他"
+	}
+	return vendor
+}
+
+func buildChipSearchText(name, vendor, core, coreGroup, family, familyLabel string) string {
+	vendor = strings.TrimSpace(vendor)
+	return strings.ToLower(strings.Join([]string{
+		name,
+		normalizeChipID(name),
+		vendor,
+		chipVendorAlias(vendor),
+		chipVendorLabel(vendor),
+		core,
+		coreGroup,
+		family,
+		familyLabel,
+	}, " "))
+}
+
+// chipCoreGroup normalises vendor core spellings into stable picker buckets,
+// mirroring the original chip-picker.ts behaviour.
+func chipCoreGroup(core string) string {
+	raw := strings.TrimSpace(core)
+	low := strings.ToLower(raw)
+	matches := cortexCoreRe.FindAllString(raw, -1)
+	if len(matches) > 0 {
+		seen := map[string]bool{}
+		var parts []string
+		for _, m := range matches {
+			ml := strings.ToLower(m)
+			switch {
+			case strings.HasPrefix(ml, "cortex-a"):
+				m = "Cortex-A" + ml[len("cortex-a"):]
+			case strings.HasPrefix(ml, "cortex-m"):
+				m = "Cortex-M" + ml[len("cortex-m"):]
+			}
+			if !seen[m] {
+				seen[m] = true
+				parts = append(parts, m)
+			}
+		}
+		sort.Slice(parts, func(i, j int) bool {
+			ri, rj := cortexCoreRank(parts[i]), cortexCoreRank(parts[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return parts[i] < parts[j]
+		})
+		if strings.Contains(low, "risc-v") || strings.Contains(low, "riscv") {
+			parts = append(parts, "RISC-V")
+		}
+		if strings.Contains(low, "xtensa") {
+			parts = append(parts, "Xtensa")
+		}
+		return strings.Join(parts, " + ")
+	}
+	switch {
+	case strings.Contains(low, "risc-v") || strings.Contains(low, "riscv"):
+		return "RISC-V"
+	case strings.Contains(low, "xtensa"):
+		return "Xtensa"
+	case strings.Contains(low, "star-mc1"):
+		return "STAR-MC1"
+	case strings.Contains(low, "8051") || strings.Contains(low, "mcs-51") || strings.Contains(low, "8xc251"):
+		return "8051"
+	case avrWordRe.MatchString(low):
+		return "AVR"
+	case picWordRe.MatchString(low):
+		return "PIC"
+	case strings.Contains(low, "stm8"):
+		return "STM8"
+	case strings.Contains(low, "msp430"):
+		return "MSP430"
+	case strings.HasPrefix(low, "mips"):
+		return "MIPS"
+	case strings.HasPrefix(low, "jl"):
+		return "杰理 32-bit"
+	case strings.Contains(low, "rl78"):
+		return "RL78"
+	case strings.Contains(low, "rxv"):
+		return "RX"
+	}
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(raw), "arm ") {
+		raw = strings.TrimSpace(raw[4:])
+	}
+	if raw == "" {
+		return "其他"
+	}
+	return raw
+}
+
+func cortexCoreRank(name string) float64 {
+	if name == "Cortex-M0" {
+		return 1
+	}
+	if name == "Cortex-M0+" {
+		return 1.01
+	}
+	kind := 0.0
+	if strings.HasPrefix(name, "Cortex-M") {
+		kind = 2
+	} else {
+		kind = 3
+	}
+	num := 0.0
+	if _, err := fmt.Sscanf(name[len("Cortex-X"):], "%f", &num); err == nil {
+		return kind + num/1000.0
+	}
+	return 10
+}
+
+var stm32PackageCapacity = map[string]int{
+	"J": 8, "D": 14, "E": 20, "F": 20, "G": 28, "K": 32, "T": 36, "U": 40,
+	"C": 48, "R": 64, "Y": 64, "M": 80, "V": 100, "O": 100, "L": 100, "S": 100,
+	"Q": 132, "Z": 144, "A": 144, "B": 144, "H": 144, "I": 176,
+}
+
+var stm32PackageNames = map[string]string{
+	"J": "WLCSP8", "D": "WLCSP14", "E": "WLCSP20", "F": "TSSOP20", "G": "UFQFPN28",
+	"K": "UFQFPN32", "T": "LQFP36", "U": "UFQFPN40", "C": "LQFP48", "R": "LQFP64",
+	"Y": "WLCSP64", "M": "LQFP80", "V": "LQFP100", "O": "LQFP100", "L": "LQFP100",
+	"S": "LQFP100", "Q": "LQFP132", "Z": "LQFP144", "A": "LQFP144", "B": "LQFP144",
+	"H": "LQFP144", "I": "LQFP176",
+}
+
+func stm32Capacity(pkg string) int {
+	if cap, ok := stm32PackageCapacity[strings.ToUpper(strings.TrimSpace(pkg))]; ok {
+		return cap
+	}
+	return 64
+}
+
+func stm32PackageName(pkg string) string {
+	pkg = strings.ToUpper(strings.TrimSpace(pkg))
+	if name, ok := stm32PackageNames[pkg]; ok {
+		return name
+	}
+	return fmt.Sprintf("LQFP%d", stm32Capacity(pkg))
+}
+
+func stm32BasePinNames(capacity int) []string {
+	var groups []struct {
+		port string
+		nums []int
+	}
+	all := func() []int {
+		out := make([]int, 16)
+		for i := range out {
+			out[i] = i
+		}
+		return out
+	}
+	switch {
+	case capacity <= 8:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()[:8]}}
+	case capacity <= 14:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", []int{0, 1, 2, 3, 4, 5, 6, 7, 9, 10}}, {"B", []int{0, 1}}}
+	case capacity <= 20:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", []int{0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15}}, {"B", []int{0, 1}}}
+	case capacity <= 28:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", []int{0, 1, 2, 10, 11}}}
+	case capacity <= 48:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", []int{13, 14, 15}}}
+	case capacity <= 64:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", all()}, {"D", []int{2}}}
+	case capacity <= 100:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", all()}, {"D", all()}, {"E", all()}}
+	case capacity <= 144:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", all()}, {"D", all()}, {"E", all()}, {"F", all()}}
+	case capacity <= 176:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", all()}, {"D", all()}, {"E", all()}, {"F", all()}, {"G", all()}}
+	default:
+		groups = []struct {
+			port string
+			nums []int
+		}{{"A", all()}, {"B", all()}, {"C", all()}, {"D", all()}, {"E", all()}, {"F", all()}, {"G", all()}, {"H", all()}}
+	}
+	out := make([]string, 0, 64)
+	for _, g := range groups {
+		for _, n := range g.nums {
+			out = append(out, fmt.Sprintf("P%s%d", g.port, n))
+		}
+	}
+	return out
+}
+
+func catalogPinCount(kind, arg string) int {
+	if kind == "stm" {
+		return len(stm32BasePinNames(stm32Capacity(arg)))
+	}
+	n, _ := strconv.Atoi(arg)
+	return n
+}
+
+func catalogPins(kind, arg string) []string {
+	if kind == "stm" {
+		return stm32BasePinNames(stm32Capacity(arg))
+	}
+	n, _ := strconv.Atoi(arg)
+	clamp := func(v, lo, hi int) int {
+		if v < lo {
+			return lo
+		}
+		if v > hi {
+			return hi
+		}
+		return v
+	}
+	out := make([]string, 0, n)
+	switch kind {
+	case "esp":
+		count := clamp(n, 8, 64)
+		for i := 0; i < count; i++ {
+			out = append(out, fmt.Sprintf("GPIO%d", i))
+		}
+	case "asr":
+		count := clamp(n, 4, 64)
+		for _, block := range [][2]int{{0, 18}, {23, 32}, {41, 46}, {58, 63}} {
+			for i := block[0]; i < block[1] && len(out) < count; i++ {
+				out = append(out, fmt.Sprintf("GPIO%02d", i))
+			}
+		}
+	case "telink":
+		count := clamp(n, 6, 40)
+		for _, port := range []string{"PB", "PC", "PD", "PA", "PE"} {
+			for i := 0; i < 8 && len(out) < count; i++ {
+				out = append(out, fmt.Sprintf("%s%d", port, i))
+			}
+			if len(out) >= count {
+				break
+			}
+		}
+	case "stc":
+		count := clamp(n, 8, 40)
+		if count <= 8 {
+			for i := 0; i < count; i++ {
+				out = append(out, fmt.Sprintf("P3.%d", i))
+			}
+		} else {
+			out = append(out, "P3.1", "P3.0")
+			used := map[string]bool{"P3.1": true, "P3.0": true}
+			for _, port := range []string{"P0", "P1", "P2", "P4", "P3"} {
+				for i := 0; i < 8 && len(out) < count; i++ {
+					name := fmt.Sprintf("%s.%d", port, i)
+					if used[name] {
+						continue
+					}
+					used[name] = true
+					out = append(out, name)
+				}
+			}
+		}
+	case "stm":
+		return stm32BasePinNames(stm32Capacity(arg))
+	default: // arm
+		count := clamp(n, 6, 176)
+		for _, port := range []string{"PA", "PB", "PC", "PD", "PE", "PF", "PG", "PH", "PI", "PJ", "PK"} {
+			for i := 0; i < 16 && len(out) < count; i++ {
+				out = append(out, fmt.Sprintf("%s%d", port, i))
+			}
+			if len(out) >= count {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (e *chipCatalogEntry) packageName() string {
+	switch e.PinKind {
+	case "stm":
+		return stm32PackageName(e.PinArg)
+	case "stc":
+		return fmt.Sprintf("%d 脚 8051 封装", e.PinCount)
+	case "esp":
+		return fmt.Sprintf("QFN / 模组 %d GPIO", e.PinCount)
+	default:
+		return fmt.Sprintf("%d 脚封装", e.PinCount)
+	}
+}
+
+func formatChipMemory(flashKB, ramKB int) string {
+	flash := "无内置 Flash"
+	if flashKB > 0 {
+		flash = fmt.Sprintf("%dKB Flash", flashKB)
+	}
+	ram := "未知 RAM"
+	if ramKB > 0 {
+		ram = fmt.Sprintf("%dKB RAM", ramKB)
+	}
+	return flash + " / " + ram
+}
+
+func (e *chipCatalogEntry) toChipSpec() *ChipSpec {
+	c := &ChipSpec{
+		Name:     e.Name,
+		Vendor:   e.Vendor,
+		Core:     e.Core,
+		Family:   e.FamilyLabel,
+		Package:  e.packageName(),
+		FlashKB:  e.FlashKB,
+		RAMKB:    e.RAMKB,
+		Pins:     catalogPins(e.PinKind, e.PinArg),
+		UART:     append([]string(nil), e.UARTs...),
+		I2C:      append([]string(nil), e.I2Cs...),
+		SPI:      append([]string(nil), e.SPIs...),
+		Timers:   append([]string(nil), e.Timers...),
+		ADC:      append([]string(nil), e.ADCs...),
+		HasPWM:   e.HasPWM,
+		HasEXTI:  e.HasEXTI,
+		HasRadio: e.HasRadio,
+		Note:     fmt.Sprintf("%s · %s · %d MHz · %s", e.FamilyLabel, chipVendorLabel(e.Vendor), e.ClockMHz, formatChipMemory(e.FlashKB, e.RAMKB)),
+		DefaultBus: map[string]string{},
+	}
+	if len(c.UART) > 0 {
+		c.DefaultBus["instance.uart"] = c.UART[0]
+	}
+	if len(c.I2C) > 0 {
+		c.DefaultBus["instance.i2c"] = c.I2C[0]
+	}
+	if len(c.SPI) > 0 {
+		c.DefaultBus["instance.spi"] = c.SPI[0]
+	}
+	if len(c.Timers) > 0 {
+		c.DefaultBus["instance.timer"] = c.Timers[0]
+	}
+	if len(c.ADC) > 0 {
+		c.DefaultBus["instance.adc"] = c.ADC[0]
+	}
+	return c
+}
+
+func buildChipBriefs() {
+	chipBriefs = make([]chipBrief, 0, len(chipDB)+len(catalogEntries))
+	for i, c := range chipDB {
+		coreGroup := chipCoreGroup(c.Core)
+		family := strings.ToLower(strings.TrimSpace(c.Family))
+		if family == "" {
+			family = "other"
+		}
+		clock := parseClockMHz(c.Note + " " + c.Core)
+		chipBriefs = append(chipBriefs, chipBrief{
+			Name:        c.Name,
+			Vendor:      c.Vendor,
+			Core:        c.Core,
+			CoreGroup:   coreGroup,
+			Family:      family,
+			FamilyLabel: c.Family,
+			ClockMHz:    clock,
+			FlashKB:     c.FlashKB,
+			RAMKB:       c.RAMKB,
+			PinCount:    len(c.Pins),
+			Curated:     true,
+			Popular:     c.Popular,
+			ModelLower:  strings.ToLower(c.Name),
+			IDLower:     normalizeChipID(c.Name),
+			SearchText:  buildChipSearchText(c.Name, c.Vendor, c.Core, coreGroup, family, c.Family),
+			Order:       i,
+		})
+	}
+	offset := len(chipBriefs)
+	for i := range catalogEntries {
+		e := &catalogEntries[i]
+		family := strings.ToLower(strings.TrimSpace(e.Family))
+		if family == "" {
+			family = "other"
+		}
+		chipBriefs = append(chipBriefs, chipBrief{
+			Name:        e.Name,
+			Vendor:      e.Vendor,
+			Core:        e.Core,
+			CoreGroup:   e.CoreGroup,
+			Family:      family,
+			FamilyLabel: e.FamilyLabel,
+			ClockMHz:    e.ClockMHz,
+			FlashKB:     e.FlashKB,
+			RAMKB:       e.RAMKB,
+			PinCount:    e.PinCount,
+			ModelLower:  e.ModelLower,
+			IDLower:     e.IDLower,
+			SearchText:  e.SearchText,
+			Order:       offset + i,
+		})
+	}
+}
+
+func parseClockMHz(s string) int {
+	re := regexp.MustCompile(`(\d+)\s*MHz`)
+	if m := re.FindStringSubmatch(s); len(m) == 2 {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return 0
+}
+
+func groupCounts(values map[string]*ChipPickerGroup) []ChipPickerGroup {
+	out := make([]ChipPickerGroup, 0, len(values))
+	for _, g := range values {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Label < out[j].Label
+	})
+	return out
+}
+
+func buildChipPickerGroups() {
+	vendors := map[string]*ChipPickerGroup{}
+	cores := map[string]*ChipPickerGroup{}
+	families := map[string]*ChipPickerGroup{}
+	bump := func(m map[string]*ChipPickerGroup, id, label string) {
+		if g, ok := m[id]; ok {
+			g.Count++
+			return
+		}
+		m[id] = &ChipPickerGroup{ID: id, Label: label, Count: 1}
+	}
+	for _, b := range chipBriefs {
+		bump(vendors, b.Vendor, chipVendorLabel(b.Vendor))
+		bump(cores, b.CoreGroup, b.CoreGroup)
+		famLabel := b.FamilyLabel
+		if famLabel == "" {
+			famLabel = b.Family
+		}
+		bump(families, b.Family, famLabel)
+	}
+	chipVendorGroups = groupCounts(vendors)
+	chipCoreGroups = groupCounts(cores)
+	chipFamilyGroups = groupCounts(families)
+}
+
+// CatalogChipCount returns the number of chips in the complete built-in
+// catalogue (curated + CubeMX STM32 + vendor catalogues).
+func CatalogChipCount() int {
+	return len(chipBriefs)
+}
+
+func CuratedChipCount() int {
+	return len(chipDB)
+}
+
+// CatalogStats returns short numbers for the picker header/tooltips.
+func CatalogStats() (curated, catalog, vendors int) {
+	return len(chipDB), len(catalogEntries), len(chipVendorGroups)
+}
+
+func chipLookupLocked(name string) *ChipSpec {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return nil
+	}
+	if c, ok := chipByName[key]; ok {
+		return c
+	}
+	idx, ok := catalogByName[key]
+	if !ok {
+		return nil
+	}
+	if c, ok := catalogSpecCache[idx]; ok {
+		return c
+	}
+	c := catalogEntries[idx].toChipSpec()
+	catalogSpecCache[idx] = c
+	return c
+}
+
+func lookupChip(name string) *ChipSpec {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return nil
+	}
+	if c, ok := chipByName[key]; ok {
+		return c
+	}
+	if _, ok := catalogByName[key]; !ok {
+		return nil
+	}
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
+	return chipLookupLocked(name)
+}
+
+func chipCatalogNames() []string {
+	out := make([]string, 0, len(chipBriefs))
+	for _, b := range chipBriefs {
+		out = append(out, b.Name)
+	}
+	return out
+}
+
+// chipCatalogPrefix finds the shortest catalog part whose name starts with
+// prefix. Curated chips are searched by callers first.
+func chipCatalogPrefix(prefix string) *ChipSpec {
+	prefix = strings.ToLower(strings.TrimSpace(prefix))
+	if prefix == "" {
+		return nil
+	}
+	best := ""
+	for i := range catalogEntries {
+		name := catalogEntries[i].Name
+		if !strings.HasPrefix(catalogEntries[i].ModelLower, prefix) {
+			continue
+		}
+		if best == "" || len(name) < len(best) || (len(name) == len(best) && name < best) {
+			best = name
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	return lookupChip(best)
+}
+
+// filterChipPicker searches the lightweight index. kind is one of all,
+// curated, vendor, core, family; id narrows vendor/core/family buckets.
+func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipBrief, total, pages, actualPage int) {
+	if pageSize <= 0 {
+		pageSize = 80
+	}
+	queryRaw := strings.ToLower(strings.TrimSpace(query))
+	tokens := strings.Fields(queryRaw)
+	clampPage := func(total int) int {
+		pages = (total + pageSize - 1) / pageSize
+		if pages == 0 {
+			return 0
+		}
+		if page < 0 {
+			return 0
+		}
+		if page >= pages {
+			return pages - 1
+		}
+		return page
+	}
+	// Hot path: the default "全部" list with no keyword can be sliced
+	// directly, avoiding a 10k-element scan/allocation on every frame.
+	if queryRaw == "" && (kind == "" || kind == chipPickerKindAll) {
+		total = len(chipBriefs)
+		actualPage = clampPage(total)
+		start := actualPage * pageSize
+		if start >= total {
+			return nil, total, pages, actualPage
+		}
+		end := start + pageSize
+		if end > total {
+			end = total
+		}
+		return append([]chipBrief(nil), chipBriefs[start:end]...), total, pages, actualPage
+	}
+	type match struct {
+		idx   int
+		score int
+	}
+	matched := make([]match, 0, 128)
+	for i := range chipBriefs {
+		b := &chipBriefs[i]
+		switch kind {
+		case chipPickerKindCurated:
+			if !b.Curated {
+				continue
+			}
+		case chipPickerKindVendor:
+			if id != "" && b.Vendor != id {
+				continue
+			}
+		case chipPickerKindCore:
+			if id != "" && b.CoreGroup != id {
+				continue
+			}
+		case chipPickerKindFamily:
+			if id != "" && b.Family != id {
+				continue
+			}
+		}
+		if len(tokens) > 0 {
+			ok := true
+			for _, tok := range tokens {
+				if !strings.Contains(b.SearchText, tok) {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				continue
+			}
+		}
+		score := 0
+		if queryRaw != "" {
+			switch {
+			case b.ModelLower == queryRaw:
+				score = 120
+			case b.IDLower == queryRaw:
+				score = 112
+			case strings.HasPrefix(b.ModelLower, queryRaw):
+				score = 100
+			case strings.HasPrefix(b.IDLower, queryRaw):
+				score = 92
+			case strings.Contains(b.ModelLower, queryRaw):
+				at := strings.Index(b.ModelLower, queryRaw)
+				if at > 30 {
+					at = 30
+				}
+				score = 80 - at
+			case strings.Contains(b.IDLower, queryRaw):
+				at := strings.Index(b.IDLower, queryRaw)
+				if at > 30 {
+					at = 30
+				}
+				score = 70 - at
+			case strings.HasPrefix(b.SearchText, queryRaw):
+				score = 60
+			default:
+				score = 50
+			}
+			if b.Popular {
+				score += 8
+			} else if b.Curated {
+				score += 4
+			}
+		}
+		matched = append(matched, match{idx: i, score: score})
+	}
+	total = len(matched)
+	if len(tokens) > 0 {
+		sort.SliceStable(matched, func(i, j int) bool {
+			if matched[i].score != matched[j].score {
+				return matched[i].score > matched[j].score
+			}
+			return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
+		})
+	}
+	actualPage = clampPage(total)
+	start := actualPage * pageSize
+	if start >= total {
+		return nil, total, pages, actualPage
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	items = make([]chipBrief, 0, end-start)
+	for _, m := range matched[start:end] {
+		items = append(items, chipBriefs[m.idx])
+	}
+	return items, total, pages, actualPage
+}
+
+// chipPickDefault returns the brief for the current chip if present.
+func chipPickDefault(name string) string {
+	key := strings.ToLower(strings.TrimSpace(name))
+	for _, b := range chipBriefs {
+		if b.ModelLower == key {
+			return b.Name
+		}
+	}
+	return ""
+}

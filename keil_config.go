@@ -297,10 +297,8 @@ func KeilDeviceToChip(device string) *ChipSpec {
 	if d == "" {
 		return nil
 	}
-	for _, c := range chipDB {
-		if strings.EqualFold(c.Name, d) {
-			return c
-		}
+	if c := ChipByName(d); c != nil {
+		return c
 	}
 	best := (*ChipSpec)(nil)
 	for _, c := range chipDB {
@@ -311,7 +309,23 @@ func KeilDeviceToChip(device string) *ChipSpec {
 			}
 		}
 	}
-	return best
+	if best != nil {
+		return best
+	}
+	bestName := ""
+	for i := range catalogEntries {
+		n := strings.ToUpper(catalogEntries[i].Name)
+		if !strings.HasPrefix(n, d) || len(n)-len(d) > 4 {
+			continue
+		}
+		if bestName == "" || len(n) < len(bestName) || (len(n) == len(bestName) && n < bestName) {
+			bestName = catalogEntries[i].Name
+		}
+	}
+	if bestName != "" {
+		return lookupChip(bestName)
+	}
+	return nil
 }
 
 // CMakeConfig holds compile settings recovered from an imported CMake project.

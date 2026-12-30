@@ -45,6 +45,9 @@ func (a *App) view(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.anyModalOpen() {
 		a.openAIModal()
 	}
+	if c.Shortcut(ui.Cmd, ui.KeyK) && !a.anyModalOpen() {
+		a.openChipPicker("header")
+	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyS) && !a.anyModalOpen() {
 		a.startSaveProject(true)
 	} else if c.Shortcut(ui.Cmd, ui.KeyS) {
@@ -98,15 +101,20 @@ func (a *App) view(c *ui.Context) {
 	a.compileDialog(c, p)
 	a.exportDialog(c, p)
 	a.unsavedDialog(c, p)
+	a.chipPickerDialog(c, p)
 }
 
 // ---- Header ----
 
 func (a *App) header(c *ui.Context, p palette) {
 	ui.Row(c).FillWidth().Height(50).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface).Children(func() {
-		ui.Box(c).Width(28).Height(28).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
-		})
+		if brandLogo != nil {
+			ui.Image(c, brandLogo).Width(28).Height(28).Tooltip("TileMCU · M 电路走线品牌标识")
+		} else {
+			ui.Box(c).Width(28).Height(28).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
+			})
+		}
 		ui.Column(c).Gap(0).Shrink(0).Children(func() {
 			ui.Text(c, "TileMCU").FontSize(14).Bold().TextColor(p.Text).SingleLine()
 			ui.Text(c, "原生可视化开发 · 上手指南").FontSize(9.5).TextColor(p.Text3).SingleLine()
@@ -129,10 +137,11 @@ func (a *App) header(c *ui.Context, p palette) {
 			badge(c, p, "● 未保存", p.Warn, p.WarnSoft)
 		}
 
-		chipName := a.proj.Chip
-		chipSel := ui.Select(c, &chipName, ChipNames()).Width(168).FontSize(11.5).Label("目标芯片")
-		if chipSel.Changed() {
-			a.applyChipChange(chipName)
+		chipCount := CatalogChipCount()
+		chipTip := fmt.Sprintf("目标芯片：%s\n点击打开芯片选择器：共 %d 款芯片，支持搜索与按厂商 / 内核 / 系列分类筛选", a.proj.Chip, chipCount)
+		chipBtn := ui.Button(c, "芯片 · "+fitRunes(a.proj.Chip, 18)+"  ▾").Padding(5, 9).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip(chipTip)
+		if chipBtn.Clicked() {
+			a.openChipPicker("header")
 		}
 
 		ui.Box(c).Grow(1)

@@ -21,7 +21,7 @@ TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.
   - 2.4G 4 个：BK2425 / CI24R1 / NRF24L01P / SI24R1；
   - RF433 2 个：Ai-SG01 / Ai-SG01-P；
   - UWB 3 个：BU01 / BU03 / BU04。
-- **多芯片支持**：STM32F103 系列、GD32F103 / GD32F303 / GD32F407、ESP32（经典 Xtensa 双核） / ESP32-C3 / ESP32-C6 / ESP32-S3、ESP8266、STC8051U / STC32G12K128、PY32F030K18T、**ASR6601**、**TL3238E1**、ASR6501 / 6502、TL3238 系列等；切换芯片后引脚与外设选项自动适配。
+- **全量万余款 MCU 芯片库 + 搜索选择弹窗**：内置 **10,411 款芯片**（33 款手工校准引脚表的精选型号 + 2,717 款 STM32CubeMX 6.17 全量目录 + 7,661 款去重后的 51 家厂商目录型号，加上 ST 共 54 个厂商分类），覆盖 ST、GD32、ESP32/ESP8266、WCH 沁恒、STC 宏晶、雅特力、灵动、极海、国民技术、复旦微、NXP、Renesas、Microchip、Infineon、Silicon Labs、Nordic、Bouffalo、Telink、ASR、PY32 等。顶部不再使用下拉列表，而是「芯片 · 当前型号 ▾」按钮（快捷键 **Ctrl+K**）弹出选择器：支持按型号/中文厂商名（兆易、乐鑫、沁恒、宏晶、雅特力、灵动、极海…）搜索，按厂商 / 内核 / 系列分类筛选、分页浏览（每页 80 款）、展示主频/Flash/RAM/引脚数；选中确认后自动切换工程芯片并适配引脚与外设。目录行按需实例化，只有当前工程和已选芯片才会生成完整引脚/外设表，启动与搜索保持轻量。
 - **业务代码与源码编辑**：
   - 中间「生成代码」页只读预览全部生成文件并可复制全文；
   - 中间「业务代码」页编写工程级 C 代码（全局变量、辅助函数、状态机等），写入生成 `main.c` 的用户业务代码区；
@@ -56,13 +56,20 @@ $env:TILEMCU_LIVE_AI = "1"
 go test -run TestLiveAIGenerate -v .
 Remove-Item Env:TILEMCU_LIVE_AI
 
-# 构建原生可执行文件
-go build -o tilemcu.exe .
+# 构建原生可执行文件（纯 GUI 子系统，无控制台窗口，资源图标已嵌入）
+.\build.ps1
+# 等价于：
+# go build -ldflags "-H=windowsgui -s -w" -o tilemcu.exe .
+
+# 构建并立即启动
+.\build.ps1 -Run
 
 # 启动（可直接带一个工程文件夹参数，启动后自动导入）
 .\tilemcu.exe
 .\tilemcu.exe D:\Ai-Thinker-LoRa-Driver\Ra-01\STM32F103C8T6-PingPong
 ```
+
+> 图标资源：`assets/icon.svg` 是M 电路走线矢量，`assets/icon.png` 由它导出为 512×512 透明底 PNG（窗口图标与左上角 Logo 共用），`assets/icon.ico` 为 16–256 多尺寸透明 ICO；`assets/icon.rc` 通过 `windres` 编译成 `rsrc_windows_amd64.syso` 后嵌入 exe 资源。修改图标后可用 `windres -i assets/icon.rc -O coff -o rsrc_windows_amd64.syso`（在 `assets` 目录内执行）重新生成资源文件。
 
 ## AI 接口配置
 
@@ -81,7 +88,10 @@ tilemcu/
 ├─ ui.go            # 主界面：顶栏、左侧积木/子程序/源码、画布/代码/业务代码、右侧检查器、状态栏
 ├─ ui_dialogs.go    # 原生弹窗：引脚图（左图右信息）、AI 版图、源码编辑、上手指南
 ├─ ui_unsaved.go    # 未保存脏状态、确认弹窗、保存/放弃/取消流程
-├─ chip.go          # 芯片数据库与提示词芯片识别（DetectChipFromPrompt / ResolveAIChip）
+├─ chip.go          # 精选芯片（手工引脚表/系统引脚）与提示词芯片识别（DetectChipFromPrompt / ResolveAIChip）
+├─ chip_catalog.go  # 全量 10,411 款芯片目录：嵌入 TSV、按需实例化、轻量索引、搜索评分与厂商/内核/系列分类
+├─ chip_catalog_test.go # 全量目录、中文厂商搜索、分类筛选、分页、芯片识别与 Keil 映射回归测试
+├─ ui_chip_picker.go # 芯片选择弹窗：搜索、分类侧栏、分页列表、选中确认
 ├─ ui_extra.go      # 多选/框选、批量操作、封装子程序、实时符号面板、工程设置弹窗、单文件导入
 ├─ canvas.go        # 自绘画布：四向旋转卡片、旋转后端口映射、贝塞尔连线（按端口法线出入）、箭头、画布裁剪、命中测试、框选/多选拖拽/平移/缩放
 ├─ layout.go        # 自动布局：循环/链拆分为流单元逐行排布、左/右/上/下四向轮转分配、分支泳道与长链换行不重叠
@@ -90,7 +100,6 @@ tilemcu/
 ├─ blocks.go        # 五大类积木定义库与参数、摘要、端口、代码模板、匹配规则
 ├─ blocks_schema.go # 积木 JSON Schema 导出（blocks_schema.json）
 ├─ symbols.go       # 实时符号表（变量/函数/子程序/宏/模块/引脚/头文件/冲突）
-├─ chip.go          # 芯片目录（引脚、封装、外设资源、系统引脚说明）
 ├─ modules.go       # 23 个 Ai-Thinker 模块组件与驱动头文件生成
 ├─ codegen.go       # 正向代码生成：main.c、blocks.c、tile_app_config.h、tile_hal、board_pins 等
 ├─ reverse.go       # 逆向引擎：C 源码 → 积木（模式匹配 + 原生 C 代码块无损兜底）
@@ -110,7 +119,9 @@ tilemcu/
 ├─ architecture_test.go # 架构测试：逆向导入编译运行、兜底块、符号表、新积木、单目标导出、Keil XML 内存/scatter
 ├─ roadmap_test.go  # 路线图测试：工程文件/版本、8 模板编译、GD32/ESP32、Keil/CMake 配置、HAL 逆向、导出切换清理、导出目录记忆、本地编译错误定位、Keil UV4 实机构建（已安装时）
 ├─ ai_live_test.go  # 可选的真实 AI 接口生成测试（TILEMCU_LIVE_AI=1）
-├─ assets/          # 窗口图标
+├─ build.ps1        # 发布构建脚本（-H=windowsgui 纯 GUI 子系统 + 去符号）
+├─ rsrc_windows_amd64.syso # 由 assets/icon.rc 编译的 Windows 资源（透明应用图标）
+├─ assets/          # icon.svg（M 电路走线矢量）、icon.png（512 透明底）、icon.ico / icon.rc，以及全量芯片目录 TSV
 └─ go.mod / go.sum / README.md
 ```
 

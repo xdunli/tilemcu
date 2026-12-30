@@ -98,6 +98,15 @@ type App struct {
 	settingsStartup   string
 	settingsLibraries string
 
+	// Searchable chip picker modal (full 10k+ catalogue).
+	chipPickerOpen   bool
+	chipPickerTarget string
+	chipPickerQuery  string
+	chipPickerKind   string
+	chipPickerGroup  string
+	chipPickerChoice string
+	chipPickerPage   int
+
 	// Single-file project workspace state.
 	projectPath       string
 	lastProjectDir    string
