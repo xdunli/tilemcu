@@ -125,16 +125,18 @@ func (p palette) uiTheme() *ui.Theme {
 
 func categoryColor(cat string, p palette) ui.Color {
 	switch cat {
-	case "控制流程":
+	case CatBasic, "控制流程":
 		return ui.Hex("#f6b94d")
-	case "GPIO / 外设":
+	case CatPeripheral, "GPIO / 外设", "通信总线":
 		return ui.Hex("#3ddc97")
-	case "通信总线":
-		return ui.Hex("#5b9dff")
+	case CatTool:
+		return ui.Hex("#38bdf8")
+	case CatConfig:
+		return ui.Hex("#f472b6")
+	case CatNative, "自定义代码":
+		return ui.Hex("#fb923c")
 	case "无线模块":
 		return ui.Hex("#c084fc")
-	case "自定义代码":
-		return ui.Hex("#fb923c")
 	}
 	if cat == "lora" {
 		return ui.Hex("#c084fc")

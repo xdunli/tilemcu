@@ -33,39 +33,53 @@ type funcDef struct {
 }
 
 type genCtx struct {
-	proj                *Project
-	files               []GeneratedFile
-	warnings            []string
-	warnSet             map[string]bool
-	vars                []string
-	varSet              map[string]bool
-	usedModules         map[string]bool
-	funcDefs            []funcDef
-	funcEmitted         map[string]bool
-	isrOrder            []string
-	isrBodies           map[string]string
-	reached             map[string]bool
-	routineNames        map[string]string
+	proj                 *Project
+	files                []GeneratedFile
+	warnings             []string
+	warnSet              map[string]bool
+	vars                 []string
+	varSet               map[string]bool
+	usedModules          map[string]bool
+	funcDefs             []funcDef
+	funcEmitted          map[string]bool
+	isrOrder             []string
+	isrBodies            map[string]string
+	reached              map[string]bool
+	routineNames         map[string]string
 	pendingRoutineProtos string
 	pendingFuncProtos    string
 	pendingISRProtos     string
 	pendingRoutineDefs   string
 	pendingFuncDefs      string
 	pendingISRDefs       string
+	// Project-config / native-code regions.
+	includeSet       map[string]bool
+	includeOrder     []string
+	macroMap         map[string]string
+	globalCode       []string
+	definedElsewhere map[string]bool
 }
 
 func GenerateProject(p *Project) *GeneratedProject {
 	proj := p.DeepCopy()
 	proj.NormalizeForChip()
+	proj.EnsureSettings()
 	g := &genCtx{
-		proj:         proj,
-		warnSet:      map[string]bool{},
-		varSet:       map[string]bool{},
-		usedModules:  map[string]bool{},
-		funcEmitted:  map[string]bool{},
-		isrBodies:    map[string]string{},
-		reached:      map[string]bool{},
-		routineNames: map[string]string{},
+		proj:             proj,
+		warnSet:          map[string]bool{},
+		varSet:           map[string]bool{},
+		usedModules:      map[string]bool{},
+		funcEmitted:      map[string]bool{},
+		isrBodies:        map[string]string{},
+		reached:          map[string]bool{},
+		routineNames:     map[string]string{},
+		includeSet:       map[string]bool{},
+		macroMap:         map[string]string{},
+		definedElsewhere: map[string]bool{},
+	}
+	st := BuildSymbolTable(proj)
+	for name := range st.DefinedInBusiness {
+		g.definedElsewhere[name] = true
 	}
 	g.collect()
 	mainSrc := g.generate()
@@ -73,12 +87,12 @@ func GenerateProject(p *Project) *GeneratedProject {
 	files = append(files,
 		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: tileHalHeader},
 		GeneratedFile{Path: "Core/Inc/board_pins.h", Content: g.boardPinsHeader()},
+		GeneratedFile{Path: "Core/Inc/tile_app_config.h", Content: g.appConfigHeader()},
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
 		GeneratedFile{Path: "Core/Src/main.c", Content: mainSrc},
 		GeneratedFile{Path: "Core/Src/blocks.c", Content: g.blocksSource()},
 		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: tilePlatformSource},
-		GeneratedFile{Path: "Makefile", Content: g.makefile()},
-		GeneratedFile{Path: "CMakeLists.txt", Content: g.cmakeLists()},
+		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
 	)
 	// Driver headers for every module used by any block.
@@ -88,6 +102,9 @@ func GenerateProject(p *Project) *GeneratedProject {
 			g.usedModules[m.Name] = true
 		}
 	}
+	// Platform adapters render the unified project model into build-system
+	// specific files (Keil MDK-ARM / CMake / bare-metal Makefile).
+	files = append(files, RenderPlatformFiles(proj, g, files)...)
 	GP := &GeneratedProject{
 		Files:     files,
 		Warnings:  g.warnings,
@@ -158,15 +175,39 @@ func cVarName(raw string) string {
 }
 
 func (g *genCtx) collect() {
+	g.addIncludeRaw("tile_hal.h")
+	for _, m := range reCInclude.FindAllStringSubmatch(g.proj.BusinessCode, -1) {
+		g.addIncludeRaw(m[1])
+	}
 	for _, r := range g.proj.Routines {
 		for _, b := range r.Blocks {
 			switch b.Type {
-			case "flow.set", "flow.add":
+			case "flow.set", "flow.add", "bit.op", "math.op":
 				if strings.TrimSpace(b.Params["variable"]) != "" {
+					g.addVar(b.Params["variable"])
+				}
+			case "string.op":
+				if strings.HasPrefix(b.Params["op"], "strlen") {
 					g.addVar(b.Params["variable"])
 				}
 			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range":
 				g.addVar(b.Params["variable"])
+			case "cfg.include":
+				if h := strings.TrimSpace(b.Params["header"]); h != "" {
+					g.addIncludeRaw(h)
+				}
+			case "macro.define":
+				name := strings.TrimSpace(b.Params["name"])
+				if name != "" {
+					if prev, ok := g.macroMap[name]; ok && prev != b.Params["value"] {
+						g.warn("宏 " + name + " 有多个不同取值，已采用最后一次定义")
+					}
+					g.macroMap[name] = strings.TrimSpace(b.Params["value"])
+				}
+			case "code.global":
+				if code := trimStatementCode(b.Params["code"]); strings.TrimSpace(code) != "" {
+					g.globalCode = append(g.globalCode, code)
+				}
 			}
 			if strings.HasPrefix(b.Type, "module.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
@@ -177,6 +218,47 @@ func (g *genCtx) collect() {
 			}
 		}
 	}
+}
+
+func (g *genCtx) addIncludeRaw(raw string) {
+	h := strings.TrimSpace(raw)
+	if h == "" {
+		return
+	}
+	if !strings.HasPrefix(h, "<") && !strings.HasPrefix(h, "\"") {
+		h = "\"" + h + "\""
+	}
+	if g.includeSet[h] {
+		return
+	}
+	g.includeSet[h] = true
+	g.includeOrder = append(g.includeOrder, h)
+}
+
+func (g *genCtx) appConfigHeader() string {
+	var b strings.Builder
+	b.WriteString("/* 自动生成的工程配置头：全局头文件引用与宏定义 - TileMCU */\n")
+	b.WriteString("#ifndef TILE_APP_CONFIG_H\n#define TILE_APP_CONFIG_H\n\n")
+	for _, inc := range g.includeOrder {
+		b.WriteString("#include " + inc + "\n")
+	}
+	if len(g.macroMap) > 0 {
+		b.WriteString("\n/* 图形化宏定义块 */\n")
+		names := make([]string, 0, len(g.macroMap))
+		for n := range g.macroMap {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.TrimSpace(g.macroMap[n]) == "" {
+				b.WriteString("#define " + n + "\n")
+			} else {
+				b.WriteString("#define " + n + " " + g.macroMap[n] + "\n")
+			}
+		}
+	}
+	b.WriteString("\n#endif /* TILE_APP_CONFIG_H */\n")
+	return b.String()
 }
 
 func (g *genCtx) boardPinsHeader() string {
@@ -251,22 +333,92 @@ func isFunctionOnlyRoutine(r *Routine) bool {
 	return true
 }
 
+// signatureReturnType extracts the return type portion before the function
+// name, e.g. "static void Led_On(void)" -> "static void".
+func signatureReturnType(sig string) string {
+	s := strings.TrimSpace(sig)
+	if idx := strings.LastIndex(s, "("); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	// Strip trailing function name identifier.
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return ""
+	}
+	if len(fields) == 1 {
+		f := fields[0]
+		if strings.ContainsAny(f, "*") {
+			return f
+		}
+		return ""
+	}
+	return strings.Join(fields[:len(fields)-1], " ")
+}
+
+func signatureIsVoid(sig string) bool {
+	rt := strings.TrimSpace(signatureReturnType(sig))
+	rt = strings.TrimSuffix(rt, "*")
+	if strings.Contains(rt, "*") {
+		return false
+	}
+	fields := strings.Fields(rt)
+	if len(fields) == 0 {
+		return false
+	}
+	last := fields[len(fields)-1]
+	return last == "void"
+}
+
+// routineSignature returns the C signature used when emitting this routine.
+func (g *genCtx) routineSignature(r *Routine) string {
+	if r == nil {
+		return "int rtn_routine(void)"
+	}
+	if sig := strings.TrimSpace(r.Signature); sig != "" {
+		sig = strings.TrimSuffix(strings.TrimSpace(sig), ";")
+		if functionNameFromSignature(sig) != "" {
+			return publicSignature(sig)
+		}
+	}
+	if isFunctionOnlyRoutine(r) {
+		sig := publicSignature(r.Blocks[0].Params["signature"])
+		if functionNameFromSignature(sig) != "" {
+			return sig
+		}
+	}
+	id := sanitizeCIdent(r.ID)
+	if id == "" {
+		id = "routine"
+	}
+	return "int rtn_" + id + "(void)"
+}
+
 func (g *genCtx) routineFuncName(r *Routine) string {
 	if n, ok := g.routineNames[r.ID]; ok {
 		return n
 	}
 	var name string
-	if isFunctionOnlyRoutine(r) {
-		name = functionNameFromSignature(r.Blocks[0].Params["signature"])
+	sig := ""
+	if r != nil && strings.TrimSpace(r.Signature) != "" {
+		sig = r.Signature
+	}
+	if sig == "" && isFunctionOnlyRoutine(r) {
+		sig = r.Blocks[0].Params["signature"]
+	}
+	if sig != "" {
+		name = functionNameFromSignature(publicSignature(sig))
+	}
+	if name == "" {
+		if isFunctionOnlyRoutine(r) {
+			name = functionNameFromSignature(r.Blocks[0].Params["signature"])
+		}
 		if name == "" {
-			name = cVarName("imported_" + r.ID)
+			id := sanitizeCIdent(r.ID)
+			if id == "" {
+				id = "routine"
+			}
+			name = "rtn_" + id
 		}
-	} else {
-		id := sanitizeCIdent(r.ID)
-		if id == "" {
-			id = "routine"
-		}
-		name = "rtn_" + id
 	}
 	g.routineNames[r.ID] = name
 	return name
@@ -457,9 +609,66 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			out.WriteString(fb)
 		}
 		out.WriteString(pad + "}\n")
+		out.WriteString(g.emitFromEdge(r, b.ID, "next", indent, path))
+		return out.String()
+	case "flow.switch":
+		expr := cExpr(b.Params["expression"])
+		out.WriteString(pad + "switch (" + expr + ") {\n")
+		cases := []struct{ port, val string }{
+			{"case1", b.Params["case1"]},
+			{"case2", b.Params["case2"]},
+		}
+		for _, cse := range cases {
+			if strings.TrimSpace(cse.val) == "" {
+				continue
+			}
+			out.WriteString(pad + "case " + cExpr(cse.val) + ":\n")
+			body := g.emitFromEdge(r, b.ID, cse.port, indent+1, path)
+			if strings.TrimSpace(body) == "" {
+				out.WriteString(pad + "    break;\n")
+			} else {
+				out.WriteString(body)
+			}
+		}
+		if defBody := g.emitFromEdge(r, b.ID, "default", indent+1, path); strings.TrimSpace(defBody) != "" {
+			out.WriteString(pad + "default:\n")
+			out.WriteString(defBody)
+		}
+		out.WriteString(pad + "}\n")
+		out.WriteString(g.emitFromEdge(r, b.ID, "next", indent, path))
+		return out.String()
+	case "flow.for":
+		init := cExpr(b.Params["init"])
+		if strings.TrimSpace(b.Params["init"]) == "" {
+			init = ""
+		}
+		cond := cExpr(b.Params["condition"])
+		step := cExpr(b.Params["step"])
+		if strings.TrimSpace(b.Params["step"]) == "" {
+			step = ""
+		}
+		out.WriteString(pad + "for (" + init + "; " + cond + "; " + step + ") {\n")
+		body := g.emitFromEdge(r, b.ID, "body", indent+1, path)
+		if strings.TrimSpace(body) == "" {
+			out.WriteString(pad + "    /* 空循环体 */\n")
+		} else {
+			out.WriteString(body)
+		}
+		out.WriteString(pad + "}\n")
+		out.WriteString(g.emitFromEdge(r, b.ID, "exit", indent, path))
+		return out.String()
+	case "flow.break":
+		out.WriteString(pad + "break;\n")
+		return out.String()
+	case "flow.continue":
+		out.WriteString(pad + "continue;\n")
 		return out.String()
 	case "flow.return":
-		out.WriteString(pad + "return " + cExpr(b.Params["value"]) + ";\n")
+		if strings.TrimSpace(b.Params["value"]) == "" {
+			out.WriteString(pad + "return;\n")
+		} else {
+			out.WriteString(pad + "return " + cExpr(b.Params["value"]) + ";\n")
+		}
 		return out.String()
 	case "flow.delay":
 		ms := cIntValue(b.Params["ms"], 500)
@@ -587,6 +796,69 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			v := g.addVar(b.Params["variable"])
 			out.WriteString(fmt.Sprintf("%s%s = %s_Range();\n", pad, v, ModulePrefix(*m)))
 		}
+	case "dma.init":
+		length := cIntValue(b.Params["length"], 64)
+		if length < 0 {
+			length = 0
+		}
+		out.WriteString(fmt.Sprintf("%stile_dma_init(%s, %s, %s, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"]), cStringLit(b.Params["direction"]), length))
+	case "bit.op":
+		v := g.addVar(b.Params["variable"])
+		bit := cIntValue(b.Params["bit"], 0)
+		if bit < 0 {
+			bit = 0
+		}
+		if bit > 31 {
+			bit = 31
+		}
+		switch b.Params["op"] {
+		case "清位":
+			out.WriteString(fmt.Sprintf("%s%s &= ~(1UL << %d);\n", pad, v, bit))
+		case "翻转":
+			out.WriteString(fmt.Sprintf("%s%s ^= (1UL << %d);\n", pad, v, bit))
+		default:
+			out.WriteString(fmt.Sprintf("%s%s |= (1UL << %d);\n", pad, v, bit))
+		}
+	case "math.op":
+		v := g.addVar(b.Params["variable"])
+		a := cExpr(b.Params["a"])
+		bv := cExpr(b.Params["b"])
+		op := strings.TrimSpace(b.Params["op"])
+		switch op {
+		case "max":
+			out.WriteString(fmt.Sprintf("%s%s = ((%s) > (%s) ? (%s) : (%s));\n", pad, v, a, bv, a, bv))
+		case "min":
+			out.WriteString(fmt.Sprintf("%s%s = ((%s) < (%s) ? (%s) : (%s));\n", pad, v, a, bv, a, bv))
+		case "+", "-", "*", "/", "%":
+			out.WriteString(fmt.Sprintf("%s%s = (%s) %s (%s);\n", pad, v, a, op, bv))
+		default:
+			out.WriteString(fmt.Sprintf("%s%s = (%s) + (%s);\n", pad, v, a, bv))
+		}
+	case "string.op":
+		target := cVarName(b.Params["target"])
+		op := b.Params["op"]
+		switch {
+		case strings.HasPrefix(op, "strcpy"):
+			out.WriteString(fmt.Sprintf("%sstrcpy((char *)%s, (const char *)(%s));\n", pad, target, cExpr(b.Params["value"])))
+		case strings.HasPrefix(op, "strcat"):
+			out.WriteString(fmt.Sprintf("%sstrcat((char *)%s, (const char *)(%s));\n", pad, target, cExpr(b.Params["value"])))
+		case strings.HasPrefix(op, "strlen"):
+			v := g.addVar(b.Params["variable"])
+			out.WriteString(fmt.Sprintf("%s%s = (int)strlen((const char *)%s);\n", pad, v, target))
+		default:
+			out.WriteString(fmt.Sprintf("%smemset((void *)%s, (int)(%s), sizeof(%s));\n", pad, target, cExpr(b.Params["value"]), target))
+		}
+	case "cfg.clock":
+		sysclk := cIntValue(b.Params["sysclk"], 72000000)
+		out.WriteString(fmt.Sprintf("%stile_clock_config(%s, %d);\n", pad, cStringLit(b.Params["source"]), sysclk))
+	case "cfg.pinmux":
+		out.WriteString(fmt.Sprintf("%stile_pinmux_config(%s, %s);\n", pad, cStringLit(b.Params["pin"]), cStringLit(b.Params["af"])))
+	case "cfg.nvic":
+		out.WriteString(fmt.Sprintf("%stile_nvic_set_priority(%s, %d, %d);\n", pad,
+			cStringLit(b.Params["irq"]), cIntValue(b.Params["preempt"], 0), cIntValue(b.Params["sub"], 0)))
+	case "macro.define", "cfg.include", "code.global":
+		// Collected into tile_app_config.h / main.c file-scope regions.
 	case "code.custom", "code.raw":
 		code := trimStatementCode(b.Params["code"])
 		if strings.TrimSpace(code) != "" {
@@ -709,18 +981,21 @@ func (g *genCtx) generate() string {
 			// more to emit for this routine.
 			continue
 		}
-		fn := g.routineFuncName(r)
-		routineProtos.WriteString("int " + fn + "(void);\n")
+		sig := g.routineSignature(r)
+		routineProtos.WriteString(sig + ";\n")
 		body := g.emitRoutineBody(r)
 		var fb strings.Builder
 		fb.WriteString("/* 子程序：" + r.Name + " */\n")
-		fb.WriteString("int " + fn + "(void)\n{\n")
+		fb.WriteString(sig + "\n{\n")
 		if strings.TrimSpace(body) == "" {
 			fb.WriteString("    /* 空子程序 */\n")
 		} else {
 			fb.WriteString(body)
 		}
-		fb.WriteString("    return 0;\n}\n\n")
+		if !signatureIsVoid(sig) {
+			fb.WriteString("    return 0;\n")
+		}
+		fb.WriteString("}\n\n")
 		routineDefs.WriteString(fb.String())
 	}
 	// Also register function blocks in main or mixed routines that were not
@@ -775,6 +1050,7 @@ func (g *genCtx) generate() string {
 	mainSrc.WriteString(" */\n")
 	mainSrc.WriteString("#include \"tile_hal.h\"\n")
 	mainSrc.WriteString("#include \"board_pins.h\"\n")
+	mainSrc.WriteString("#include \"tile_app_config.h\"\n")
 	mainSrc.WriteString("#include \"blocks.h\"\n\n")
 	mainSrc.WriteString("/* ===== 用户业务代码（文件作用域，可在软件「业务代码」页编辑） ===== */\n")
 	if strings.TrimSpace(g.proj.BusinessCode) == "" {
@@ -783,6 +1059,13 @@ func (g *genCtx) generate() string {
 		mainSrc.WriteString(trimStatementCode(g.proj.BusinessCode) + "\n")
 	}
 	mainSrc.WriteString("/* ===== 用户业务代码结束 ===== */\n\n")
+	if len(g.globalCode) > 0 {
+		mainSrc.WriteString("/* ===== 全局原生 C 代码块（文件作用域） ===== */\n")
+		for _, gc := range g.globalCode {
+			mainSrc.WriteString(gc + "\n")
+		}
+		mainSrc.WriteString("/* ===== 全局原生 C 代码块结束 ===== */\n\n")
+	}
 	mainSrc.WriteString("int main(void)\n{\n")
 	mainSrc.WriteString("    tile_platform_init();\n")
 	if strings.TrimSpace(mainBody) == "" {
@@ -804,7 +1087,9 @@ func (g *genCtx) blocksHeader() string {
 	b.WriteString("/* 自动生成的函数与变量声明 - TileMCU */\n")
 	b.WriteString("#ifndef TILE_BLOCKS_H\n#define TILE_BLOCKS_H\n\n")
 	b.WriteString("#include <stdint.h>\n")
+	b.WriteString("#include <string.h>\n")
 	b.WriteString("#include \"tile_hal.h\"\n")
+	b.WriteString("#include \"tile_app_config.h\"\n")
 	for _, m := range ListModules() {
 		if g.usedModules[m.Name] {
 			b.WriteString("#include \"" + ModuleHeaderFile(m) + "\"\n")
@@ -849,7 +1134,11 @@ func (g *genCtx) blocksSource() string {
 		b.WriteString("/* （无流程变量） */\n")
 	} else {
 		for _, v := range g.vars {
-			b.WriteString("int " + v + " = 0;\n")
+			if g.definedElsewhere[v] {
+				b.WriteString("/* " + v + " 已在业务代码 / 全局代码中定义 */\n")
+			} else {
+				b.WriteString("int " + v + " = 0;\n")
+			}
 		}
 	}
 	b.WriteString("\n")
@@ -1003,6 +1292,12 @@ int  tile_i2c_read_reg(const char *instance, int addr, int reg);
 void tile_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs);
 uint8_t tile_spi_transfer(const char *instance, uint8_t value);
 
+/* 工程配置与 DMA 平台接口 */
+void tile_clock_config(const char *source, int sysclk_hz);
+void tile_pinmux_config(const char *pin, const char *af);
+void tile_nvic_set_priority(const char *irq, int preempt, int sub);
+void tile_dma_init(const char *instance, const char *channel, const char *direction, int length);
+
 #endif /* TILE_HAL_H */
 `
 
@@ -1138,5 +1433,25 @@ uint8_t tile_spi_transfer(const char *instance, uint8_t value)
 {
     printf("[spi] %s transfer 0x%02X\n", instance, value);
     return 0;
+}
+
+void tile_clock_config(const char *source, int sysclk_hz)
+{
+    printf("[clock] source=%s sysclk=%d Hz\n", source, sysclk_hz);
+}
+
+void tile_pinmux_config(const char *pin, const char *af)
+{
+    printf("[pinmux] %s -> %s\n", pin, af);
+}
+
+void tile_nvic_set_priority(const char *irq, int preempt, int sub)
+{
+    printf("[nvic] %s preempt=%d sub=%d\n", irq, preempt, sub);
+}
+
+void tile_dma_init(const char *instance, const char *channel, const char *direction, int length)
+{
+    printf("[dma] %s %s %s len=%d\n", instance, channel, direction, length);
 }
 `

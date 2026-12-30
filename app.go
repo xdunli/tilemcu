@@ -54,14 +54,14 @@ type Issue struct {
 }
 
 type PinUse struct {
-	Pin          string
-	RoutineID    string
-	RoutineName  string
-	BlockID      string
-	BlockLabel   string
-	Field        string
-	Role         string
-	Category     string
+	Pin         string
+	RoutineID   string
+	RoutineName string
+	BlockID     string
+	BlockLabel  string
+	Field       string
+	Role        string
+	Category    string
 }
 
 // App owns all native UI state. Fields are mutated on the UI thread except
@@ -70,9 +70,30 @@ type App struct {
 	win  *mygo.Window
 	proj *Project
 
-	curRoutineID    string
-	selectedBlockID string
-	selectedEdgeID  string
+	curRoutineID     string
+	selectedBlockID  string
+	selectedEdgeID   string
+	selectedBlockIDs map[string]bool
+
+	marqueeArmed   bool
+	marqueeActive  bool
+	marqueeAdd     bool
+	marqueeStartWX float32
+	marqueeStartWY float32
+	marqueeCurWX   float32
+	marqueeCurWY   float32
+	marqueeBase    map[string]bool
+
+	symCache *SymbolTable
+	symDirty bool
+
+	settingsOpen      bool
+	settingsDraft     ProjectSettings
+	settingsDefines   string
+	settingsIncludes  string
+	settingsLinker    string
+	settingsStartup   string
+	settingsLibraries string
 
 	themeDark        bool
 	leftTab          int
@@ -100,19 +121,20 @@ type App struct {
 	canvasW    float32
 	canvasH    float32
 
-	dragBlockID  string
-	dragOffsetX  float32
-	dragOffsetY  float32
-	dragStartMX  float32
-	dragStartMY  float32
-	dragMoved    bool
-	dragUndo     *undoEntry
+	dragBlockID string
+	dragOffsetX float32
+	dragOffsetY float32
+	dragOrigins map[string][2]float32
+	dragStartMX float32
+	dragStartMY float32
+	dragMoved   bool
+	dragUndo    *undoEntry
 
-	panning        bool
-	panStartMX     float32
-	panStartMY     float32
-	panStartPanX   float32
-	panStartPanY   float32
+	panning      bool
+	panStartMX   float32
+	panStartMY   float32
+	panStartPanX float32
+	panStartPanY float32
 
 	linkFromID    string
 	linkFromPort  string
@@ -151,7 +173,7 @@ type App struct {
 	busyText  string
 	status    string
 
-	dialogBusy   bool
+	dialogBusy    bool
 	lastImportDir string
 	lastExportDir string
 
@@ -170,6 +192,8 @@ func newApp() *App {
 		lastExportDir: defaultExportDir(),
 	}
 	a.aiDraft = a.aiCfg
+	a.selectedBlockIDs = map[string]bool{}
+	a.symDirty = true
 	a.syncEditors()
 	a.pendingFit = true
 	a.status = "示例工程「LED 闪烁」已载入：在画布上拖动代码块，或从左侧点击 / 拖入积木"
@@ -250,6 +274,9 @@ func (a *App) refreshBlockBuffers() {
 func (a *App) clearSelection() {
 	a.selectedBlockID = ""
 	a.selectedEdgeID = ""
+	if a.selectedBlockIDs != nil {
+		a.selectedBlockIDs = map[string]bool{}
+	}
 	a.paramBufs = map[string]*string{}
 	a.labelEdit = ""
 }
@@ -259,10 +286,11 @@ func (a *App) selectBlock(id string) {
 		a.clearSelection()
 		return
 	}
-	if a.selectedBlockID == id && a.selectedEdgeID == "" {
+	if a.selectedBlockID == id && a.selectedEdgeID == "" && (a.selectedBlockIDs == nil || (a.selectedBlockIDs[id] && len(a.selectedBlockIDs) == 1)) {
 		return
 	}
 	a.selectedBlockID = id
+	a.selectedBlockIDs = map[string]bool{id: true}
 	a.selectedEdgeID = ""
 	a.editSessionActive = false
 	a.refreshBlockBuffers()
@@ -271,6 +299,9 @@ func (a *App) selectBlock(id string) {
 func (a *App) selectEdge(id string) {
 	a.selectedEdgeID = id
 	a.selectedBlockID = ""
+	if a.selectedBlockIDs != nil {
+		a.selectedBlockIDs = map[string]bool{}
+	}
 	a.paramBufs = map[string]*string{}
 	a.editSessionActive = false
 }
@@ -338,9 +369,16 @@ func (a *App) restoreEntry(e undoEntry) {
 	}
 	a.selectedBlockID = e.blockID
 	a.selectedEdgeID = ""
+	a.selectedBlockIDs = map[string]bool{}
 	if b, _ := a.selectedBlock(); b == nil {
 		a.selectedBlockID = ""
+	} else {
+		a.selectedBlockIDs[b.ID] = true
 	}
+	a.marqueeArmed, a.marqueeActive = false, false
+	a.marqueeBase = nil
+	a.dragOrigins = nil
+	a.symDirty = true
 	a.paramBufs = map[string]*string{}
 	a.editSessionActive = false
 	a.syncEditors()
@@ -372,6 +410,7 @@ func (a *App) redoAction() {
 }
 
 func (a *App) markEdit() {
+	a.symDirty = true
 	if !a.editSessionActive {
 		a.pushUndo()
 		a.editSessionActive = true
@@ -466,32 +505,11 @@ func snapGrid(v float32) float32 {
 }
 
 func (a *App) deleteSelectedBlock() {
-	b, r := a.selectedBlock()
-	if b == nil || r == nil {
-		return
-	}
-	name := BlockLabel(b, a.proj)
-	a.pushUndo()
-	a.proj.RemoveBlock(r, b.ID)
-	a.clearSelection()
-	a.editSessionActive = false
-	a.status = "已删除代码块：" + name
+	a.deleteSelectedBlocks()
 }
 
 func (a *App) duplicateSelectedBlock() {
-	b, r := a.selectedBlock()
-	if b == nil || r == nil {
-		return
-	}
-	a.pushUndo()
-	nb := a.proj.DuplicateBlock(r, b.ID)
-	if nb == nil {
-		a.undo = a.undo[:len(a.undo)-1]
-		return
-	}
-	a.selectBlock(nb.ID)
-	a.syncEditors()
-	a.status = "已复制代码块：" + BlockLabel(nb, a.proj)
+	a.duplicateSelectedBlocks()
 }
 
 func (a *App) deleteSelectedEdge() {
@@ -575,8 +593,8 @@ func (a *App) computeFit(w, h float32) {
 		scale = 0.3
 	}
 	a.zoom = scale
-	a.panX = (w - bw*scale)/2 - minX*scale
-	a.panY = (h - bh*scale)/2 - minY*scale
+	a.panX = (w-bw*scale)/2 - minX*scale
+	a.panY = (h-bh*scale)/2 - minY*scale
 	a.pendingFit = false
 }
 
@@ -604,6 +622,7 @@ func (a *App) applyChipChange(newChip string) {
 		return
 	}
 	a.pushUndo()
+	a.symDirty = true
 	a.proj.Chip = newChip
 	a.proj.NormalizeForChip()
 	a.clearSelection()
@@ -615,6 +634,7 @@ func (a *App) applyChipChange(newChip string) {
 
 func (a *App) applyFix(fix FixAction) {
 	a.pushUndo()
+	a.symDirty = true
 	if fix.Delete {
 		r := a.proj.RoutineByID(fix.RoutineID)
 		if r == nil {
@@ -1110,6 +1130,7 @@ func (a *App) beginImport(chosen string) {
 				return
 			}
 			a.pushUndo()
+			a.symDirty = true
 			a.proj = proj
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
@@ -1254,6 +1275,7 @@ func (a *App) runAILayout() {
 				return
 			}
 			a.pushUndo()
+			a.symDirty = true
 			a.proj = res.Project
 			a.curRoutineID = a.proj.MainRoutine
 			a.clearSelection()

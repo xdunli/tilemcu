@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -371,7 +372,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if sx+sw < -40 || sy+sh < -40 || sx > w+40 || sy > h+40 {
 			return
 		}
-		selected := b.ID == a.selectedBlockID
+		selected := a.isBlockSelected(b.ID)
 		radius := float32(11) * z
 		if radius < 4 {
 			radius = 4
@@ -503,7 +504,12 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	}
 
 	for _, b := range route.Blocks {
-		if b.ID != a.selectedBlockID {
+		if !a.isBlockSelected(b.ID) {
+			drawBlock(b)
+		}
+	}
+	for _, b := range route.Blocks {
+		if a.isBlockSelected(b.ID) && b.ID != a.selectedBlockID {
 			drawBlock(b)
 		}
 	}
@@ -511,10 +517,33 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		drawBlock(sb)
 	}
 
+	// Marquee selection rectangle (world → screen).
+	if a.marqueeActive {
+		minX, maxX := a.marqueeStartWX, a.marqueeCurWX
+		if minX > maxX {
+			minX, maxX = maxX, minX
+		}
+		minY, maxY := a.marqueeStartWY, a.marqueeCurWY
+		if minY > maxY {
+			minY, maxY = maxY, minY
+		}
+		sx1, sy1 := a.worldToScreen(minX, minY)
+		sx2, sy2 := a.worldToScreen(maxX, maxY)
+		mr := ui.Rect{X: sx1, Y: sy1, W: sx2 - sx1, H: sy2 - sy1}
+		if mr.W < 1 {
+			mr.W = 1
+		}
+		if mr.H < 1 {
+			mr.H = 1
+		}
+		p.Fill(mr, alphaColor(pal.Accent, 0.12), 2)
+		p.Stroke(mr, pal.Accent, 2, 1.3)
+	}
+
 	// Empty-state guidance.
 	if len(route.Blocks) == 0 {
 		cx := w / 2
-		cy := h / 2 - 40
+		cy := h/2 - 40
 		box := ui.Rect{X: cx - 230, Y: cy - 64, W: 460, H: 190}
 		p.Fill(box, alphaColor(pal.Surface, 0.72), 16)
 		p.Stroke(box, pal.Border, 16, 1)
@@ -567,6 +596,39 @@ func blockFooter(b *Block) string {
 	return ""
 }
 
+// beginBlockDrag prepares a single- or multi-block drag from the current
+// pointer position.
+func (a *App) beginBlockDrag(route *Routine, b *Block, wx, wy, sx, sy float32) {
+	a.dragBlockID = b.ID
+	a.dragOffsetX = wx - b.X
+	a.dragOffsetY = wy - b.Y
+	a.dragStartMX = sx
+	a.dragStartMY = sy
+	a.dragMoved = false
+	a.dragOrigins = map[string][2]float32{}
+	set := a.selectedBlockSet()
+	if len(set) == 0 || !set[b.ID] {
+		set = map[string]bool{b.ID: true}
+	}
+	for _, blk := range route.Blocks {
+		if set[blk.ID] {
+			a.dragOrigins[blk.ID] = [2]float32{blk.X, blk.Y}
+		}
+	}
+	e := a.currentEntry()
+	a.dragUndo = &e
+}
+
+func clampBlockCoord(v float32) float32 {
+	if v < -4000 {
+		return -4000
+	}
+	if v > 20000 {
+		return 20000
+	}
+	return v
+}
+
 // canvasInput handles all canvas pointer / wheel / zoom gestures continuously.
 func (a *App) canvasInput(ev ui.InputEvent) bool {
 	route := a.currentRoutine()
@@ -593,25 +655,51 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 			a.selectedEdgeID = ""
 			return true
 		}
+		additive := ev.Mods&(ui.Ctrl|ui.Shift) != 0
 		if b := a.hitBlockAt(route, wx, wy); b != nil {
-			a.selectBlock(b.ID)
-			a.dragBlockID = b.ID
-			a.dragOffsetX = wx - b.X
-			a.dragOffsetY = wy - b.Y
-			a.dragStartMX, a.dragStartMY = ev.X, ev.Y
-			a.dragMoved = false
-			e := a.currentEntry()
-			a.dragUndo = &e
+			if additive {
+				a.toggleBlockSelection(b.ID)
+				if a.isBlockSelected(b.ID) {
+					a.beginBlockDrag(route, b, wx, wy, ev.X, ev.Y)
+				}
+				return true
+			}
+			if !a.isBlockSelected(b.ID) {
+				a.selectBlock(b.ID)
+			} else {
+				// Clicking a member of a multi-selection keeps the group so it
+				// can be dragged together.
+				a.selectedEdgeID = ""
+				if a.selectedBlockIDs == nil {
+					a.selectedBlockIDs = map[string]bool{b.ID: true}
+				}
+				a.editSessionActive = false
+			}
+			a.beginBlockDrag(route, b, wx, wy, ev.X, ev.Y)
 			return true
 		}
 		if edgeID := a.hitEdgeAt(route, wx, wy); edgeID != "" {
 			a.selectEdge(edgeID)
 			return true
 		}
-		a.clearSelection()
-		a.panning = true
-		a.panStartMX, a.panStartMY = ev.X, ev.Y
-		a.panStartPanX, a.panStartPanY = a.panX, a.panY
+		// Empty canvas: left-drag = marquee selection, Alt+left-drag = pan.
+		if ev.Mods&ui.Alt != 0 {
+			a.panning = true
+			a.panStartMX, a.panStartMY = ev.X, ev.Y
+			a.panStartPanX, a.panStartPanY = a.panX, a.panY
+			return true
+		}
+		a.marqueeAdd = additive
+		if additive {
+			a.marqueeBase = a.selectedBlockSet()
+		} else {
+			a.clearSelection()
+			a.marqueeBase = map[string]bool{}
+		}
+		a.marqueeArmed = true
+		a.marqueeActive = false
+		a.marqueeStartWX, a.marqueeStartWY = wx, wy
+		a.marqueeCurWX, a.marqueeCurWY = wx, wy
 		return true
 	case ui.InputPointerMove:
 		if a.linkFromID != "" {
@@ -623,10 +711,23 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 			}
 			return true
 		}
+		if a.marqueeArmed {
+			a.marqueeCurWX, a.marqueeCurWY = wx, wy
+			dx := (a.marqueeCurWX - a.marqueeStartWX) * a.zoom
+			dy := (a.marqueeCurWY - a.marqueeStartWY) * a.zoom
+			if !a.marqueeActive && dx*dx+dy*dy > 16 {
+				a.marqueeActive = true
+			}
+			if a.marqueeActive {
+				a.applyMarqueeSelection()
+			}
+			return true
+		}
 		if a.dragBlockID != "" {
 			b := route.BlockByID(a.dragBlockID)
 			if b == nil {
 				a.dragBlockID = ""
+				a.dragOrigins = nil
 				return true
 			}
 			if !a.dragMoved {
@@ -647,14 +748,21 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 					nx = snapGrid(nx)
 					ny = snapGrid(ny)
 				}
-				if nx < -4000 {
-					nx = -4000
+				nx = clampBlockCoord(nx)
+				ny = clampBlockCoord(ny)
+				if orig, ok := a.dragOrigins[b.ID]; ok && len(a.dragOrigins) > 1 {
+					dx, dy := nx-orig[0], ny-orig[1]
+					for id, o := range a.dragOrigins {
+						if ob := route.BlockByID(id); ob != nil {
+							ob.X = clampBlockCoord(o[0] + dx)
+							ob.Y = clampBlockCoord(o[1] + dy)
+						}
+					}
+					a.status = fmt.Sprintf("移动 %d 个代码块", len(a.dragOrigins))
+				} else {
+					b.X, b.Y = nx, ny
+					a.status = "移动代码块：" + BlockLabel(b, a.proj)
 				}
-				if ny < -4000 {
-					ny = -4000
-				}
-				b.X, b.Y = nx, ny
-				a.status = "移动代码块：" + BlockLabel(b, a.proj)
 			}
 			return true
 		}
@@ -664,6 +772,17 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 			return true
 		}
 	case ui.InputPointerUp:
+		if a.marqueeArmed {
+			wasActive := a.marqueeActive
+			a.marqueeArmed = false
+			a.marqueeActive = false
+			a.marqueeBase = nil
+			if wasActive {
+				n := len(a.selectedBlockIDsInOrder())
+				a.status = fmt.Sprintf("已框选 %d 个代码块（可拖动批量移动 / 右键或工具栏封装为子程序）", n)
+			}
+			return true
+		}
 		if a.linkFromID != "" {
 			fromID, fromPort := a.linkFromID, a.linkFromPort
 			a.linkFromID, a.linkFromPort = "", ""
@@ -691,6 +810,7 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 					}
 					a.selectedEdgeID = edge.ID
 					a.selectedBlockID = ""
+					a.selectedBlockIDs = map[string]bool{}
 					a.editSessionActive = false
 				} else {
 					a.undo = a.undo[:len(a.undo)-1]
@@ -701,10 +821,15 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		if a.dragBlockID != "" {
 			if a.dragMoved {
 				if b := route.BlockByID(a.dragBlockID); b != nil {
-					a.status = "已移动代码块：" + BlockLabel(b, a.proj)
+					if len(a.dragOrigins) > 1 {
+						a.status = fmt.Sprintf("已移动 %d 个代码块", len(a.dragOrigins))
+					} else {
+						a.status = "已移动代码块：" + BlockLabel(b, a.proj)
+					}
 				}
 			}
 			a.dragBlockID = ""
+			a.dragOrigins = nil
 			a.dragMoved = false
 			a.dragUndo = nil
 			return true

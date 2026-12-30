@@ -33,13 +33,13 @@ func (a *App) view(c *ui.Context) {
 	} else if c.Shortcut(ui.Cmd, ui.KeyZ) {
 		a.undoAction()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen {
+	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen && !a.settingsOpen {
 		a.startImport()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen {
+	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen && !a.settingsOpen {
 		a.startExport()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.aiOpen && !a.guideOpen && !a.pinoutOpen && !a.sourceOpen {
+	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.aiOpen && !a.guideOpen && !a.pinoutOpen && !a.sourceOpen && !a.settingsOpen {
 		a.openAIModal()
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyS) && a.sourceOpen && !a.sourceReadOnly {
@@ -81,6 +81,7 @@ func (a *App) view(c *ui.Context) {
 	a.aiDialog(c, p)
 	a.sourceDialog(c, p)
 	a.guideDialog(c, p)
+	a.settingsDialog(c, p)
 }
 
 // ---- Header ----
@@ -132,23 +133,31 @@ func (a *App) header(c *ui.Context, p palette) {
 			a.redoAction()
 		}
 
-		imp := ui.Button(c, "导入工程").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导入杂乱 C / Keil 工程或 TileMCU 工程（Ctrl+O）")
+		imp := ui.Button(c, "导入工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导入杂乱 C / Keil 工程或 TileMCU 工程（Ctrl+O）")
 		if imp.Clicked() && !a.dialogBusy {
 			a.startImport()
 		}
-		exp := ui.Button(c, "导出工程").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导出完整可编译 C 工程，保留原工程源码（Ctrl+E）")
+		impFile := ui.Button(c, "导入文件").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("文件级导入：选择单个 .c/.h 文件，解析为可视化块与原生 C 代码块")
+		if impFile.Clicked() && !a.dialogBusy {
+			a.startImportFile()
+		}
+		settingsBtn := ui.Button(c, "工程设置").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("统一工程模型设置：目标平台、工具链、优化等级、宏、头文件路径、链接脚本与启动文件")
+		if settingsBtn.Clicked() {
+			a.openSettingsDialog()
+		}
+		exp := ui.Button(c, "导出工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导出完整可编译 C 工程，保留原工程源码，并生成 Keil / CMake / Makefile 工程（Ctrl+E）")
 		if exp.Clicked() && !a.dialogBusy {
 			a.startExport()
 		}
-		aiBtn := ui.PrimaryButton(c, "AI 版图").Padding(6, 11).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
+		aiBtn := ui.PrimaryButton(c, "AI 版图").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
 		if aiBtn.Clicked() {
 			a.openAIModal()
 		}
-		pinBtn := ui.Button(c, "引脚图").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看芯片引脚图、占用情况并一键修复冲突")
+		pinBtn := ui.Button(c, "引脚图").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看芯片引脚图、占用情况并一键修复冲突")
 		if pinBtn.Clicked() {
 			a.openPinout("")
 		}
-		guideBtn := ui.Button(c, "上手指南").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看软件使用指南")
+		guideBtn := ui.Button(c, "上手指南").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("查看软件使用指南")
 		if guideBtn.Clicked() {
 			a.guideOpen = true
 		}
@@ -156,7 +165,7 @@ func (a *App) header(c *ui.Context, p palette) {
 		if !a.themeDark {
 			themeLabel = "深色"
 		}
-		themeBtn := ui.Button(c, themeLabel).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("切换深色 / 浅色主题")
+		themeBtn := ui.Button(c, themeLabel).Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("切换深色 / 浅色主题")
 		if themeBtn.Clicked() {
 			a.themeDark = !a.themeDark
 		}
@@ -227,19 +236,21 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				return
 			}
 			cats := []struct {
-				title string
-				cat   string
+				title  string
+				cat    string
+				filter func(string) bool
 			}{
-				{"控制流程", "控制流程"},
-				{"GPIO / 外设", "GPIO / 外设"},
-				{"通信总线", "通信总线"},
-				{"无线模块操作", "无线模块"},
-				{"自定义代码", "自定义代码"},
+				{CatBasic, CatBasic, nil},
+				{CatPeripheral, CatPeripheral, func(t string) bool { return !isWirelessOpType(t) }},
+				{"无线模块操作", CatPeripheral, isWirelessOpType},
+				{CatTool, CatTool, nil},
+				{CatConfig, CatConfig, nil},
+				{CatNative, CatNative, nil},
 			}
 			for _, cat := range cats {
 				hasAny := false
 				for _, def := range blockDefs {
-					if !def.Hidden && def.Category == cat.cat {
+					if !def.Hidden && def.Category == cat.cat && (cat.filter == nil || cat.filter(def.Type)) {
 						hasAny = true
 						break
 					}
@@ -249,11 +260,11 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				}
 				sectionLabel(c, p, cat.title, "")
 				for _, def := range blockDefs {
-					if def.Hidden || def.Category != cat.cat {
+					if def.Hidden || def.Category != cat.cat || (cat.filter != nil && !cat.filter(def.Type)) {
 						continue
 					}
 					sub := def.Description
-					if cat.cat == "无线模块" {
+					if isWirelessOpType(def.Type) {
 						sub = "通用无线操作积木 · " + def.Description
 					}
 					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
@@ -510,13 +521,23 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 		}
 
 		if b, _ := a.selectedBlock(); b != nil {
-			dup := ui.Button(c, "复制块").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("复制选中的代码块（Ctrl+D 在右键菜单中也可操作）")
+			n := len(a.selectedBlockSet())
+			dupLabel, delLabel := "复制块", "删除块"
+			if n > 1 {
+				dupLabel = fmt.Sprintf("复制 %d 块", n)
+				delLabel = fmt.Sprintf("删除 %d 块", n)
+			}
+			dup := ui.Button(c, dupLabel).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("复制选中的代码块（多选时保留块间连线，也可用右键菜单）")
 			if dup.Clicked() {
 				a.duplicateSelectedBlock()
 			}
-			del := ui.Button(c, "删除块").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的代码块")
+			del := ui.Button(c, delLabel).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的代码块")
 			if del.Clicked() {
 				a.deleteSelectedBlock()
+			}
+			wrap := ui.Button(c, "封装模块").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("把所选代码块封装成新的 C 子程序，并在画布上替换为一个“调用子程序”块")
+			if wrap.Clicked() {
+				a.encapsulateSelected()
 			}
 		} else if a.selectedEdgeID != "" {
 			del := ui.Button(c, "删除连线").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的连线")
@@ -570,11 +591,21 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 				a.autoLayoutAction()
 			}
 			m.Separator()
-			if m.Item("复制所选代码块").Disabled(a.selectedBlockID == "").Chosen() {
+			selCount := len(a.selectedBlockSet())
+			dupTitle := "复制所选代码块"
+			delTitle := "删除所选"
+			if selCount > 1 {
+				dupTitle = fmt.Sprintf("复制所选 %d 个代码块", selCount)
+				delTitle = fmt.Sprintf("删除所选 %d 个代码块", selCount)
+			}
+			if m.Item(dupTitle).Disabled(selCount == 0).Chosen() {
 				a.duplicateSelectedBlock()
 			}
-			if m.Item("删除所选").Disabled(a.selectedBlockID == "" && a.selectedEdgeID == "").Chosen() {
-				if a.selectedBlockID != "" {
+			if m.Item("封装所选为子程序（C 函数）").Disabled(selCount == 0).Chosen() {
+				a.encapsulateSelected()
+			}
+			if m.Item(delTitle).Disabled(selCount == 0 && a.selectedEdgeID == "").Chosen() {
+				if selCount > 0 {
 					a.deleteSelectedBlock()
 				} else if a.selectedEdgeID != "" {
 					a.deleteSelectedEdge()
@@ -762,6 +793,7 @@ func (a *App) rightPanel(c *ui.Context, p palette) {
 				a.inspectorSection(c, p)
 				a.pinUsageSection(c, p)
 				a.issueSection(c, p)
+				a.symbolSection(c, p)
 				if len(a.aiWarnings) > 0 {
 					a.aiWarningsSection(c, p)
 				}
@@ -847,11 +879,15 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				})
 			}
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				dup := ui.Button(c, "复制代码块").Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+				dupLabel, delLabel := "复制代码块", "删除代码块"
+				if len(a.selectedBlockSet()) > 1 {
+					dupLabel, delLabel = "复制所选", "删除所选"
+				}
+				dup := ui.Button(c, dupLabel).Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
 				if dup.Clicked() {
 					a.duplicateSelectedBlock()
 				}
-				del := ui.Button(c, "删除代码块").Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+				del := ui.Button(c, delLabel).Grow(1).Padding(5, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
 				if del.Clicked() {
 					a.deleteSelectedBlock()
 				}

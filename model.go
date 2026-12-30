@@ -9,19 +9,20 @@ import (
 
 // Project is the complete document edited by TileMCU.
 type Project struct {
-	Version       int               `json:"version"`
-	Name          string            `json:"name"`
-	Description   string            `json:"description,omitempty"`
-	Chip          string            `json:"chip"`
-	MainRoutine   string            `json:"mainRoutine"`
-	Routines      []*Routine        `json:"routines"`
-	BusinessCode  string            `json:"businessCode,omitempty"`
-	ImportedFrom  string            `json:"importedFrom,omitempty"`
+	Version          int               `json:"version"`
+	Name             string            `json:"name"`
+	Description      string            `json:"description,omitempty"`
+	Chip             string            `json:"chip"`
+	MainRoutine      string            `json:"mainRoutine"`
+	Routines         []*Routine        `json:"routines"`
+	BusinessCode     string            `json:"businessCode,omitempty"`
+	ImportedFrom     string            `json:"importedFrom,omitempty"`
 	ImportedFiles    map[string]string `json:"importedFiles,omitempty"`
 	ImportedBin      map[string]string `json:"importedBinaryBase64,omitempty"`
 	ImportedEncoding map[string]string `json:"importedEncoding,omitempty"`
-	ExtraSources  map[string]string `json:"extraSources,omitempty"`
-	ImportNotes   []string          `json:"importNotes,omitempty"`
+	ExtraSources     map[string]string `json:"extraSources,omitempty"`
+	ImportNotes      []string          `json:"importNotes,omitempty"`
+	Settings         ProjectSettings   `json:"settings"`
 }
 
 // Routine is one function-level canvas: the main program or a subroutine.
@@ -32,6 +33,9 @@ type Routine struct {
 	Edges     []Edge   `json:"edges"`
 	Imported  bool     `json:"imported,omitempty"`
 	SourceRef string   `json:"sourceRef,omitempty"`
+	// Signature preserves the original C function signature for imported or
+	// reverse-engineered subroutines (e.g. "void OnTxDone(void)").
+	Signature string `json:"signature,omitempty"`
 }
 
 // Block is one visual code block on a routine canvas.
@@ -72,6 +76,7 @@ func NewProject(name, chip string) *Project {
 			Edges:  []Edge{},
 		}},
 		BusinessCode: "/* 在这里编写文件作用域的业务代码（全局变量、辅助函数等）。 */\n",
+		Settings:     DefaultProjectSettings(chip),
 	}
 	return p
 }
@@ -643,6 +648,7 @@ func (p *Project) DeepCopy() *Project {
 	if cp.Routines == nil {
 		cp.Routines = []*Routine{}
 	}
+	cp.EnsureSettings()
 	for _, r := range cp.Routines {
 		if r.Blocks == nil {
 			r.Blocks = []*Block{}
@@ -698,6 +704,7 @@ func projectFromJSON(raw string) (*Project, error) {
 	if ChipByName(p.Chip) == nil {
 		p.Chip = DefaultChipName
 	}
+	p.EnsureSettings()
 	return &p, nil
 }
 

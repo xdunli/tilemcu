@@ -13,15 +13,17 @@ import (
 
 // ImportReport summarizes a messy-project import.
 type ImportReport struct {
-	Folder       string
-	Mode         string
-	Chip         string
-	FilesKept    int
-	Functions    int
-	Routines     int
-	Modules      []string
-	Notes        []string
-	DetectedMain string
+	Folder         string
+	Mode           string
+	Chip           string
+	FilesKept      int
+	Functions      int
+	Routines       int
+	PatternBlocks  int
+	FallbackBlocks int
+	Modules        []string
+	Notes          []string
+	DetectedMain   string
 }
 
 // CFunc is one function extracted from a C/C++ source file.
@@ -211,35 +213,7 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	report.Chip = chip.Name
 
 	// Extract functions in deterministic file order; user/main files first.
-	paths := make([]string, 0, len(analysis))
-	for rel := range analysis {
-		paths = append(paths, rel)
-	}
-	sort.SliceStable(paths, func(i, j int) bool {
-		pi, pj := importFilePriority(paths[i]), importFilePriority(paths[j])
-		if pi != pj {
-			return pi < pj
-		}
-		return paths[i] < paths[j]
-	})
-	funcs := []CFunc{}
-	for _, rel := range paths {
-		fs := ExtractCFunctions(analysis[rel])
-		for _, f := range fs {
-			if shouldSkipImportedFunction(f) {
-				continue
-			}
-			f.File = filepath.ToSlash(rel)
-			funcs = append(funcs, f)
-			if len(funcs) >= 240 {
-				break
-			}
-		}
-		if len(funcs) >= 240 {
-			report.Notes = append(report.Notes, "函数数量超过 240 个，仅导入前 240 个（原始源码仍完整保留）")
-			break
-		}
-	}
+	funcs := extractFuncsFromTexts(analysis)
 	report.Functions = len(funcs)
 
 	proj := NewProject(projectName, chip.Name)
@@ -252,66 +226,8 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	mainRoutine.Edges = []Edge{}
 	mainRoutine.Imported = true
 
-	mainFound := false
-	usedNames := map[string]bool{"main": true, "主程序": true}
-	subCount := 0
-	for i := range funcs {
-		f := &funcs[i]
-		if f.Name == "main" && !mainFound {
-			mainFound = true
-			report.DetectedMain = f.File + ":" + itoa(f.Line)
-			b := &Block{
-				ID:     proj.NextBlockID(),
-				Type:   "code.raw",
-				Label:  "导入的 main()",
-				X:      100,
-				Y:      100,
-				Params: map[string]string{"code": f.Body},
-			}
-			mainRoutine.Blocks = append(mainRoutine.Blocks, b)
-			mainRoutine.SourceRef = f.File
-			continue
-		}
-		name := f.Name
-		idBase := sanitizeCIdent(name)
-		if idBase == "" {
-			idBase = "func"
-		}
-		id := idBase
-		for n := 2; proj.RoutineByID(id) != nil || id == proj.MainRoutine; n++ {
-			id = idBase + "_" + itoa(n)
-		}
-		routineName := name
-		if usedNames[routineName] {
-			for n := 2; usedNames[routineName]; n++ {
-				routineName = name + "_" + itoa(n)
-			}
-		}
-		usedNames[routineName] = true
-		r := &Routine{
-			ID:        id,
-			Name:      routineName,
-			Imported:  true,
-			SourceRef: f.File + ":" + itoa(f.Line),
-			Blocks: []*Block{{
-				ID:    proj.NextBlockID(),
-				Type:  "code.function",
-				Label: name,
-				X:     100,
-				Y:     100,
-				Params: map[string]string{
-					"signature": f.Signature,
-					"code":      f.Body,
-					"source":    f.File + ":" + itoa(f.Line),
-				},
-			}},
-			Edges: []Edge{},
-		}
-		proj.Routines = append(proj.Routines, r)
-		subCount++
-	}
+	mainFound, subCount := buildRoutinesFromFuncs(proj, funcs, report)
 	if !mainFound {
-		mainRoutine.Blocks = []*Block{}
 		report.Notes = append(report.Notes, "未识别到 main() 函数，已创建空白主程序画布，所有源码与函数均已保留")
 	}
 
@@ -335,6 +251,9 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	if mainFound {
 		proj.ImportNotes = append(proj.ImportNotes, "主程序来源："+report.DetectedMain)
 	}
+	if report.PatternBlocks+report.FallbackBlocks > 0 {
+		proj.ImportNotes = append(proj.ImportNotes, "逆向图形化：已识别并转换为图形块 "+itoa(report.PatternBlocks)+" 个；无法识别的语句以原生 C 代码块无损保留 "+itoa(report.FallbackBlocks)+" 个")
+	}
 	if len(moduleList) > 0 {
 		proj.ImportNotes = append(proj.ImportNotes, "检测到无线模块线索："+strings.Join(moduleList, "、"))
 	}
@@ -345,6 +264,201 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	report.Routines = len(proj.Routines)
 	report.Notes = append(report.Notes, proj.ImportNotes...)
 	return proj, report, nil
+}
+
+// ImportSourceFile imports a single .c/.h source file (file-level import) into
+// a fresh TileMCU project. C files are split into functions and reverse-parsed
+// into visual blocks; headers are kept verbatim as native file-scope code.
+func ImportSourceFile(path string) (*Project, *ImportReport, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info.IsDir() {
+		return ImportProjectFromFolder(abs)
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, nil, err
+	}
+	text := ""
+	enc := ""
+	if utf8.Valid(raw) {
+		text = string(raw)
+	} else if decoded, derr := simplifiedchinese.GBK.NewDecoder().Bytes(raw); derr == nil && utf8.Valid(decoded) && !hasNulByte(decoded) {
+		text = string(decoded)
+		enc = "gbk"
+	} else {
+		text = strings.ToValidUTF8(string(raw), "?")
+	}
+	base := filepath.Base(abs)
+	ext := strings.ToLower(filepath.Ext(base))
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	report := &ImportReport{Folder: abs, Mode: "单文件导入"}
+
+	chip := DetectChipFromText(text)
+	if chip == nil {
+		chip = ChipByName(DefaultChipName)
+		report.Notes = append(report.Notes, "未在文件中识别到芯片型号，默认使用 "+DefaultChipName)
+	}
+	report.Chip = chip.Name
+
+	proj := NewProject(name, chip.Name)
+	proj.ImportedFrom = filepath.Dir(abs)
+	proj.ImportedFiles = map[string]string{base: text}
+	if enc == "gbk" {
+		proj.ImportedEncoding = map[string]string{base: "gbk"}
+	}
+	mainRoutine := proj.Main()
+	mainRoutine.Blocks = []*Block{}
+	mainRoutine.Edges = []Edge{}
+	mainRoutine.Imported = true
+
+	moduleHits := map[string]bool{}
+	detectModules(strings.ToLower(base), strings.ToLower(text), moduleHits)
+	for _, m := range ListModules() {
+		if moduleHits[m.Name] {
+			report.Modules = append(report.Modules, m.Name)
+		}
+	}
+
+	if ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".ino" {
+		funcs := extractFuncsFromTexts(map[string]string{base: text})
+		report.Functions = len(funcs)
+		mainFound, subCount := buildRoutinesFromFuncs(proj, funcs, report)
+		if len(funcs) == 0 {
+			b := &Block{ID: proj.NextBlockID(), Type: "code.raw", Label: "导入的源码 " + base, Params: map[string]string{"code": strings.TrimSpace(text)}}
+			mainRoutine.Blocks = append(mainRoutine.Blocks, b)
+			report.FallbackBlocks++
+		}
+		proj.ImportNotes = append(proj.ImportNotes, "单文件导入："+base+"，拆分函数 "+itoa(len(funcs))+" 个（main + "+itoa(subCount)+" 个子程序）")
+		proj.ImportNotes = append(proj.ImportNotes, "逆向图形化：已识别并转换为图形块 "+itoa(report.PatternBlocks)+" 个；无法识别的语句以原生 C 代码块无损保留 "+itoa(report.FallbackBlocks)+" 个")
+		if !mainFound && len(funcs) > 0 {
+			proj.ImportNotes = append(proj.ImportNotes, "文件中没有 main()，函数已全部拆分为左侧子程序画布")
+		}
+	} else {
+		// Headers and other text files: preserve full contents in a native
+		// file-scope block so they stay visible and editable.
+		b := &Block{ID: proj.NextBlockID(), Type: "code.global", Label: "导入的文件 " + base, Params: map[string]string{"code": strings.TrimSpace(text)}}
+		mainRoutine.Blocks = append(mainRoutine.Blocks, b)
+		report.FallbackBlocks = 1
+		proj.ImportNotes = append(proj.ImportNotes, "单文件导入："+base+"，已作为原生 C 代码块保留在文件作用域")
+	}
+	proj.AutoLayout(mainRoutine)
+	report.FilesKept = 1
+	report.Routines = len(proj.Routines)
+	report.Notes = append(report.Notes, proj.ImportNotes...)
+	return proj, report, nil
+}
+
+func extractFuncsFromTexts(analysis map[string]string) []CFunc {
+	paths := make([]string, 0, len(analysis))
+	for rel := range analysis {
+		paths = append(paths, rel)
+	}
+	sort.SliceStable(paths, func(i, j int) bool {
+		pi, pj := importFilePriority(paths[i]), importFilePriority(paths[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return paths[i] < paths[j]
+	})
+	funcs := []CFunc{}
+	for _, rel := range paths {
+		fs := ExtractCFunctions(analysis[rel])
+		for _, f := range fs {
+			if shouldSkipImportedFunction(f) {
+				continue
+			}
+			f.File = filepath.ToSlash(rel)
+			funcs = append(funcs, f)
+			if len(funcs) >= 240 {
+				return funcs
+			}
+		}
+	}
+	return funcs
+}
+
+// buildRoutinesFromFuncs creates routine entries for imported functions and
+// reverse-parses each body into visual blocks (with native C fallback).
+func buildRoutinesFromFuncs(proj *Project, funcs []CFunc, report *ImportReport) (bool, int) {
+	mainRoutine := proj.Main()
+	known := map[string]string{}
+	mainFound := false
+	var mainFunc *CFunc
+	subFuncs := []*CFunc{}
+	subRoutines := []*Routine{}
+	usedNames := map[string]bool{"main": true, "主程序": true}
+
+	for i := range funcs {
+		f := &funcs[i]
+		if f.Name == "main" {
+			if !mainFound {
+				mainFound = true
+				mainFunc = f
+				if report != nil {
+					report.DetectedMain = f.File + ":" + itoa(f.Line)
+				}
+			}
+			continue
+		}
+		name := f.Name
+		idBase := sanitizeCIdent(name)
+		if idBase == "" {
+			idBase = "func"
+		}
+		id := idBase
+		for n := 2; proj.RoutineByID(id) != nil || id == proj.MainRoutine; n++ {
+			id = idBase + "_" + itoa(n)
+		}
+		routineName := name
+		if usedNames[routineName] {
+			for n := 2; usedNames[routineName]; n++ {
+				routineName = name + "_" + itoa(n)
+			}
+		}
+		usedNames[routineName] = true
+		r := &Routine{
+			ID:        id,
+			Name:      routineName,
+			Signature: f.Signature,
+			Imported:  true,
+			SourceRef: f.File + ":" + itoa(f.Line),
+			Blocks:    []*Block{},
+			Edges:     []Edge{},
+		}
+		proj.Routines = append(proj.Routines, r)
+		if _, exists := known[name]; !exists {
+			known[name] = id
+		}
+		subFuncs = append(subFuncs, f)
+		subRoutines = append(subRoutines, r)
+	}
+
+	if mainFound && mainFunc != nil {
+		mainRoutine.SourceRef = mainFunc.File + ":" + itoa(mainFunc.Line)
+		stats := ParseImportedBody(proj, mainRoutine, mainFunc.Body, known)
+		if report != nil {
+			report.PatternBlocks += stats.Matched
+			report.FallbackBlocks += stats.Fallback
+		}
+		proj.AutoLayout(mainRoutine)
+	}
+	for idx, r := range subRoutines {
+		f := subFuncs[idx]
+		stats := ParseImportedBody(proj, r, f.Body, known)
+		if report != nil {
+			report.PatternBlocks += stats.Matched
+			report.FallbackBlocks += stats.Fallback
+		}
+		proj.AutoLayout(r)
+	}
+	return mainFound, len(proj.Routines)
 }
 
 func itoa(n int) string {

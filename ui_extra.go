@@ -1,0 +1,604 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// ---- Live symbol table cache ----
+
+func (a *App) symbolTable() *SymbolTable {
+	if a.symCache == nil || a.symDirty {
+		a.symCache = BuildSymbolTable(a.proj)
+		a.symDirty = false
+	}
+	return a.symCache
+}
+
+// ---- Multi-selection helpers ----
+
+func (a *App) isBlockSelected(id string) bool {
+	if id == "" {
+		return false
+	}
+	if a.selectedBlockIDs != nil && a.selectedBlockIDs[id] {
+		return true
+	}
+	return a.selectedBlockID == id
+}
+
+func (a *App) selectedBlockSet() map[string]bool {
+	set := map[string]bool{}
+	for id, on := range a.selectedBlockIDs {
+		if on && id != "" {
+			set[id] = true
+		}
+	}
+	if len(set) == 0 && a.selectedBlockID != "" {
+		set[a.selectedBlockID] = true
+	}
+	return set
+}
+
+func (a *App) selectedBlockIDsInOrder() []string {
+	r := a.currentRoutine()
+	if r == nil {
+		return nil
+	}
+	set := a.selectedBlockSet()
+	ids := []string{}
+	for _, b := range r.Blocks {
+		if set[b.ID] {
+			ids = append(ids, b.ID)
+		}
+	}
+	return ids
+}
+
+func (a *App) toggleBlockSelection(id string) {
+	if id == "" {
+		return
+	}
+	if a.selectedBlockIDs == nil {
+		a.selectedBlockIDs = map[string]bool{}
+	}
+	if a.selectedBlockID != "" {
+		a.selectedBlockIDs[a.selectedBlockID] = true
+	}
+	if a.selectedBlockIDs[id] {
+		delete(a.selectedBlockIDs, id)
+		if a.selectedBlockID == id {
+			a.selectedBlockID = ""
+			if r := a.currentRoutine(); r != nil {
+				for _, b := range r.Blocks {
+					if a.selectedBlockIDs[b.ID] {
+						a.selectedBlockID = b.ID
+						break
+					}
+				}
+			}
+		}
+	} else {
+		a.selectedBlockIDs[id] = true
+		a.selectedBlockID = id
+	}
+	a.selectedEdgeID = ""
+	a.editSessionActive = false
+	if a.selectedBlockID == "" {
+		a.paramBufs = map[string]*string{}
+		a.labelEdit = ""
+	} else {
+		a.refreshBlockBuffers()
+	}
+}
+
+func (a *App) applyMarqueeSelection() {
+	r := a.currentRoutine()
+	if r == nil {
+		return
+	}
+	minX, maxX := a.marqueeStartWX, a.marqueeCurWX
+	if minX > maxX {
+		minX, maxX = maxX, minX
+	}
+	minY, maxY := a.marqueeStartWY, a.marqueeCurWY
+	if minY > maxY {
+		minY, maxY = maxY, minY
+	}
+	next := map[string]bool{}
+	if a.marqueeAdd {
+		for id, on := range a.marqueeBase {
+			if on {
+				next[id] = true
+			}
+		}
+	}
+	chosen := []string{}
+	for _, b := range r.Blocks {
+		hit := b.X+blockWidth >= minX && b.X <= maxX && b.Y+blockHeight >= minY && b.Y <= maxY
+		if hit {
+			if !next[b.ID] {
+				chosen = append(chosen, b.ID)
+			}
+			next[b.ID] = true
+		}
+	}
+	a.selectedBlockIDs = next
+	a.selectedEdgeID = ""
+	primary := a.selectedBlockID
+	if primary == "" || !next[primary] {
+		primary = ""
+		if len(chosen) > 0 {
+			primary = chosen[len(chosen)-1]
+		} else {
+			for _, b := range r.Blocks {
+				if next[b.ID] {
+					primary = b.ID
+					break
+				}
+			}
+		}
+	}
+	a.selectedBlockID = primary
+	if primary == "" {
+		a.paramBufs = map[string]*string{}
+		a.labelEdit = ""
+	} else {
+		a.refreshBlockBuffers()
+	}
+}
+
+// ---- Bulk block actions ----
+
+func (a *App) deleteSelectedBlocks() {
+	ids := a.selectedBlockIDsInOrder()
+	if len(ids) == 0 {
+		b, r := a.selectedBlock()
+		if b == nil || r == nil {
+			return
+		}
+		ids = []string{b.ID}
+	}
+	r := a.currentRoutine()
+	a.pushUndo()
+	for _, id := range ids {
+		a.proj.RemoveBlock(r, id)
+	}
+	a.clearSelection()
+	a.editSessionActive = false
+	a.symDirty = true
+	a.status = fmt.Sprintf("已删除 %d 个代码块", len(ids))
+}
+
+func (a *App) duplicateSelectedBlocks() {
+	r := a.currentRoutine()
+	ids := a.selectedBlockIDsInOrder()
+	if len(ids) == 0 {
+		b, _ := a.selectedBlock()
+		if b == nil {
+			return
+		}
+		ids = []string{b.ID}
+	}
+	a.pushUndo()
+	oldToNew := map[string]string{}
+	created := []*Block{}
+	for _, id := range ids {
+		nb := a.proj.DuplicateBlock(r, id)
+		if nb == nil {
+			continue
+		}
+		created = append(created, nb)
+		oldToNew[id] = nb.ID
+	}
+	if len(created) == 0 {
+		a.undo = a.undo[:len(a.undo)-1]
+		return
+	}
+	// Preserve edges between duplicated blocks.
+	for _, e := range r.Edges {
+		nf, ok1 := oldToNew[e.From]
+		nt, ok2 := oldToNew[e.To]
+		if ok1 && ok2 {
+			a.proj.AddEdge(r, nf, e.FromPort, nt, e.ToPort)
+		}
+	}
+	if len(created) > 1 {
+		a.selectedBlockIDs = map[string]bool{}
+		for _, nb := range created {
+			a.selectedBlockIDs[nb.ID] = true
+		}
+		a.selectedBlockID = created[len(created)-1].ID
+		a.selectedEdgeID = ""
+		a.refreshBlockBuffers()
+	} else {
+		a.selectBlock(created[0].ID)
+	}
+	a.symDirty = true
+	a.syncEditors()
+	a.status = fmt.Sprintf("已复制 %d 个代码块", len(created))
+}
+
+// encapsulateSelected wraps the selected blocks into a new subroutine routine
+// and replaces them on the current canvas with a single "调用子程序" block.
+func (a *App) encapsulateSelected() {
+	r := a.currentRoutine()
+	if r == nil {
+		return
+	}
+	ids := a.selectedBlockIDsInOrder()
+	if len(ids) == 0 {
+		a.toast("请先框选或按住 Ctrl 点击选中要封装的代码块")
+		return
+	}
+	selected := map[string]bool{}
+	for _, id := range ids {
+		selected[id] = true
+	}
+	blocks := []*Block{}
+	var minX, minY, maxX, maxY float32
+	first := true
+	for _, b := range r.Blocks {
+		if !selected[b.ID] {
+			continue
+		}
+		blocks = append(blocks, b)
+		if first {
+			minX, minY, maxX, maxY = b.X, b.Y, b.X+blockWidth, b.Y+blockHeight
+			first = false
+		} else {
+			if b.X < minX {
+				minX = b.X
+			}
+			if b.Y < minY {
+				minY = b.Y
+			}
+			if b.X+blockWidth > maxX {
+				maxX = b.X + blockWidth
+			}
+			if b.Y+blockHeight > maxY {
+				maxY = b.Y + blockHeight
+			}
+		}
+	}
+	if len(blocks) == 0 {
+		return
+	}
+	internalEdges := []Edge{}
+	incoming := []Edge{}
+	outgoing := []Edge{}
+	for _, e := range r.Edges {
+		fromSel := selected[e.From]
+		toSel := selected[e.To]
+		switch {
+		case fromSel && toSel:
+			internalEdges = append(internalEdges, e)
+		case !fromSel && toSel:
+			incoming = append(incoming, e)
+		case fromSel && !toSel:
+			outgoing = append(outgoing, e)
+		}
+	}
+	// Unique subroutine ID / C function name / display name.
+	n := 1
+	for {
+		if a.proj.RoutineByID(fmt.Sprintf("module_%d", n)) == nil {
+			break
+		}
+		n++
+	}
+	routineID := fmt.Sprintf("module_%d", n)
+	funcName := fmt.Sprintf("tile_module_%d", n)
+	for a.proj.RoutineByName("封装模块 "+fmt.Sprintf("%d", n)) != nil {
+		n++
+		routineID = fmt.Sprintf("module_%d", n)
+		funcName = fmt.Sprintf("tile_module_%d", n)
+	}
+	displayName := fmt.Sprintf("封装模块 %d", n)
+
+	a.pushUndo()
+	// Remove selected blocks (and all incident edges) from the source routine.
+	for _, b := range blocks {
+		a.proj.RemoveBlock(r, b.ID)
+	}
+	// Build the encapsulated subroutine.
+	sub := &Routine{
+		ID:        routineID,
+		Name:      displayName,
+		Signature: fmt.Sprintf("void %s(void)", funcName),
+		Blocks:    blocks,
+		Edges:     []Edge{},
+	}
+	a.proj.Routines = append(a.proj.Routines, sub)
+	for _, e := range internalEdges {
+		a.proj.AddEdge(sub, e.From, e.FromPort, e.To, e.ToPort)
+	}
+	a.proj.AutoLayout(sub)
+	// Replace the selected region with a call block.
+	callX := maxX + 70
+	callY := minY + (maxY-minY-blockHeight)/2
+	call := a.proj.AddBlock(r, "call.routine", callX, callY)
+	if call == nil {
+		return
+	}
+	call.Params["routine"] = sub.ID
+	call.Label = "调用 " + displayName
+	for _, e := range incoming {
+		a.proj.AddEdge(r, e.From, e.FromPort, call.ID, "in")
+	}
+	for _, e := range outgoing {
+		a.proj.AddEdge(r, call.ID, "out", e.To, e.ToPort)
+	}
+	a.selectBlock(call.ID)
+	a.symDirty = true
+	a.editSessionActive = false
+	a.syncEditors()
+	msg := fmt.Sprintf("已将 %d 个代码块封装为子程序「%s」", len(blocks), displayName)
+	if len(outgoing) > 1 {
+		msg += fmt.Sprintf("（注意：有 %d 条出口连线，生成时“调用子程序”块只沿第一条继续）", len(outgoing))
+	}
+	a.status = msg
+	a.toast(msg)
+	a.requestFit()
+}
+
+// ---- Project settings draft ----
+
+func cloneProjectSettings(s ProjectSettings) ProjectSettings {
+	out := s
+	out.Defines = append([]string{}, s.Defines...)
+	out.IncludePaths = append([]string{}, s.IncludePaths...)
+	out.Libraries = append([]string{}, s.Libraries...)
+	return out
+}
+
+func (a *App) fillSettingsFields() {
+	a.settingsDefines = joinListField(a.settingsDraft.Defines)
+	a.settingsIncludes = joinListField(a.settingsDraft.IncludePaths)
+	a.settingsLibraries = joinListField(a.settingsDraft.Libraries)
+	a.settingsLinker = a.settingsDraft.LinkerScript
+	a.settingsStartup = a.settingsDraft.StartupFile
+}
+
+func (a *App) openSettingsDialog() {
+	if a.proj.Settings.TargetPlatform == "" {
+		a.proj.EnsureSettings()
+	}
+	a.settingsDraft = cloneProjectSettings(a.proj.Settings)
+	a.fillSettingsFields()
+	a.settingsOpen = true
+}
+
+func (a *App) resetSettingsDraft() {
+	a.settingsDraft = DefaultProjectSettings(a.proj.Chip)
+	a.fillSettingsFields()
+}
+
+func (a *App) applySettingsDraft() {
+	a.settingsDraft.Defines = splitListField(a.settingsDefines)
+	a.settingsDraft.IncludePaths = splitListField(a.settingsIncludes)
+	a.settingsDraft.Libraries = splitListField(a.settingsLibraries)
+	a.settingsDraft.LinkerScript = strings.TrimSpace(a.settingsLinker)
+	a.settingsDraft.StartupFile = strings.TrimSpace(a.settingsStartup)
+	s := cloneProjectSettings(a.settingsDraft)
+	p := a.proj
+	a.markEdit()
+	p.Settings = s
+	p.NormalizeSettings()
+	a.settingsOpen = false
+	a.symDirty = true
+	a.status = fmt.Sprintf("工程设置已应用：平台=%s，编译器=%s，标准=%s，优化=%s", p.Settings.TargetPlatform, p.Settings.Toolchain, p.Settings.CStandard, p.Settings.OptLevel)
+	a.toast("工程设置已应用，导出的 Keil / CMake / Makefile 工程会同步更新")
+}
+
+// ---- Single-file import ----
+
+func (a *App) startImportFile() {
+	if a.dialogBusy {
+		return
+	}
+	a.dialogBusy = true
+	dir := a.lastImportDir
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      a.win,
+			Title:       "选择要导入的单个 C / H 源文件（文件级导入）",
+			DefaultPath: dir,
+			Filters: []mygo.FileFilter{
+				{Name: "C / C++ 源文件与头文件", Extensions: []string{"c", "h", "cpp", "hpp", "cc", "hh"}},
+				{Name: "所有文件", Extensions: []string{"*"}},
+			},
+		})
+		if a.win == nil {
+			return
+		}
+		if err != nil || len(paths) == 0 {
+			a.win.Update(func() {
+				a.dialogBusy = false
+				if err != nil {
+					a.toast("打开文件对话框失败：" + err.Error())
+				}
+			})
+			return
+		}
+		chosen := paths[0]
+		a.win.Update(func() {
+			a.beginImportFile(chosen)
+		})
+	}()
+}
+
+func (a *App) beginImportFile(chosen string) {
+	a.lastImportDir = filepath.Dir(chosen)
+	a.busyText = "正在解析源文件：" + filepath.Base(chosen) + " …"
+	a.status = "正在把单个源文件转换为可视化块…"
+	go func() {
+		proj, report, err := ImportSourceFile(chosen)
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			a.busyText = ""
+			a.dialogBusy = false
+			if err != nil {
+				a.status = "导入文件失败：" + err.Error()
+				a.toast("导入文件失败：" + err.Error())
+				return
+			}
+			a.pushUndo()
+			a.proj = proj
+			a.symDirty = true
+			a.curRoutineID = proj.MainRoutine
+			a.clearSelection()
+			a.pendingFit = true
+			a.centerTab = 0
+			a.leftTab = 1
+			a.editSessionActive = false
+			a.syncEditors()
+			a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d", filepath.Base(chosen), report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
+			a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块", filepath.Base(chosen), report.Functions, report.PatternBlocks, report.FallbackBlocks))
+		})
+	}()
+}
+
+// ---- Symbol panel (right sidebar) ----
+
+func symbolNames(list []Symbol, max int) string {
+	if len(list) == 0 {
+		return "（无）"
+	}
+	names := []string{}
+	seen := map[string]bool{}
+	for _, s := range list {
+		if s.Name == "" || seen[s.Name] {
+			continue
+		}
+		seen[s.Name] = true
+		names = append(names, s.Name)
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		rest := len(names) - max
+		names = append(names[:max], fmt.Sprintf("… +%d", rest))
+	}
+	return strings.Join(names, "、")
+}
+
+func (a *App) symbolSection(c *ui.Context, p palette) {
+	sym := a.symbolTable()
+	if sym == nil {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(6).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "实时符号表").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+			badge(c, p, fmt.Sprintf("%d 项", sym.SymbolCount()), p.Accent, p.AccentSoft)
+		})
+		ui.Text(c, fmt.Sprintf("变量 %d · 函数 %d · 子程序 %d · 宏 %d · 模块 %d · 引脚 %d", len(sym.Variables), len(sym.Functions), len(sym.Routines), len(sym.Macros), len(sym.Modules), len(sym.Pins))).FontSize(10.6).TextColor(p.Text3).Wrap()
+		row := func(label, value string) {
+			ui.Column(c).FillWidth().Gap(1).Children(func() {
+				ui.Text(c, label).FontSize(10).TextColor(p.Text4).SingleLine()
+				ui.Text(c, value).FontSize(10.6).TextColor(p.Text2).Wrap().Selectable()
+			})
+		}
+		row("变量 / 缓冲区", symbolNames(sym.Variables, 12))
+		row("函数", symbolNames(sym.Functions, 10))
+		row("子程序", symbolNames(sym.Routines, 10))
+		if len(sym.Macros) > 0 {
+			row("宏定义", symbolNames(sym.Macros, 12))
+		}
+		if len(sym.Modules) > 0 {
+			row("无线模块", symbolNames(sym.Modules, 10))
+		}
+		if len(sym.Includes) > 0 {
+			ui.Text(c, "头文件："+strings.Join(sym.Includes, " ")).FontSize(10.2).TextColor(p.Text4).Wrap()
+		}
+		if len(sym.Conflicts) > 0 {
+			ui.Text(c, "提示："+strings.Join(sym.Conflicts, "；")).FontSize(10.2).TextColor(p.Warn).Wrap()
+		}
+	})
+}
+
+// ---- Settings dialog ----
+
+func (a *App) settingsDialog(c *ui.Context, p palette) {
+	if !a.settingsOpen {
+		return
+	}
+	ui.DialogBase(c, &a.settingsOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 760, 700)
+		panel.Children(func() {
+			dialogHeader(c, p, "工程设置 · 统一工程模型",
+				"设置芯片、源文件之外的工程抽象层信息；导出时平台适配层会渲染成 Keil MDK（.uvprojx）、CMake 与裸机 Makefile 工程，并自动带编译器、宏、头文件路径、链接脚本与启动文件。",
+				func() { a.settingsOpen = false })
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
+					// Selects in 2-column rows.
+					selectCell := func(label, hint string, bind *string, opts []string) {
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, label).FontSize(11).TextColor(p.Text3).SingleLine()
+							ui.Select(c, bind, opts).FillWidth().FontSize(12).Label(label)
+							if hint != "" {
+								ui.Text(c, hint).FontSize(9.8).TextColor(p.Text4).Wrap()
+							}
+						})
+					}
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						selectCell("目标平台 target", "all=全部 / keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
+						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc)", &a.settingsDraft.Toolchain, validToolchains)
+					})
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						selectCell("C 标准", "c11 / c99 / gnu11", &a.settingsDraft.CStandard, validCStandards)
+						selectCell("优化等级", "-O0 调试 … -Os 体积优化", &a.settingsDraft.OptLevel, validOptLevels)
+						selectCell("浮点 ABI", "soft / softfp / hard", &a.settingsDraft.FloatABI, validFloatABIs)
+					})
+					ui.Text(c, "目标芯片："+a.proj.Chip+"（在顶部下拉框切换）。Cortex-M 芯片未填写启动文件/链接脚本时，导出会自动生成通用 startup 与 .ld/.sct 模板；自定义填写后则使用你的文件路径。").FontSize(10.8).TextColor(p.Text3).Wrap()
+					ui.Text(c, "宏定义（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
+					ui.TextInput(c, &a.settingsDefines).FillWidth().FontSize(12).Label("宏定义").Placeholder("TILEMCU_GENERATED, USE_HAL_DRIVER")
+					ui.Text(c, "头文件路径（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
+					ui.TextInput(c, &a.settingsIncludes).FillWidth().FontSize(12).Label("头文件路径").Placeholder("Core/Inc, drivers")
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, "链接脚本路径（留空自动生成）").FontSize(11).TextColor(p.Text3).SingleLine()
+							ui.TextInput(c, &a.settingsLinker).FillWidth().FontSize(12).Label("链接脚本路径").Placeholder("Core/Linker/generated_flash.ld")
+						})
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, "启动文件路径（留空自动生成）").FontSize(11).TextColor(p.Text3).SingleLine()
+							ui.TextInput(c, &a.settingsStartup).FillWidth().FontSize(12).Label("启动文件路径").Placeholder("Core/Startup/startup_armasm.s")
+						})
+					})
+					ui.Text(c, "依赖库（逗号或换行分隔，如 cmsis、对应 HAL 库）").FontSize(11).TextColor(p.Text3).SingleLine()
+					ui.TextInput(c, &a.settingsLibraries).FillWidth().FontSize(12).Label("依赖库").Placeholder("cmsis")
+					ui.Column(c).FillWidth().Gap(4).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+						ui.Text(c, "平台适配输出说明").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
+						ui.Text(c, "• Keil MDK-ARM：生成 MDK-ARM/<工程名>.uvprojx，支持 armcc5 / armcc6（AC6）切换、优化等级、宏、IncludePath 与 ScatterFile。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• CMake：生成 CMakeLists.txt 与 cmake/arm-none-eabi-gcc.cmake、armclang.cmake、armcc5.cmake 工具链文件。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• 裸机 Makefile：生成 GNU Arm GCC Makefile，另带 host `make sim` 仿真目标，方便在 PC 验证逻辑。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• 同时导出 blocks_schema.json（全部积木定义）与 Core/Inc/tile_app_config.h（宏与头文件去重结果）。").FontSize(10.8).TextColor(p.Text2).Wrap()
+					})
+				})
+			})
+			dialogFooterRow(c, p, func() {
+				reset := ui.Button(c, "恢复默认").Padding(5, 12).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).Tooltip("恢复当前芯片的默认工程设置")
+				if reset.Clicked() {
+					a.resetSettingsDraft()
+				}
+				ui.Box(c).Grow(1)
+				cancel := ui.Button(c, "取消").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+				if cancel.Clicked() {
+					a.settingsOpen = false
+				}
+				save := ui.PrimaryButton(c, "保存并应用").Padding(5, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				if save.Clicked() {
+					a.applySettingsDraft()
+				}
+			})
+		})
+	})
+}

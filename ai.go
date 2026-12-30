@@ -188,7 +188,13 @@ JSON schema:
 - 无线模块只能用这些精确名称：%s
   当需求提到 LoRa / 2.4G / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G 用 GPIO 的 SPI+CS/IRQ/RST 引脚，RF433/UWB 用 UART 实例。
 - 若需要持续运行，使用 flow.loop（condition 默认 "1"），把循环体第一个块连到 flow.loop 的 "body" 端口，退出流程连 "exit"。
-- 条件分支使用 flow.if，true 分支连 "true" 端口，false 分支连 "false" 端口。
+- 条件分支使用 flow.if，true 分支连 "true" 端口，false 分支连 "false" 端口，分支结束后的公共后续流程连 flow.if 的 "next" 端口。
+- for 循环使用 flow.for（params: init/condition/step），循环体第一个块连 "body"，循环结束后走 "exit"。
+- 多路分支使用 flow.switch（params: expression/case1/case2），三个分支分别连 "case1"/"case2"/"default"，switch 结束后走 "next"。
+- 循环内跳出/继续使用 flow.break / flow.continue（无输出端口）；提前返回使用 flow.return（params.value 留空表示 return;）。
+- 位操作使用 bit.op（variable/op 取 "置位"/"清位"/"翻转"/bit），数学运算使用 math.op（variable/a/op 取 "+"/"-"/"*"/"/"/"%%"/"=" 等/b），缓冲区操作使用 string.op（target/op 取 "memset 清零"/"strcpy 复制"/"strcat 拼接"/"strlen 长度"/value/variable）。
+- DMA 初始化使用 dma.init（instance 如 DMA1_Channel4 / channel / direction: 外设到内存/内存到外设/内存到内存 / length）；时钟配置用 cfg.clock（source/sysclk 如 HSE/PLLCLK）；引脚复用用 cfg.pinmux（pin/af）；中断优先级用 cfg.nvic（irq/preempt/sub）；宏定义用 macro.define（name/value）；全局头文件用 cfg.include（header）。
+- 需要内联原生 C 代码时可用 code.custom（单块）、code.global（全局变量区）、code.function（独立函数定义，params: signature/code/source）。
 - 普通块按顺序连线："out" -> "in"。UART 写寄存器/I2C/SPI 等参数要合理。
 - edges 使用 blocks 数组的 0-based 下标：[fromIndex, toIndex, fromPort, toPort]；fromPort 默认 "out"，toPort 默认 "in"。
 - 例：LED 闪烁 = gpio.init(PA5) -> flow.loop("1") -> [1,"body"] gpio.toggle(PA5) -> flow.delay(500)。
@@ -470,6 +476,18 @@ var aiBlockAliases = map[string]string{
 	"set.var": "flow.set", "var.set": "flow.set", "var.add": "flow.add", "math.add": "flow.add",
 	"if.else": "flow.if", "branch": "flow.if", "subroutine.call": "call.routine",
 	"pwm.set": "pwm.output", "led.blink": "gpio.toggle",
+	"switch": "flow.switch", "switch.case": "flow.switch", "multi.branch": "flow.switch",
+	"for": "flow.for", "for.loop": "flow.for", "break": "flow.break", "continue": "flow.continue",
+	"macro": "macro.define", "define": "macro.define", "dma": "dma.init", "dma.setup": "dma.init",
+	"bit": "bit.op", "bitwise": "bit.op", "bit.set": "bit.op", "bit.clear": "bit.op", "bit.toggle": "bit.op",
+	"math": "math.op", "math.calc": "math.op", "string": "string.op", "buffer": "string.op", "memset": "string.op",
+	"cfg.clock": "cfg.clock", "clock": "cfg.clock", "rcc": "cfg.clock", "clock.config": "cfg.clock",
+	"pinmux": "cfg.pinmux", "pin.mux": "cfg.pinmux", "gpio.alt": "cfg.pinmux", "cfg.pin": "cfg.pinmux",
+	"nvic": "cfg.nvic", "irq": "cfg.nvic", "interrupt.priority": "cfg.nvic", "cfg.irq": "cfg.nvic",
+	"include": "cfg.include", "header": "cfg.include", "cfg.header": "cfg.include",
+	"global": "code.global", "global.code": "code.global", "code.globalvar": "code.global",
+	"function": "code.function", "code.func": "code.function", "custom.function": "code.function",
+	"native.code": "code.custom", "inline.code": "code.custom",
 }
 
 func resolveAIModuleHint(raw string, category string) string {
@@ -549,10 +567,14 @@ func normalizeAIPlanParams(def *BlockDef, raw map[string]string, typeHint string
 	if _, hasModule := byLower["module"]; hasModule {
 		cat := ""
 		switch {
-		case strings.HasPrefix(typeHint, "lora"): cat = "lora"
-		case strings.HasPrefix(typeHint, "g24") || strings.HasPrefix(typeHint, "nrf"): cat = "g24"
-		case strings.HasPrefix(typeHint, "rf433"): cat = "rf433"
-		case strings.HasPrefix(typeHint, "uwb"): cat = "uwb"
+		case strings.HasPrefix(typeHint, "lora"):
+			cat = "lora"
+		case strings.HasPrefix(typeHint, "g24") || strings.HasPrefix(typeHint, "nrf"):
+			cat = "g24"
+		case strings.HasPrefix(typeHint, "rf433"):
+			cat = "rf433"
+		case strings.HasPrefix(typeHint, "uwb"):
+			cat = "uwb"
 		}
 		mod := resolveAIModuleHint(out["module"], cat)
 		if mod != "" {
@@ -665,10 +687,12 @@ func defaultFromPort(def *BlockDef) string {
 		return def.Outputs[0].ID
 	}
 	switch def.Type {
-	case "flow.loop":
+	case "flow.loop", "flow.for":
 		return "body"
 	case "flow.if":
 		return "true"
+	case "flow.switch":
+		return "case1"
 	}
 	if hasPort(def, true, "out") {
 		return "out"
