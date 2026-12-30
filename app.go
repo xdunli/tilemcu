@@ -588,17 +588,18 @@ func (a *App) computeFit(w, h float32) {
 	minX, minY := float32(1e9), float32(1e9)
 	maxX, maxY := float32(-1e9), float32(-1e9)
 	for _, b := range r.Blocks {
-		if b.X < minX {
-			minX = b.X
+		bx, by, bw, bh := blockBounds(b)
+		if bx < minX {
+			minX = bx
 		}
-		if b.Y < minY {
-			minY = b.Y
+		if by < minY {
+			minY = by
 		}
-		if b.X+blockWidth > maxX {
-			maxX = b.X + blockWidth
+		if bx+bw > maxX {
+			maxX = bx + bw
 		}
-		if b.Y+blockHeight > maxY {
-			maxY = b.Y + blockHeight
+		if by+bh > maxY {
+			maxY = by + bh
 		}
 	}
 	bw, bh := maxX-minX, maxY-minY

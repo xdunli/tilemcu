@@ -609,6 +609,10 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 			if wrap.Clicked() {
 				a.encapsulateSelected()
 			}
+			rotBtn := ui.Button(c, "旋转 90°").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("把选中代码块顺时针旋转 90°（快捷键：空格），可循环切换四个方向")
+			if rotBtn.Clicked() {
+				a.rotateSelectedBlocks()
+			}
 		} else if a.selectedEdgeID != "" {
 			del := ui.Button(c, "删除连线").Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer).Tooltip("删除选中的连线")
 			if del.Clicked() {
@@ -646,12 +650,17 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 
 func (a *App) canvasView(c *ui.Context, p palette) {
 	ui.Column(c).Grow(1).FillWidth().Background(p.CanvasBg).Children(func() {
-		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip()
+		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip().Focusable()
 		canvas = canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
 			a.drawCanvas(pt, r, p)
 		}).HandleInput(func(ev ui.InputEvent) bool {
 			return a.canvasInput(ev)
 		})
+		// Space rotates the selected block(s) only while the canvas has focus,
+		// so typing spaces in text fields is never hijacked.
+		if !a.anyModalOpen() && canvas.Shortcut(0, ui.KeySpace) {
+			a.rotateSelectedBlocks()
+		}
 		canvas.ContextMenu(func(m *ui.Menu) {
 			if m.Item("适应画布").Chosen() {
 				a.requestFit()
@@ -666,6 +675,9 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 			if selCount > 1 {
 				dupTitle = fmt.Sprintf("复制所选 %d 个代码块", selCount)
 				delTitle = fmt.Sprintf("删除所选 %d 个代码块", selCount)
+			}
+			if m.Item("旋转所选 90°（空格）").Disabled(selCount == 0).Chosen() {
+				a.rotateSelectedBlocks()
 			}
 			if m.Item(dupTitle).Disabled(selCount == 0).Chosen() {
 				a.duplicateSelectedBlock()

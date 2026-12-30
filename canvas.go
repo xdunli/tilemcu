@@ -13,8 +13,66 @@ const (
 	blockHeight float32 = 96
 )
 
-func portWorldPos(b *Block, def *BlockDef, output bool, portID string) (float32, float32, bool) {
-	if b == nil || def == nil {
+// normalizeRotation folds a quarter-turn count into 0..3.
+func normalizeRotation(rot int) int {
+	rot %= 4
+	if rot < 0 {
+		rot += 4
+	}
+	return rot
+}
+
+// blockSizeForRotation returns the axis-aligned bounding box size of a card
+// rotated clockwise by rot quarter-turns.
+func blockSizeForRotation(rot int) (float32, float32) {
+	if normalizeRotation(rot)%2 == 1 {
+		return blockHeight, blockWidth
+	}
+	return blockWidth, blockHeight
+}
+
+func blockSize(b *Block) (float32, float32) {
+	if b == nil {
+		return blockWidth, blockHeight
+	}
+	return blockSizeForRotation(b.Rotation)
+}
+
+func blockBounds(b *Block) (x, y, w, h float32) {
+	if b == nil {
+		return 0, 0, blockWidth, blockHeight
+	}
+	w, h = blockSize(b)
+	return b.X, b.Y, w, h
+}
+
+func blockCenter(b *Block) (float32, float32) {
+	if b == nil {
+		return 0, 0
+	}
+	w, h := blockSize(b)
+	return b.X + w/2, b.Y + h/2
+}
+
+// rotateVec rotates a vector clockwise by rot quarter-turns in screen space
+// (x right, y down).
+func rotateVec(rot int, dx, dy float32) (float32, float32) {
+	switch normalizeRotation(rot) {
+	case 1:
+		return -dy, dx
+	case 2:
+		return -dx, -dy
+	case 3:
+		return dy, -dx
+	}
+	return dx, dy
+}
+
+// portLocalPos returns a port's position in the unrotated horizontal card's
+// local coordinate system (top-left at 0,0, width blockWidth, height
+// blockHeight).
+func portLocalPos(def *BlockDef, output bool, portID string) (float32, float32, bool) {
+	if def == nil {
 		return 0, 0, false
 	}
 	ports := def.Inputs
@@ -28,34 +86,63 @@ func portWorldPos(b *Block, def *BlockDef, output bool, portID string) (float32,
 			break
 		}
 	}
-	if idx < 0 {
-		return 0, 0, false
-	}
 	n := len(ports)
-	if n == 0 {
+	if idx < 0 || n == 0 {
 		return 0, 0, false
 	}
 	var x, y float32
 	if output {
-		x = b.X + blockWidth
+		x = blockWidth
 	} else {
-		x = b.X
+		x = 0
 	}
 	switch n {
 	case 1:
-		y = b.Y + blockHeight/2
+		y = blockHeight / 2
 	case 2:
 		if idx == 0 {
-			y = b.Y + blockHeight*0.36
+			y = blockHeight * 0.36
 		} else {
-			y = b.Y + blockHeight*0.68
+			y = blockHeight * 0.68
 		}
 	case 3:
-		y = b.Y + blockHeight*float32(0.28+float32(idx)*0.22)
+		y = blockHeight * float32(0.28+float32(idx)*0.22)
 	default:
-		y = b.Y + blockHeight*float32(idx+1)/float32(n+1)
+		y = blockHeight * float32(idx+1) / float32(n+1)
 	}
 	return x, y, true
+}
+
+// portWorldPos maps a port through the block's current rotation.
+func portWorldPos(b *Block, def *BlockDef, output bool, portID string) (float32, float32, bool) {
+	if b == nil {
+		return 0, 0, false
+	}
+	lx, ly, ok := portLocalPos(def, output, portID)
+	if !ok {
+		return 0, 0, false
+	}
+	rot := normalizeRotation(b.Rotation)
+	dx, dy := rotateVec(rot, lx-blockWidth/2, ly-blockHeight/2)
+	cx, cy := blockCenter(b)
+	return cx + dx, cy + dy, true
+}
+
+// portWorldDir returns the outward unit-ish direction of a port's edge after
+// rotation (used to shape edge curves that leave/enter every side cleanly).
+func portWorldDir(b *Block, def *BlockDef, output bool, portID string) (float32, float32, bool) {
+	if b == nil {
+		return 0, 0, false
+	}
+	if _, _, ok := portLocalPos(def, output, portID); !ok {
+		return 0, 0, false
+	}
+	dx := float32(-1)
+	if output {
+		dx = 1
+	}
+	dx, dy := rotateVec(normalizeRotation(b.Rotation), dx, 0)
+	return dx, dy, true
 }
 
 func (a *App) worldToScreen(wx, wy float32) (float32, float32) {
@@ -70,7 +157,8 @@ func hitBlockRect(b *Block, wx, wy float32) bool {
 	if b == nil {
 		return false
 	}
-	return wx >= b.X && wx <= b.X+blockWidth && wy >= b.Y && wy <= b.Y+blockHeight
+	bw, bh := blockSize(b)
+	return wx >= b.X && wx <= b.X+bw && wy >= b.Y && wy <= b.Y+bh
 }
 
 func (a *App) hitBlockAt(r *Routine, wx, wy float32) *Block {
@@ -137,25 +225,23 @@ func cubicPoint(p0x, p0y, c1x, c1y, c2x, c2y, p1x, p1y, t float32) (float32, flo
 		uuu*p0y + 3*uu*t*c1y + 3*u*tt*c2y + ttt*p1y
 }
 
-func edgeBezierPoints(x1, y1, x2, y2 float32) (c1x, c1y, c2x, c2y float32) {
-	dx := x2 - x1
-	if dx >= 0 {
-		// Forward edges: keep control points inside the gap so short links
-		// stay a smooth S-curve instead of looping back over themselves.
-		off := dx * 0.45
-		if off > 140 {
-			off = 140
-		}
-		return x1 + off, y1, x2 - off, y2
+// edgeBezierPoints shapes a cubic curve from an output port at (x1,y1) with
+// outward direction (dx1,dy1) to an input port at (x2,y2) with outward
+// direction (dx2,dy2). Working from the port normals keeps curves clean for
+// all four card rotations, including backward (right-to-left / upward) flows.
+func edgeBezierPoints(x1, y1, dx1, dy1, x2, y2, dx2, dy2 float32) (c1x, c1y, c2x, c2y float32) {
+	dist := float32(math.Hypot(float64(x2-x1), float64(y2-y1)))
+	// Keep both control points inside the gap (0.45·dist each side leaves a
+	// small straight middle). A large minimum offset would make facing ports
+	// on adjacent reversed/vertical cards cross over and form a loop.
+	off := dist * 0.45
+	if off < 16 {
+		off = 16
 	}
-	off := -dx*0.45 + 40
-	if off < 70 {
-		off = 70
+	if off > 165 {
+		off = 165
 	}
-	if off > 180 {
-		off = 180
-	}
-	return x1 + off, y1, x2 - off, y2
+	return x1 + dx1*off, y1 + dy1*off, x2 + dx2*off, y2 + dy2*off
 }
 
 func (a *App) hitEdgeAt(r *Routine, wx, wy float32) string {
@@ -175,10 +261,12 @@ func (a *App) hitEdgeAt(r *Routine, wx, wy float32) string {
 		}
 		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
 		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
-		if !ok1 || !ok2 {
+		fdx, fdy, ok3 := portWorldDir(fb, BlockDefByType(fb.Type), true, e.FromPort)
+		tdx, tdy, ok4 := portWorldDir(tb, BlockDefByType(tb.Type), false, e.ToPort)
+		if !ok1 || !ok2 || !ok3 || !ok4 {
 			continue
 		}
-		c1x, c1y, c2x, c2y := edgeBezierPoints(fx, fy, tx, ty)
+		c1x, c1y, c2x, c2y := edgeBezierPoints(fx, fy, fdx, fdy, tx, ty, tdx, tdy)
 		for i := 0; i <= 24; i++ {
 			t := float32(i) / 24
 			px, py := cubicPoint(fx, fy, c1x, c1y, c2x, c2y, tx, ty, t)
@@ -267,8 +355,14 @@ func (a *App) drawCanvas(p *ui.Painter, r ui.Rect, pal palette) {
 	// Background fill uses the window rect; everything else is drawn in local
 	// canvas coordinates translated to the element's window position.
 	p.Fill(r, pal.CanvasBg, 0)
-	p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
-		a.drawCanvasLocal(p, r.W, r.H, pal, route, z)
+	// In a Draw callback the painter is still in window coordinates (the same
+	// space as r and p.Fill(r)); only the following Transform switches to local
+	// canvas coordinates. Clip to the canvas element's window rect so nothing
+	// leaks over the header, sidebars or status bar.
+	p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}, 0, func() {
+		p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
+			a.drawCanvasLocal(p, r.W, r.H, pal, route, z)
+		})
 	})
 }
 
@@ -302,12 +396,14 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		}
 		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
 		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
-		if !ok1 || !ok2 {
+		fdx, fdy, ok3 := portWorldDir(fb, BlockDefByType(fb.Type), true, e.FromPort)
+		tdx, tdy, ok4 := portWorldDir(tb, BlockDefByType(tb.Type), false, e.ToPort)
+		if !ok1 || !ok2 || !ok3 || !ok4 {
 			continue
 		}
 		x1, y1 := a.worldToScreen(fx, fy)
 		x2, y2 := a.worldToScreen(tx, ty)
-		c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, x2, y2)
+		c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, fdx, fdy, x2, y2, tdx, tdy)
 		// Virtual canvas: skip edges whose Bezier bounding box is completely
 		// outside the viewport.
 		minX := min(x1, x2, c1x, c2x)
@@ -336,16 +432,26 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		path.MoveTo(x1, y1)
 		path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
 		p.StrokePath(&path, w, col)
-		// Arrowhead at the target input.
+		// Arrowhead at the target input, oriented along the curve's final
+		// tangent so it points into the port from any of the four sides.
 		aw := float32(9) * z
 		if aw < 5 {
 			aw = 5
 		}
 		ah := aw * 0.55
+		ux, uy := x2-c2x, y2-c2y
+		ulen := float32(math.Hypot(float64(ux), float64(uy)))
+		if ulen < 0.001 {
+			ux, uy, ulen = 1, 0, 1
+		}
+		ux, uy = ux/ulen, uy/ulen
+		tipX, tipY := x2-ux*aw*0.22, y2-uy*aw*0.22
+		baseX, baseY := tipX-ux*aw, tipY-uy*aw
+		px, py := -uy, ux
 		var head ui.Path
-		head.MoveTo(x2-1, y2)
-		head.LineTo(x2-aw, y2-ah)
-		head.LineTo(x2-aw, y2+ah)
+		head.MoveTo(tipX, tipY)
+		head.LineTo(baseX+px*ah, baseY+py*ah)
+		head.LineTo(baseX-px*ah, baseY-py*ah)
 		head.Close()
 		p.FillPath(&head, col)
 	}
@@ -356,9 +462,10 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if fb != nil {
 			sx, sy, ok := portWorldPos(fb, BlockDefByType(fb.Type), true, a.linkFromPort)
 			if ok {
+				dx, dy, _ := portWorldDir(fb, BlockDefByType(fb.Type), true, a.linkFromPort)
 				x1, y1 := a.worldToScreen(sx, sy)
 				x2, y2 := a.worldToScreen(a.linkMouseX, a.linkMouseY)
-				c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, x2, y2)
+				c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, dx, dy, x2, y2, -dx, -dy)
 				var path ui.Path
 				path.MoveTo(x1, y1)
 				path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
@@ -377,140 +484,156 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if def == nil {
 			return
 		}
-		sx, sy := a.worldToScreen(b.X, b.Y)
-		sw, sh := blockWidth*z, blockHeight*z
-		if sx+sw < -40 || sy+sh < -40 || sx > w+40 || sy > h+40 {
+		rot := normalizeRotation(b.Rotation)
+		bw, bh := blockSizeForRotation(rot)
+		screenX, screenY := a.worldToScreen(b.X, b.Y)
+		bwZ, bhZ := bw*z, bh*z
+		if screenX+bwZ < -40 || screenY+bhZ < -40 || screenX > w+40 || screenY > h+40 {
 			return
 		}
 		selected := a.isBlockSelected(b.ID)
-		radius := float32(11) * z
-		if radius < 4 {
-			radius = 4
-		}
-		card := ui.Rect{X: sx, Y: sy, W: sw, H: sh}
-		bg := pal.Surface2
-		if pal.Dark {
-			bg = ui.Hex("#141c26")
-		} else {
-			bg = pal.Surface
-		}
-		if selected {
-			bg = pal.Surface3
-		}
-		p.Fill(card, bg, radius)
-		borderCol := pal.BorderStrong
-		borderW := float32(1.2)
-		if selected {
-			borderCol = pal.Accent
-			borderW = 2
-		}
-		p.Stroke(card, borderCol, radius, borderW)
+		// The card is always laid out in its unrotated horizontal form and
+		// then turned around its center for vertical/reversed orientations.
+		centerX, centerY := screenX+bwZ/2, screenY+bhZ/2
+		sw, sh := blockWidth*z, blockHeight*z
 
-		// Category accent strip on the left.
-		catCol := categoryColor(def.Category, pal)
-		stripW := float32(4.5) * z
-		if stripW < 2.5 {
-			stripW = 2.5
-		}
-		p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, catCol, stripW/2)
-
-		// Title.
-		title := BlockLabel(b, a.proj)
-		typeText := def.Name
-		if b.Type == "code.function" {
-			typeText = "导入函数"
-		}
-		titleSize := float32(14.5) * z
-		if titleSize < 7.5 {
-			titleSize = 7.5
-		}
-		typeSize := float32(10.2) * z
-		if typeSize < 6.5 {
-			typeSize = 6.5
-		}
-		typeW := approxTextWidth(typeText, typeSize)
-		showType := sw > 140*z && sw-30*z-typeW > 70*z
-		titleMaxW := sw - 27*z
-		if showType {
-			titleMaxW -= typeW + 9*z
-		}
-		title = fitRunesWidth(title, titleMaxW, titleSize)
-		p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
-
-		// Type / category label on the top right.
-		if showType {
-			p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
-		}
-
-		// Summary.
-		summary := BlockSummary(b, a.proj)
-		sumSize := float32(11.2) * z
-		if sumSize < 7 {
-			sumSize = 7
-		}
-		summary = fitRunesWidth(summary, sw-28*z, sumSize)
-		p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
-
-		// Footer hint: important params (pin / instance) or module badge.
-		footer := blockFooter(b)
-		if footer != "" {
-			fSize := float32(9.8) * z
-			if fSize >= 6.8 {
-				p.Text(sx+15*z, sy+sh-21*z, fitRunesWidth(footer, sw-28*z, fSize), fSize, pal.Text4)
+		drawCard := func() {
+			sx, sy := centerX-sw/2, centerY-sh/2
+			radius := float32(11) * z
+			if radius < 4 {
+				radius = 4
 			}
-		}
-
-		// Ports.
-		drawPorts := func(output bool) {
-			ports := def.Inputs
-			if output {
-				ports = def.Outputs
+			card := ui.Rect{X: sx, Y: sy, W: sw, H: sh}
+			bg := pal.Surface2
+			if pal.Dark {
+				bg = ui.Hex("#141c26")
+			} else {
+				bg = pal.Surface
 			}
-			for _, port := range ports {
-				px, py, ok := portWorldPos(b, def, output, port.ID)
-				if !ok {
-					continue
+			if selected {
+				bg = pal.Surface3
+			}
+			p.Fill(card, bg, radius)
+			borderCol := pal.BorderStrong
+			borderW := float32(1.2)
+			if selected {
+				borderCol = pal.Accent
+				borderW = 2
+			}
+			p.Stroke(card, borderCol, radius, borderW)
+
+			// Category accent strip on the leading edge.
+			catCol := categoryColor(def.Category, pal)
+			stripW := float32(4.5) * z
+			if stripW < 2.5 {
+				stripW = 2.5
+			}
+			p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, catCol, stripW/2)
+
+			// Title.
+			title := BlockLabel(b, a.proj)
+			typeText := def.Name
+			if b.Type == "code.function" {
+				typeText = "导入函数"
+			}
+			titleSize := float32(14.5) * z
+			if titleSize < 7.5 {
+				titleSize = 7.5
+			}
+			typeSize := float32(10.2) * z
+			if typeSize < 6.5 {
+				typeSize = 6.5
+			}
+			typeW := approxTextWidth(typeText, typeSize)
+			showType := sw > 140*z && sw-30*z-typeW > 70*z
+			titleMaxW := sw - 27*z
+			if showType {
+				titleMaxW -= typeW + 9*z
+			}
+			title = fitRunesWidth(title, titleMaxW, titleSize)
+			p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
+
+			// Type / category label on the top right.
+			if showType {
+				p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
+			}
+
+			// Summary.
+			summary := BlockSummary(b, a.proj)
+			sumSize := float32(11.2) * z
+			if sumSize < 7 {
+				sumSize = 7
+			}
+			summary = fitRunesWidth(summary, sw-28*z, sumSize)
+			p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
+
+			// Footer hint: important params (pin / instance) or module badge.
+			footer := blockFooter(b)
+			if footer != "" {
+				fSize := float32(9.8) * z
+				if fSize >= 6.8 {
+					p.Text(sx+15*z, sy+sh-21*z, fitRunesWidth(footer, sw-28*z, fSize), fSize, pal.Text4)
 				}
-				psx, psy := a.worldToScreen(px, py)
-				hot := false
-				if !output && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
-					hot = true
+			}
+
+			// Ports are drawn in the card's local coordinates; the painter
+			// transform above rotates them together with the card.
+			drawPorts := func(output bool) {
+				ports := def.Inputs
+				if output {
+					ports = def.Outputs
 				}
-				pr := float32(5.2) * z
-				if pr < 3 {
-					pr = 3
-				}
-				fill := pal.CanvasBg
-				stroke := pal.Edge
-				if selected {
-					stroke = pal.Accent
-				}
-				if hot {
-					fill = pal.Accent
-					stroke = pal.Accent
-					pr *= 1.35
-				}
-				var cpath ui.Path
-				cpath.Circle(psx, psy, pr)
-				p.FillPath(&cpath, fill)
-				p.StrokePath(&cpath, 1.8*z+0.4, stroke)
-				// Port labels for multi-port blocks.
-				label := port.Name
-				if len(ports) > 1 && label != "" {
-					fs := float32(8.8) * z
-					if fs >= 6 {
-						if output {
-							w := float32(len([]rune(label))) * fs * 0.95
-							p.Text(psx-w-10*z, psy-fs*0.55, label, fs, pal.Text3)
-						} else {
-							p.Text(psx+10*z, psy-fs*0.55, label, fs, pal.Text3)
+				for _, port := range ports {
+					lx, ly, ok := portLocalPos(def, output, port.ID)
+					if !ok {
+						continue
+					}
+					psx, psy := sx+lx*z, sy+ly*z
+					hot := false
+					if !output && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
+						hot = true
+					}
+					pr := float32(5.2) * z
+					if pr < 3 {
+						pr = 3
+					}
+					fill := pal.CanvasBg
+					stroke := pal.Edge
+					if selected {
+						stroke = pal.Accent
+					}
+					if hot {
+						fill = pal.Accent
+						stroke = pal.Accent
+						pr *= 1.35
+					}
+					var cpath ui.Path
+					cpath.Circle(psx, psy, pr)
+					p.FillPath(&cpath, fill)
+					p.StrokePath(&cpath, 1.8*z+0.4, stroke)
+					// Port labels for multi-port blocks.
+					label := port.Name
+					if len(ports) > 1 && label != "" {
+						fs := float32(8.8) * z
+						if fs >= 6 {
+							if output {
+								lw := approxTextWidth(label, fs)
+								p.Text(psx-lw-10*z, psy-fs*0.55, label, fs, pal.Text3)
+							} else {
+								p.Text(psx+10*z, psy-fs*0.55, label, fs, pal.Text3)
+							}
 						}
 					}
 				}
 			}
+			drawPorts(false)
+			drawPorts(true)
 		}
-		drawPorts(false)
-		drawPorts(true)
+		if rot == 0 {
+			drawCard()
+		} else {
+			p.Transform(ui.Rotation(float32(rot*90)), centerX, centerY, drawCard)
+		}
 	}
 
 	for _, b := range route.Blocks {
@@ -561,7 +684,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		p.Text(cx-146, cy+4, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
 		p.Text(cx-170, cy+34, "或点击顶部「AI 版图」，用一句中文描述生成完整流程", 12.5, pal.Text2)
 		p.Text(cx-158, cy+64, "导入杂乱工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
-		p.Text(cx-118, cy+92, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移", 11, pal.Text3)
+		p.Text(cx-190, cy+92, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移 · 选中积木按空格旋转 90°", 11, pal.Text3)
 	}
 
 	// Drop target hint while dragging a palette item over the canvas.

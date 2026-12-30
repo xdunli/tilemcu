@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -49,6 +48,11 @@ type Block struct {
 	X      float32           `json:"x"`
 	Y      float32           `json:"y"`
 	Params map[string]string `json:"params,omitempty"`
+	// Rotation is the clockwise quarter-turn count: 0 = horizontal with the
+	// input/head on the left (flow right), 1 = vertical head on top (flow
+	// down), 2 = horizontal head on the right (flow left), 3 = vertical
+	// head on the bottom (flow up).
+	Rotation int `json:"rotation,omitempty"`
 }
 
 // Edge connects an output port of one block to an input port of another.
@@ -296,12 +300,13 @@ func (p *Project) DuplicateBlock(r *Routine, id string) *Block {
 		return nil
 	}
 	dst := &Block{
-		ID:     p.NextBlockID(),
-		Type:   src.Type,
-		Label:  src.Label + " 副本",
-		X:      src.X + 36,
-		Y:      src.Y + 36,
-		Params: map[string]string{},
+		ID:       p.NextBlockID(),
+		Type:     src.Type,
+		Label:    src.Label + " 副本",
+		X:        src.X + 36,
+		Y:        src.Y + 36,
+		Params:   map[string]string{},
+		Rotation: src.Rotation,
 	}
 	for k, v := range src.Params {
 		dst.Params[k] = v
@@ -524,107 +529,6 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 		return ""
 	}
 	return val
-}
-
-// AutoLayout places blocks in layered columns following edges left to right.
-func (p *Project) AutoLayout(r *Routine) {
-	if r == nil || len(r.Blocks) == 0 {
-		return
-	}
-	incoming := map[string]int{}
-	adj := map[string][]string{}
-	for _, e := range r.Edges {
-		incoming[e.To]++
-		adj[e.From] = append(adj[e.From], e.To)
-	}
-	level := map[string]int{}
-	roots := []string{}
-	for _, b := range r.Blocks {
-		if incoming[b.ID] == 0 {
-			roots = append(roots, b.ID)
-		}
-	}
-	sort.Slice(roots, func(i, j int) bool {
-		bi, bj := r.BlockByID(roots[i]), r.BlockByID(roots[j])
-		if bi == nil || bj == nil {
-			return roots[i] < roots[j]
-		}
-		if bi.Y != bj.Y {
-			return bi.Y < bj.Y
-		}
-		return bi.X < bj.X
-	})
-	queue := append([]string{}, roots...)
-	if len(queue) == 0 && len(r.Blocks) > 0 {
-		queue = append(queue, r.Blocks[0].ID)
-	}
-	visited := map[string]bool{}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		if visited[cur] {
-			continue
-		}
-		visited[cur] = true
-		if _, ok := level[cur]; !ok {
-			// Roots were never given a level; give them column 0 before
-			// propagating, otherwise they end up appended after every layer.
-			level[cur] = 0
-		}
-		next := append([]string{}, adj[cur]...)
-		bcur := r.BlockByID(cur)
-		// Order branches consistently: true branch above false branch.
-		if bcur != nil && len(next) > 1 {
-			portOrder := map[string]int{}
-			if d := BlockDefByType(bcur.Type); d != nil {
-				for i, o := range d.Outputs {
-					portOrder[o.ID] = i
-				}
-			}
-			portOf := map[string]string{}
-			for _, e := range r.Edges {
-				if e.From == cur {
-					portOf[e.To] = e.FromPort
-				}
-			}
-			sort.SliceStable(next, func(i, j int) bool {
-				return portOrder[portOf[next[i]]] < portOrder[portOf[next[j]]]
-			})
-		}
-		for _, nb := range next {
-			if _, ok := level[nb]; !ok {
-				level[nb] = level[cur] + 1
-			} else if level[cur]+1 > level[nb] {
-				level[nb] = level[cur] + 1
-			}
-			queue = append(queue, nb)
-		}
-	}
-	// Give disconnected blocks their own columns after the main graph.
-	maxLevel := 0
-	for _, lv := range level {
-		if lv > maxLevel {
-			maxLevel = lv
-		}
-	}
-	rows := map[int]int{}
-	for _, b := range r.Blocks {
-		lv, ok := level[b.ID]
-		if !ok {
-			maxLevel++
-			lv = maxLevel
-			level[b.ID] = lv
-		}
-		// Align loop bodies one column to the right of their loop block.
-		if def := BlockDefByType(b.Type); def != nil && b.Type == "flow.loop" {
-			// The next levels already start one column right.
-		}
-		row := rows[lv]
-		rows[lv]++
-		b.X = float32(60 + lv*250)
-		b.Y = float32(70 + row*170)
-	}
-	// Compact rows for levels that ended up sparse? Keep simple layered grid.
 }
 
 // DeepCopy returns an independent copy of the editable document. Imported

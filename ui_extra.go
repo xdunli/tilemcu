@@ -120,7 +120,8 @@ func (a *App) applyMarqueeSelection() {
 	}
 	chosen := []string{}
 	for _, b := range r.Blocks {
-		hit := b.X+blockWidth >= minX && b.X <= maxX && b.Y+blockHeight >= minY && b.Y <= maxY
+		bx, by, bw, bh := blockBounds(b)
+		hit := bx+bw >= minX && bx <= maxX && by+bh >= minY && by <= maxY
 		if hit {
 			if !next[b.ID] {
 				chosen = append(chosen, b.ID)
@@ -224,6 +225,73 @@ func (a *App) duplicateSelectedBlocks() {
 	a.status = fmt.Sprintf("已复制 %d 个代码块", len(created))
 }
 
+// rotationFlowLabel names the side the block's input/head points to.
+func rotationFlowLabel(rot int) string {
+	switch normalizeRotation(rot) {
+	case 1:
+		return "头在上 · 向下流"
+	case 2:
+		return "头在右 · 向左流"
+	case 3:
+		return "头在下 · 向上流"
+	default:
+		return "头在左 · 向右流"
+	}
+}
+
+// rotateBlockCW turns one block 90° clockwise around its center and keeps the
+// card anchored in place by adjusting the top-left bounding-box coordinate.
+func rotateBlockCW(b *Block) {
+	if b == nil {
+		return
+	}
+	oldW, oldH := blockSize(b)
+	cx, cy := b.X+oldW/2, b.Y+oldH/2
+	b.Rotation = normalizeRotation(normalizeRotation(b.Rotation) + 1)
+	newW, newH := blockSize(b)
+	b.X = clampBlockCoord(cx - newW/2)
+	b.Y = clampBlockCoord(cy - newH/2)
+}
+
+// rotateSelectedBlocks is bound to Space while the canvas has focus and to the
+// toolbar/context-menu rotate actions.
+func (a *App) rotateSelectedBlocks() {
+	r := a.currentRoutine()
+	if r == nil {
+		return
+	}
+	ids := a.selectedBlockIDsInOrder()
+	if len(ids) == 0 {
+		a.status = "先选中要旋转的代码块，再按空格"
+		return
+	}
+	a.pushUndo()
+	rotated := 0
+	label := ""
+	for _, id := range ids {
+		b := r.BlockByID(id)
+		if b == nil {
+			continue
+		}
+		rotateBlockCW(b)
+		rotated++
+		if len(ids) == 1 {
+			label = BlockLabel(b, a.proj)
+		}
+	}
+	if rotated == 0 {
+		a.undo = a.undo[:len(a.undo)-1]
+		return
+	}
+	a.editSessionActive = false
+	if rotated == 1 {
+		b := r.BlockByID(ids[0])
+		a.status = "已旋转代码块：" + label + "（" + rotationFlowLabel(b.Rotation) + "）"
+	} else {
+		a.status = fmt.Sprintf("已将 %d 个代码块顺时针旋转 90°", rotated)
+	}
+}
+
 // encapsulateSelected wraps the selected blocks into a new subroutine routine
 // and replaces them on the current canvas with a single "调用子程序" block.
 func (a *App) encapsulateSelected() {
@@ -248,21 +316,22 @@ func (a *App) encapsulateSelected() {
 			continue
 		}
 		blocks = append(blocks, b)
+		bx, by, bw, bh := blockBounds(b)
 		if first {
-			minX, minY, maxX, maxY = b.X, b.Y, b.X+blockWidth, b.Y+blockHeight
+			minX, minY, maxX, maxY = bx, by, bx+bw, by+bh
 			first = false
 		} else {
-			if b.X < minX {
-				minX = b.X
+			if bx < minX {
+				minX = bx
 			}
-			if b.Y < minY {
-				minY = b.Y
+			if by < minY {
+				minY = by
 			}
-			if b.X+blockWidth > maxX {
-				maxX = b.X + blockWidth
+			if bx+bw > maxX {
+				maxX = bx + bw
 			}
-			if b.Y+blockHeight > maxY {
-				maxY = b.Y + blockHeight
+			if by+bh > maxY {
+				maxY = by + bh
 			}
 		}
 	}

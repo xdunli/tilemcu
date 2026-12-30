@@ -87,8 +87,7 @@ func (a *App) jumpToBlock(d CompileDiagnostic) {
 		a.zoom = 0.9
 	}
 	if a.canvasW > 0 && a.canvasH > 0 {
-		cx := b.X + blockWidth/2
-		cy := b.Y + blockHeight/2
+		cx, cy := blockCenter(b)
 		a.panX = a.canvasW/2 - cx*a.zoom
 		a.panY = a.canvasH/2 - cy*a.zoom
 		a.pendingFit = false
