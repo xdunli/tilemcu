@@ -1,0 +1,256 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// startCompile opens the compile-check dialog and starts an asynchronous check.
+func (a *App) startCompile() {
+	if a.compileRunning {
+		a.compileOpen = true
+		return
+	}
+	if a.compileCompiler == "" {
+		a.compileCompiler = "auto"
+	}
+	a.compileOpen = true
+	a.compileResult = nil
+	a.compileShowOutput = false
+	a.runCompile()
+}
+
+func (a *App) runCompile() {
+	if a.compileRunning {
+		return
+	}
+	a.compileRunning = true
+	a.compileGen++
+	gen := a.compileGen
+	a.compileResult = nil
+	projCopy := a.proj.DeepCopy()
+	preferred := a.compileCompiler
+	a.status = "正在调用本地编译器做语法检查…"
+	go func() {
+		res := CompileProject(projCopy, preferred)
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			if gen != a.compileGen {
+				return
+			}
+			a.compileRunning = false
+			a.compileResult = res
+			if res == nil {
+				return
+			}
+			if res.OK {
+				a.status = fmt.Sprintf("编译检查通过（%s，%d 条警告，%dms）", res.Toolchain, res.Warnings, res.DurationMS)
+			} else if res.Errors > 0 {
+				a.status = fmt.Sprintf("编译检查发现 %d 个错误、%d 个警告，可在弹窗里点击定位到对应积木块", res.Errors, res.Warnings)
+			} else if res.Message != "" {
+				a.status = "编译检查：" + res.Message
+			}
+		})
+	}()
+}
+
+// jumpToBlock centers and selects the Tile block attached to a diagnostic.
+func (a *App) jumpToBlock(d CompileDiagnostic) {
+	if !d.Mapped || d.RoutineID == "" || d.BlockID == "" {
+		return
+	}
+	r := a.proj.RoutineByID(d.RoutineID)
+	if r == nil {
+		return
+	}
+	b := r.BlockByID(d.BlockID)
+	if b == nil {
+		return
+	}
+	a.curRoutineID = r.ID
+	a.selectedBlockID = b.ID
+	a.selectedBlockIDs = map[string]bool{b.ID: true}
+	a.selectedEdgeID = ""
+	a.marqueeArmed, a.marqueeActive = false, false
+	a.marqueeBase = nil
+	a.dragOrigins = nil
+	a.paramBufs = map[string]*string{}
+	a.labelEdit = b.Label
+	a.editSessionActive = false
+	a.compileOpen = false
+	a.centerTab = 0
+	if a.zoom < 0.75 {
+		a.zoom = 0.9
+	}
+	if a.canvasW > 0 && a.canvasH > 0 {
+		cx := b.X + blockWidth/2
+		cy := b.Y + blockHeight/2
+		a.panX = a.canvasW/2 - cx*a.zoom
+		a.panY = a.canvasH/2 - cy*a.zoom
+		a.pendingFit = false
+	}
+	a.status = fmt.Sprintf("已定位到代码块「%s」（子程序：%s，%s 第 %d 行）", BlockLabel(b, a.proj), r.Name, d.File, d.Line)
+	a.toast("已定位到代码块：" + BlockLabel(b, a.proj))
+}
+
+func (a *App) compileDialog(c *ui.Context, p palette) {
+	if !a.compileOpen {
+		return
+	}
+	ui.DialogBase(c, &a.compileOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 900, 690)
+		panel.Children(func() {
+			dialogHeader(c, p, "编译检查 · 本地编译器联动",
+				"不依赖 Keil 工程也能检查：TileMCU 会把当前工程生成到临时目录，调用本机 armclang / arm-none-eabi-gcc / gcc 做语法检查；每条错误通过源映射标记定位回对应的积木块，映射标记不会写入导出代码。",
+				func() { a.compileOpen = false })
+			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(230).Gap(3).Children(func() {
+						ui.Text(c, "编译器（auto 跟随工程设置）").FontSize(10.5).TextColor(p.Text3).SingleLine()
+						sel := ui.Select(c, &a.compileCompiler, []string{"auto", "armclang", "arm-none-eabi-gcc", "gcc"}).FillWidth().FontSize(11.5).Label("编译器")
+						if sel.Changed() && !a.compileRunning {
+							a.runCompile()
+						}
+					})
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						ui.Text(c, fmt.Sprintf("目标芯片：%s · 工程工具链：%s", a.proj.Chip, a.proj.Settings.Toolchain)).FontSize(11).TextColor(p.Text2).SingleLine()
+						avail := DetectCompilers()
+						if len(avail) == 0 {
+							ui.Text(c, "本机未检测到 armclang / arm-none-eabi-gcc / gcc").FontSize(10.5).TextColor(p.Warn).SingleLine()
+						} else {
+							names := []string{}
+							for _, ci := range avail {
+								names = append(names, ci.Key)
+							}
+							ui.Text(c, "本机可用编译器："+strings.Join(names, "、")).FontSize(10.5).TextColor(p.Text3).SingleLine()
+						}
+					})
+					runBtn := ui.PrimaryButton(c, "重新检查").Padding(6, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+					if a.compileRunning {
+						runBtn = runBtn.Disabled(true)
+					}
+					if runBtn.Clicked() {
+						a.runCompile()
+					}
+				})
+			})
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(10, 20, 14, 20).Gap(10).Children(func() {
+					res := a.compileResult
+					if a.compileRunning {
+						ui.Column(c).FillWidth().Padding(14).Gap(6).Radius(10).Background(p.AccentSoft).Border(1, p.Accent).Children(func() {
+							ui.Text(c, "正在编译检查…").FontSize(13).Bold().TextColor(p.Accent).SingleLine()
+							ui.Text(c, "正在生成临时工程并调用本地编译器，通常 1~3 秒完成。").FontSize(11).TextColor(p.Text3).Wrap()
+						})
+						return
+					}
+					if res == nil {
+						ui.Text(c, "尚未运行检查，点击右上角「重新检查」开始。").FontSize(11.5).TextColor(p.Text3).Wrap()
+						return
+					}
+					bannerBg, bannerBorder, bannerFg := p.Surface2, p.Border, p.Text
+					if res.OK {
+						bannerBg, bannerBorder, bannerFg = p.SuccessSoft, p.Success, p.Success
+					} else if res.Errors > 0 {
+						bannerBg, bannerBorder, bannerFg = p.DangerSoft, p.Danger, p.Danger
+					} else {
+						bannerBg, bannerBorder, bannerFg = p.WarnSoft, p.Warn, p.Warn
+					}
+					ui.Column(c).FillWidth().Padding(12, 14).Gap(4).Radius(10).Background(bannerBg).Border(1, bannerBorder).Children(func() {
+						title := "编译检查通过"
+						if !res.OK {
+							if res.Errors > 0 {
+								title = fmt.Sprintf("发现 %d 个错误、%d 个警告", res.Errors, res.Warnings)
+							} else {
+								title = "编译检查未通过"
+							}
+						} else if res.Warnings > 0 {
+							title = fmt.Sprintf("通过（%d 条警告）", res.Warnings)
+						}
+						ui.Text(c, title).FontSize(14).Bold().TextColor(bannerFg).SingleLine()
+						if res.Message != "" {
+							ui.Text(c, res.Message).FontSize(11).TextColor(p.Text2).Wrap()
+						}
+						meta := fmt.Sprintf("编译器：%s（%s） · 检查 %d 个源文件 · 耗时 %dms", res.Compiler, res.Toolchain, res.CheckedFiles, res.DurationMS)
+						ui.Text(c, meta).FontSize(10).TextColor(p.Text4).Wrap().Selectable()
+					})
+
+					if len(res.Diagnostics) > 0 {
+						ui.Text(c, fmt.Sprintf("诊断列表（%d 条，点击“定位到积木”可跳转到对应画布块）", len(res.Diagnostics))).FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
+						for idx, diag := range res.Diagnostics {
+							d := diag
+							sevCol, sevBg, sevLabel := p.Text3, p.Surface3, "提示"
+							switch d.Severity {
+							case "error":
+								sevCol, sevBg, sevLabel = p.Danger, p.DangerSoft, "错误"
+							case "warning":
+								sevCol, sevBg, sevLabel = p.Warn, p.WarnSoft, "警告"
+							}
+							ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(9).Background(p.Surface2).Border(1, p.Border).Children(func() {
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									badge(c, p, sevLabel, sevCol, sevBg)
+									loc := fmt.Sprintf("%s:%d", d.File, d.Line)
+									if d.Column > 0 {
+										loc += fmt.Sprintf(":%d", d.Column)
+									}
+									ui.Text(c, loc).FontSize(11).TextColor(p.Text2).SingleLine().Selectable()
+									ui.Box(c).Grow(1)
+									ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(9.5).TextColor(p.Text4).SingleLine()
+								})
+								ui.Text(c, d.Message).FontSize(11.6).TextColor(p.Text).Wrap().Selectable()
+								if d.Mapped {
+									ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+										target := "对应积木：" + d.BlockLabel
+										if d.RoutineName != "" {
+											target += " · 子程序：" + d.RoutineName
+										}
+										ui.Text(c, target).FontSize(10.6).TextColor(p.Accent).SingleLine().Grow(1)
+										jump := ui.PrimaryButton(c, "定位到积木").Padding(3, 10).Radius(6).FontSize(10.6).Cursor(ui.CursorPointer)
+										if jump.Clicked() {
+											a.jumpToBlock(d)
+										}
+									})
+								} else {
+									ui.Text(c, "未映射到积木：位于业务代码区、全局原生代码或头文件中的错误，请打开对应源码区域修改。").FontSize(10.2).TextColor(p.Text3).Wrap()
+								}
+							})
+						}
+					} else if res.OK {
+						ui.Column(c).FillWidth().Padding(14).Gap(4).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							ui.Text(c, "没有错误或警告。生成代码可直接用于导出 Keil / CMake / Makefile 工程。").FontSize(11.5).TextColor(p.Text2).Wrap()
+						})
+					}
+
+					if strings.TrimSpace(res.Output) != "" {
+						label := "查看完整编译器输出 ▾"
+						if a.compileShowOutput {
+							label = "收起完整编译器输出 ▴"
+						}
+						toggle := ui.Button(c, label).Padding(4, 10).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+						if toggle.Clicked() {
+							a.compileShowOutput = !a.compileShowOutput
+						}
+						if a.compileShowOutput {
+							ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(8).Background(p.CodeBg).Border(1, p.Border).Children(func() {
+								ui.Text(c, res.Output).Font(monoFont).FontSize(10.2).TextColor(p.Text2).Wrap().Selectable()
+							})
+						}
+					}
+					if strings.TrimSpace(res.Command) != "" {
+						ui.Text(c, "命令："+res.Command).FontSize(9.6).TextColor(p.Text4).Wrap().Selectable()
+					}
+				})
+			})
+			dialogFooterRow(c, p, func() {
+				ui.Text(c, "映射标记仅用于定位，不会出现在导出代码中；临时编译目录检查完会自动删除。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
+				ui.Button(c, "关闭").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).OnClick(func() { a.compileOpen = false })
+			})
+		})
+	})
+}

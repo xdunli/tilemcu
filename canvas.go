@@ -254,6 +254,7 @@ func (a *App) drawCanvas(p *ui.Painter, r ui.Rect, pal palette) {
 	if r.W != a.canvasW || r.H != a.canvasH {
 		a.canvasW, a.canvasH = r.W, r.H
 	}
+	a.canvasWinX, a.canvasWinY = r.X, r.Y
 	if a.pendingFit {
 		a.computeFit(r.W, r.H)
 	}
@@ -307,6 +308,15 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		x1, y1 := a.worldToScreen(fx, fy)
 		x2, y2 := a.worldToScreen(tx, ty)
 		c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, x2, y2)
+		// Virtual canvas: skip edges whose Bezier bounding box is completely
+		// outside the viewport.
+		minX := min(x1, x2, c1x, c2x)
+		maxX := max(x1, x2, c1x, c2x)
+		minY := min(y1, y2, c1y, c2y)
+		maxY := max(y1, y2, c1y, c2y)
+		if maxX < -40 || minX > w+40 || maxY < -40 || minY > h+40 {
+			continue
+		}
 		col := pal.Edge
 		w := float32(2.2) * z
 		if w < 1.4 {
@@ -657,6 +667,29 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		}
 		additive := ev.Mods&(ui.Ctrl|ui.Shift) != 0
 		if b := a.hitBlockAt(route, wx, wy); b != nil {
+			if ev.Clicks >= 2 && b.Type == "call.routine" {
+				target := strings.TrimSpace(b.Params["routine"])
+				if target == "" {
+					a.status = "这个调用块还没有选择目标子程序"
+					return true
+				}
+				tr := a.proj.RoutineByID(target)
+				if tr == nil {
+					a.status = "目标子程序已不存在"
+					return true
+				}
+				// Cancel any drag started by the first click of the double-click.
+				a.dragBlockID = ""
+				a.dragOrigins = nil
+				a.dragUndo = nil
+				a.dragMoved = false
+				a.linkFromID = ""
+				a.linkFromPort = ""
+				a.selectRoutine(target)
+				a.centerTab = 0
+				a.status = "已展开子程序画布：" + tr.Name
+				return true
+			}
 			if additive {
 				a.toggleBlockSelection(b.ID)
 				if a.isBlockSelected(b.ID) {

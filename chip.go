@@ -190,6 +190,46 @@ func buildChips() []*ChipSpec {
 		UART: []string{"USART1", "USART2", "USART3", "UART4", "UART5", "USART6"}, I2C: []string{"I2C1", "I2C2", "I2C3", "I2C4"}, SPI: []string{"SPI1", "SPI2", "SPI3", "SPI4", "SPI5"}, Timers: []string{"TIM1", "TIM2", "TIM3", "TIM4", "TIM5", "TIM6", "TIM7", "TIM8"}, ADC: []string{"ADC1", "ADC2", "ADC3"}, Note: "550MHz Cortex-M7 高性能", HasPWM: true, HasEXTI: true,
 	})
 
+	// GigaDevice GD32: pin-compatible with STM32F1/F3/F4 but faster core clock.
+	add(&ChipSpec{
+		Name: "GD32F103C8T6", Vendor: "GigaDevice", Core: "ARM Cortex-M3", Family: "GD32F1",
+		Package: "LQFP48", FlashKB: 64, RAMKB: 20,
+		Pins: joinPins(rangePort("PA", 0, 15), rangePort("PB", 0, 15), rangePort("PC", 13, 15), rangePort("PD", 0, 1), []string{"PF0", "PF1"}),
+		UART: []string{"USART0", "USART1", "USART2", "UART3", "UART4"}, I2C: []string{"I2C0", "I2C1"}, SPI: []string{"SPI0", "SPI1", "SPI2"},
+		Timers: []string{"TIMER0", "TIMER1", "TIMER2", "TIMER3"}, ADC: []string{"ADC0", "ADC1"},
+		Note: "108MHz Cortex-M3，STM32F103 国产兼容替代", HasPWM: true, HasEXTI: true, Popular: true,
+	})
+	add(&ChipSpec{
+		Name: "GD32F103RCT6", Vendor: "GigaDevice", Core: "ARM Cortex-M3", Family: "GD32F1",
+		Package: "LQFP64", FlashKB: 256, RAMKB: 48,
+		Pins: joinPins(rangePort("PA", 0, 15), rangePort("PB", 0, 15), rangePort("PC", 0, 15), rangePort("PD", 0, 2)),
+		UART: []string{"USART0", "USART1", "USART2", "UART3", "UART4"}, I2C: []string{"I2C0", "I2C1"}, SPI: []string{"SPI0", "SPI1", "SPI2"},
+		Timers: []string{"TIMER0", "TIMER1", "TIMER2", "TIMER3", "TIMER4", "TIMER5", "TIMER6"}, ADC: []string{"ADC0", "ADC1"},
+		Note: "108MHz Cortex-M3，256KB Flash 大容量版本", HasPWM: true, HasEXTI: true,
+	})
+	add(&ChipSpec{
+		Name: "GD32F303CCT6", Vendor: "GigaDevice", Core: "ARM Cortex-M4F", Family: "GD32F3",
+		Package: "LQFP48", FlashKB: 256, RAMKB: 48,
+		Pins: joinPins(rangePort("PA", 0, 15), rangePort("PB", 0, 15), rangePort("PC", 13, 15), rangePort("PD", 0, 2), []string{"PF0", "PF1"}),
+		UART: []string{"USART0", "USART1", "USART2", "UART3", "UART4"}, I2C: []string{"I2C0", "I2C1"}, SPI: []string{"SPI0", "SPI1", "SPI2"},
+		Timers: []string{"TIMER0", "TIMER1", "TIMER2", "TIMER3", "TIMER4"}, ADC: []string{"ADC0", "ADC1"},
+		Note: "120MHz Cortex-M4F，带 FPU 的 GD32 主流型号", HasPWM: true, HasEXTI: true,
+	})
+	add(&ChipSpec{
+		Name: "GD32F407VET6", Vendor: "GigaDevice", Core: "ARM Cortex-M4F", Family: "GD32F4",
+		Package: "LQFP100", FlashKB: 512, RAMKB: 192,
+		Pins: joinPins(rangePort("PA", 0, 15), rangePort("PB", 0, 15), rangePort("PC", 0, 15), rangePort("PD", 0, 15), rangePort("PE", 0, 15), []string{"PH0", "PH1"}),
+		UART: []string{"USART0", "USART1", "USART2", "UART3", "UART4", "USART5"}, I2C: []string{"I2C0", "I2C1", "I2C2"},
+		SPI: []string{"SPI0", "SPI1", "SPI2", "SPI3", "SPI4"}, Timers: []string{"TIMER0", "TIMER1", "TIMER2", "TIMER3", "TIMER4", "TIMER5", "TIMER6", "TIMER7"},
+		ADC: []string{"ADC0", "ADC1", "ADC2"}, Note: "200MHz Cortex-M4F 高性能，兼容 STM32F407 引脚", HasPWM: true, HasEXTI: true,
+	})
+
+	add(&ChipSpec{
+		Name: "ESP32", Vendor: "Espressif", Core: "Xtensa LX6 双核", Family: "ESP32", Package: "QFN48", FlashKB: 4096, RAMKB: 520,
+		Pins: joinPins(rangePort("GPIO", 0, 23), rangePort("GPIO", 25, 27), rangePort("GPIO", 32, 39)),
+		UART: []string{"UART0", "UART1", "UART2"}, I2C: []string{"I2C0", "I2C1"}, SPI: []string{"SPI2", "SPI3"}, Timers: []string{"TIMG0", "TIMG1"}, ADC: []string{"ADC1", "ADC2"},
+		Note: "经典 Wi-Fi + BT4.2 双核 MCU（ESP32-WROOM-32 等模组核心）", HasPWM: true, HasEXTI: true, Popular: true,
+	})
 	add(&ChipSpec{
 		Name: "ESP32-C3", Vendor: "Espressif", Core: "RISC-V 32-bit", Family: "ESP32", Package: "QFN32", FlashKB: 4096, RAMKB: 400,
 		Pins: joinPins(joinPins(rangePort("GPIO", 0, 10), rangePort("GPIO", 18, 21))),
@@ -471,7 +511,9 @@ func DetectChipFromText(text string) *ChipSpec {
 		"asr6601cbr", "asr6601cb", "asr6601ser", "asr6601se", "asr6601", "asr6501", "asr6502",
 		"stm32h723", "stm32l412", "stm32g030c8", "stm32g030f6", "stm32f030c8", "stm32f030f4",
 		"stm32f407", "stm32f103", "py32f030",
+		"gd32f303", "gd32f407", "gd32f103c8", "gd32f103rc", "gd32f103",
 		"esp32-s3", "esp32s3", "esp32-c6", "esp32c6", "esp32-c3", "esp32c3", "esp32-c2", "esp32c2", "esp32-s2", "esp32s2", "esp8266",
+		"esp32-wroom", "esp32dev", "esp32",
 		"stc32g12k128", "stc32", "stc8051u", "stc8",
 	}
 	for _, key := range candidates {
@@ -480,6 +522,13 @@ func DetectChipFromText(text string) *ChipSpec {
 		}
 		for _, c := range chipDB {
 			nameLow := strings.ToLower(c.Name)
+			if key == "esp32" {
+				// Classic ESP32 must not shadow the more specific C3/C6/S3/S2 keys.
+				if nameLow == "esp32" {
+					return c
+				}
+				continue
+			}
 			if nameLow == key || strings.HasPrefix(nameLow, key) {
 				return c
 			}

@@ -206,6 +206,20 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 		return nil
 	})
 
+	keilCfg := ParseKeilProjectConfig(importedFiles)
+	cmakeCfg := CMakeConfig{}
+	if !keilCfg.Found {
+		cmakeCfg = ParseCMakeProjectConfig(importedFiles)
+	}
+	if keilCfg.Found && keilCfg.Device != "" {
+		if c := KeilDeviceToChip(keilCfg.Device); c != nil {
+			chip = c
+		}
+	} else if cmakeCfg.Found && cmakeCfg.ChipHint != "" {
+		if c := DetectChipFromText(cmakeCfg.ChipHint); c != nil {
+			chip = c
+		}
+	}
 	if chip == nil {
 		chip = ChipByName(DefaultChipName)
 		report.Notes = append(report.Notes, "未在工程中识别到明确芯片型号，默认使用 "+DefaultChipName+"（可在顶部随时切换）")
@@ -229,6 +243,24 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	mainFound, subCount := buildRoutinesFromFuncs(proj, funcs, report)
 	if !mainFound {
 		report.Notes = append(report.Notes, "未识别到 main() 函数，已创建空白主程序画布，所有源码与函数均已保留")
+	}
+	if keilCfg.Found {
+		ApplyKeilConfigToProject(proj, keilCfg)
+		msg := "已读取 Keil 工程配置：" + keilCfg.File
+		if keilCfg.TargetName != "" {
+			msg += "（Target " + keilCfg.TargetName + "）"
+		}
+		msg += " · 芯片 " + proj.Chip + " · 编译器 " + proj.Settings.Toolchain + " · " + proj.Settings.OptLevel + " · " + strings.ToUpper(proj.Settings.CStandard)
+		msg += " · 宏定义 " + itoa(len(proj.Settings.Defines)) + " 个 · 头文件路径 " + itoa(len(proj.Settings.IncludePaths)) + " 个"
+		if keilCfg.ScatterFile != "" {
+			msg += " · 分散加载 " + keilCfg.ScatterFile
+		}
+		proj.ImportNotes = append(proj.ImportNotes, msg)
+	} else if cmakeCfg.Found {
+		ApplyCMakeConfigToProject(proj, cmakeCfg)
+		msg := "已读取 CMake 工程配置：" + cmakeCfg.File + " · 工具链 " + proj.Settings.Toolchain + " · " + proj.Settings.OptLevel + " · " + strings.ToUpper(proj.Settings.CStandard)
+		msg += " · 宏定义 " + itoa(len(proj.Settings.Defines)) + " 个 · 头文件路径 " + itoa(len(proj.Settings.IncludePaths)) + " 个"
+		proj.ImportNotes = append(proj.ImportNotes, msg)
 	}
 
 	proj.BusinessCode = "/* 导入工程保留的业务代码区域：可继续在此编写全局变量、辅助函数等文件作用域代码。 */\n"

@@ -33,17 +33,28 @@ func (a *App) view(c *ui.Context) {
 	} else if c.Shortcut(ui.Cmd, ui.KeyZ) {
 		a.undoAction()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen && !a.settingsOpen {
+	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.anyModalOpen() {
 		a.startImport()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.dialogBusy && !a.aiOpen && !a.sourceOpen && !a.guideOpen && !a.pinoutOpen && !a.settingsOpen {
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) && !a.anyModalOpen() {
+		a.startOpenProject()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.anyModalOpen() {
 		a.startExport()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.aiOpen && !a.guideOpen && !a.pinoutOpen && !a.sourceOpen && !a.settingsOpen {
+	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.anyModalOpen() {
 		a.openAIModal()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyS) && a.sourceOpen && !a.sourceReadOnly {
-		a.saveSourceFile()
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyS) && !a.anyModalOpen() {
+		a.startSaveProject(true)
+	} else if c.Shortcut(ui.Cmd, ui.KeyS) {
+		if a.sourceOpen {
+			if !a.sourceReadOnly {
+				a.saveSourceFile()
+			}
+		} else if !a.anyModalOpen() {
+			a.startSaveProject(false)
+		}
 	}
 
 	root := ui.Column(c).Fill().Background(p.Bg).Font(uiFont).FontSize(13).TextColor(p.Text)
@@ -82,6 +93,9 @@ func (a *App) view(c *ui.Context) {
 	a.sourceDialog(c, p)
 	a.guideDialog(c, p)
 	a.settingsDialog(c, p)
+	a.templateDialog(c, p)
+	a.versionDialog(c, p)
+	a.compileDialog(c, p)
 }
 
 // ---- Header ----
@@ -133,17 +147,18 @@ func (a *App) header(c *ui.Context, p palette) {
 			a.redoAction()
 		}
 
-		imp := ui.Button(c, "导入工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导入杂乱 C / Keil 工程或 TileMCU 工程（Ctrl+O）")
-		if imp.Clicked() && !a.dialogBusy {
-			a.startImport()
-		}
+		a.projectMenu(c)
 		impFile := ui.Button(c, "导入文件").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("文件级导入：选择单个 .c/.h 文件，解析为可视化块与原生 C 代码块")
 		if impFile.Clicked() && !a.dialogBusy {
 			a.startImportFile()
 		}
-		settingsBtn := ui.Button(c, "工程设置").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("统一工程模型设置：目标平台、工具链、优化等级、宏、头文件路径、链接脚本与启动文件")
+		settingsBtn := ui.Button(c, "工程设置").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("统一工程模型设置：芯片、目标平台、工具链、优化等级、宏、头文件路径、链接脚本与启动文件")
 		if settingsBtn.Clicked() {
 			a.openSettingsDialog()
+		}
+		compileBtn := ui.Button(c, "编译").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("调用本地 armclang / arm-none-eabi-gcc / gcc 做语法检查，并把错误定位到对应 Tile 块")
+		if compileBtn.Clicked() && !a.dialogBusy {
+			a.startCompile()
 		}
 		exp := ui.Button(c, "导出工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导出完整可编译 C 工程，保留原工程源码，并生成 Keil / CMake / Makefile 工程（Ctrl+E）")
 		if exp.Clicked() && !a.dialogBusy {
@@ -311,8 +326,11 @@ func (a *App) paletteItem(c *ui.Context, p palette, kind, presetModule, label, s
 	if item.Hovered() {
 		item = item.Background(p.Hover)
 	}
+	// Capture the palette row origin while the element is alive this pass; input
+	// callbacks run after the build and must not touch expired Elements.
+	bx, by := item.LocalToWindow(0, 0)
 	item = item.HandleInput(func(ev ui.InputEvent) bool {
-		return a.paletteInput(item, kindL, modL, labelL, catL, ev)
+		return a.paletteInput(bx, by, kindL, modL, labelL, catL, ev)
 	})
 	item.Children(func() {
 		ui.Box(c).Width(3).Height(26).Radius(2).Background(categoryColor(catL, p)).Shrink(0)
@@ -338,9 +356,52 @@ func (a *App) routinesTab(c *ui.Context, p palette) {
 			a.addRoutineAction()
 		}
 	})
+	// Collect source files referenced by routines for per-file paging.
+	fileSet := map[string]bool{}
+	files := []string{}
+	for _, r := range a.proj.Routines {
+		if r.SourceRef == "" {
+			continue
+		}
+		f := strings.Split(r.SourceRef, ":")[0]
+		if f != "" && !fileSet[f] {
+			fileSet[f] = true
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	const allFilesLabel = "全部文件"
+	if len(files) > 0 {
+		if a.routineFileFilter == "" || (a.routineFileFilter != allFilesLabel && !fileSet[a.routineFileFilter]) {
+			a.routineFileFilter = allFilesLabel
+		}
+		opts := append([]string{allFilesLabel}, files...)
+		ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Select(c, &a.routineFileFilter, opts).Grow(1).FontSize(11).Label("按源码文件分页")
+		})
+	} else if a.routineFileFilter != "" {
+		a.routineFileFilter = ""
+	}
+	shown := 0
+	for _, r := range a.proj.Routines {
+		if len(files) > 0 && a.routineFileFilter != allFilesLabel && a.routineFileFilter != "" {
+			if strings.Split(r.SourceRef, ":")[0] != a.routineFileFilter {
+				continue
+			}
+		}
+		shown++
+	}
+	if len(files) > 0 {
+		ui.Text(c, fmt.Sprintf("当前文件 %d / %d 个子程序画布", shown, len(a.proj.Routines))).FontSize(10.5).TextColor(p.Text3).Shrink(0).SingleLine()
+	}
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Gap(5).Padding(0, 2, 10, 2).Children(func() {
 			for _, r := range a.proj.Routines {
+				if len(files) > 0 && a.routineFileFilter != allFilesLabel && a.routineFileFilter != "" {
+					if strings.Split(r.SourceRef, ":")[0] != a.routineFileFilter {
+						continue
+					}
+				}
 				routine := r
 				selected := routine.ID == a.curRoutineID
 				row := ui.Row(c).FillWidth().Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -577,7 +638,6 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 func (a *App) canvasView(c *ui.Context, p palette) {
 	ui.Column(c).Grow(1).FillWidth().Background(p.CanvasBg).Children(func() {
 		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip()
-		a.canvasEl = canvas
 		canvas = canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
 			a.drawCanvas(pt, r, p)
 		}).HandleInput(func(ev ui.InputEvent) bool {
@@ -619,7 +679,6 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 				a.openPinout("")
 			}
 		})
-		a.canvasEl = canvas
 	})
 }
 

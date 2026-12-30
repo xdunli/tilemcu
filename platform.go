@@ -124,8 +124,8 @@ func keilDeviceName(chip *ChipSpec) string {
 	}
 	n := chip.Name
 	upper := strings.ToUpper(n)
-	if strings.HasPrefix(upper, "STM32") && len(n) > 9 {
-		// STM32F103C8T6 -> STM32F103C8 (drop package suffix)
+	if (strings.HasPrefix(upper, "STM32") || strings.HasPrefix(upper, "GD32")) && len(n) > 9 {
+		// STM32F103C8T6 / GD32F103C8T6 -> drop package suffix (-T6)
 		return n[:len(n)-2]
 	}
 	return n
@@ -139,6 +139,8 @@ func keilVendor(chip *ChipSpec) string {
 	switch {
 	case strings.Contains(v, "st"), strings.Contains(strings.ToLower(chip.Name), "stm32"):
 		return "STMicroelectronics"
+	case strings.Contains(v, "gigadevice"), strings.Contains(strings.ToLower(chip.Name), "gd32"):
+		return "GigaDevice"
 	case strings.Contains(v, "espressif"), strings.Contains(strings.ToLower(chip.Name), "esp"):
 		return "Espressif Systems"
 	case strings.Contains(v, "asr"), strings.Contains(strings.ToLower(chip.Name), "asr"):

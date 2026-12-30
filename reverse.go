@@ -424,7 +424,196 @@ func (p *revParser) parseOne(c *revCursor) revChain {
 		}
 		return p.consumeRaw(c)
 	}
+	if ch == 'G' {
+		if chn, ok := p.parseHALGpioInit(c); ok {
+			return chn
+		}
+	}
 	return p.consumeRaw(c)
+}
+
+// parseHALGpioInit recognizes the standard CubeMX HAL GPIO initialization
+// sequence:
+//
+//	GPIO_InitTypeDef GPIO_InitStruct = {0};
+//	GPIO_InitStruct.Pin = GPIO_PIN_5;
+//	GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+//	GPIO_InitStruct.Pull = GPIO_NOPULL;
+//	GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+//	HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+//
+// Only exact single-pin sequences are converted; anything ambiguous falls back
+// to verbatim native code. The cursor is advanced only on success.
+func (p *revParser) parseHALGpioInit(c *revCursor) (revChain, bool) {
+	tmp := &revCursor{src: c.src, pos: c.pos, end: c.end}
+	structName := ""
+	fields := map[string]string{}
+	sawDecl := false
+	sawStmt := false
+	for {
+		skipRevWS(tmp)
+		if tmp.pos >= tmp.end {
+			return revChain{}, false
+		}
+		start := tmp.pos
+		end := scanStatementEnd(tmp.src, start, tmp.end)
+		if end <= start || end > tmp.end || tmp.src[end-1] != ';' {
+			return revChain{}, false
+		}
+		stmt := strings.TrimSpace(tmp.src[start:end])
+		if name, args, ok := parseSimpleCallStatement(stmt); ok {
+			if name != "HAL_GPIO_Init" || len(args) != 2 || len(fields) == 0 || structName == "" || !sawStmt {
+				return revChain{}, false
+			}
+			ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(args[1]), "&"))
+			if ref != structName {
+				return revChain{}, false
+			}
+			pin, okPin := halGpioPinName(args[0], fields["Pin"])
+			mode, okMode := halGpioMode(fields["Mode"], fields["Pull"])
+			if !okPin || !okMode {
+				return revChain{}, false
+			}
+			// Require a recognized Pin + Mode assignment; Pull/Speed optional.
+			if _, ok := fields["Pin"]; !ok {
+				return revChain{}, false
+			}
+			if _, ok := fields["Mode"]; !ok {
+				return revChain{}, false
+			}
+			tmp.pos = end
+			c.pos = tmp.pos
+			b := p.newBlock("gpio.init", map[string]string{"pin": pin, "mode": mode})
+			p.stats.Matched++
+			return revChain{entry: b.ID, tail: b.ID, tailPort: "out"}, true
+		}
+		// Optional declaration "GPIO_InitTypeDef GPIO_InitStruct = {0};"
+		if !sawStmt && !sawDecl && strings.HasPrefix(stmt, "GPIO_InitTypeDef") && strings.Contains(stmt, "=") {
+			sawDecl = true
+			tmp.pos = end
+			continue
+		}
+		if strings.HasPrefix(stmt, "GPIO_InitTypeDef") {
+			return revChain{}, false
+		}
+		// Assignment "GPIO_InitStruct.<Field> = <expr>;"
+		assign := strings.TrimSuffix(stmt, ";")
+		eq := strings.IndexByte(assign, '=')
+		if eq <= 0 {
+			return revChain{}, false
+		}
+		lhs := strings.TrimSpace(assign[:eq])
+		rhs := strings.TrimSpace(assign[eq+1:])
+		if strings.ContainsAny(rhs, "=") && strings.Contains(rhs, "==") {
+			return revChain{}, false
+		}
+		dot := strings.IndexByte(lhs, '.')
+		if dot <= 0 || strings.Contains(lhs[dot+1:], ".") {
+			return revChain{}, false
+		}
+		id := strings.TrimSpace(lhs[:dot])
+		field := strings.TrimSpace(lhs[dot+1:])
+		if !isCIdentifier(id) || !isCIdentifier(field) {
+			return revChain{}, false
+		}
+		switch field {
+		case "Pin", "Mode", "Pull", "Speed":
+		default:
+			return revChain{}, false
+		}
+		if _, dup := fields[field]; dup {
+			return revChain{}, false
+		}
+		if structName == "" {
+			structName = id
+		} else if structName != id {
+			return revChain{}, false
+		}
+		if rhs == "" {
+			return revChain{}, false
+		}
+		fields[field] = rhs
+		sawStmt = true
+		tmp.pos = end
+	}
+}
+
+func halGpioPinName(portExpr, pinExpr string) (string, bool) {
+	port := strings.ToUpper(strings.TrimSpace(portExpr))
+	if len(port) != 5 || !strings.HasPrefix(port, "GPIO") {
+		return "", false
+	}
+	letter := port[4]
+	if letter < 'A' || letter > 'K' {
+		return "", false
+	}
+	pinExpr = strings.TrimSpace(pinExpr)
+	for strings.HasPrefix(pinExpr, "(") && strings.HasSuffix(pinExpr, ")") {
+		end, ok := scanBalanced(pinExpr, 0, len(pinExpr), '(', ')')
+		if !ok || end != len(pinExpr) {
+			break
+		}
+		pinExpr = strings.TrimSpace(pinExpr[1 : len(pinExpr)-1])
+	}
+	// Also tolerate a single cast like ((uint16_t)GPIO_PIN_5).
+	if strings.HasPrefix(pinExpr, "(") {
+		end, ok := scanBalanced(pinExpr, 0, len(pinExpr), '(', ')')
+		if ok && end < len(pinExpr) {
+			inner := strings.TrimSpace(pinExpr[1 : end-1])
+			if inner != "" && !strings.ContainsAny(inner, "|&") {
+				pinExpr = strings.TrimSpace(pinExpr[end:])
+			}
+		}
+	}
+	if !strings.HasPrefix(pinExpr, "GPIO_PIN_") {
+		return "", false
+	}
+	numStr := strings.TrimPrefix(pinExpr, "GPIO_PIN_")
+	if numStr == "" || strings.ContainsAny(numStr, " \t|&()") {
+		return "", false
+	}
+	n, ok := parseCIntLiteral(numStr)
+	if !ok || n < 0 || n > 15 {
+		return "", false
+	}
+	return "P" + string(letter) + strconv.Itoa(n), true
+}
+
+func halGpioMode(modeExpr, pullExpr string) (string, bool) {
+	mode := strings.TrimSpace(modeExpr)
+	pull := strings.TrimSpace(pullExpr)
+	for strings.HasPrefix(mode, "(") && strings.HasSuffix(mode, ")") {
+		end, ok := scanBalanced(mode, 0, len(mode), '(', ')')
+		if !ok || end != len(mode) {
+			break
+		}
+		mode = strings.TrimSpace(mode[1 : len(mode)-1])
+	}
+	for strings.HasPrefix(pull, "(") && strings.HasSuffix(pull, ")") {
+		end, ok := scanBalanced(pull, 0, len(pull), '(', ')')
+		if !ok || end != len(pull) {
+			break
+		}
+		pull = strings.TrimSpace(pull[1 : len(pull)-1])
+	}
+	switch mode {
+	case "GPIO_MODE_OUTPUT_PP":
+		return "推挽输出", true
+	case "GPIO_MODE_OUTPUT_OD":
+		return "开漏输出", true
+	case "GPIO_MODE_ANALOG":
+		return "模拟输入", true
+	case "GPIO_MODE_INPUT":
+		switch pull {
+		case "GPIO_PULLUP":
+			return "上拉输入", true
+		case "GPIO_PULLDOWN":
+			return "下拉输入", true
+		case "", "GPIO_NOPULL":
+			return "浮空输入", true
+		}
+	}
+	return "", false
 }
 
 func (p *revParser) consumeRaw(c *revCursor) revChain {
@@ -530,6 +719,39 @@ func (p *revParser) classifyStatement(raw string) *Block {
 				})
 			}
 		}
+	case "HAL_GPIO_WritePin":
+		if len(args) == 3 {
+			pin, ok := halGpioPinName(args[0], args[1])
+			if ok {
+				level := ""
+				switch strings.TrimSpace(args[2]) {
+				case "GPIO_PIN_SET":
+					level = "高电平"
+				case "GPIO_PIN_RESET":
+					level = "低电平"
+				}
+				if level != "" {
+					return mk("gpio.write", map[string]string{"pin": pin, "level": level})
+				}
+			}
+		}
+	case "HAL_GPIO_TogglePin":
+		if len(args) == 2 {
+			if pin, ok := halGpioPinName(args[0], args[1]); ok {
+				return mk("gpio.toggle", map[string]string{"pin": pin})
+			}
+		}
+	case "HAL_UART_Transmit":
+		if len(args) == 4 {
+			if inst, ok0 := halUartInstance(args[0]); ok0 {
+				if data, ok1 := decodeCStringExpr(args[1]); ok1 {
+					n, ok2 := parseCIntLiteral(args[2])
+					if ok2 && n == len(data) && halUartTimeoutExpr(args[3]) {
+						return mk("uart.send", map[string]string{"instance": inst, "data": data})
+					}
+				}
+			}
+		}
 	}
 	if len(args) == 0 {
 		if id, ok := p.known[name]; ok && id != "" {
@@ -537,6 +759,129 @@ func (p *revParser) classifyStatement(raw string) *Block {
 		}
 	}
 	return nil
+}
+
+// halUartInstance maps "&huart1" / "(UART_HandleTypeDef *)&huart1" to USART1.
+func halUartInstance(arg string) (string, bool) {
+	s := strings.TrimSpace(arg)
+	s = strings.TrimPrefix(s, "&")
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "(") {
+		end, ok := scanBalanced(s, 0, len(s), '(', ')')
+		if ok && end < len(s) {
+			s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s[end:]), "&"))
+		}
+	}
+	low := strings.ToLower(s)
+	if !strings.HasPrefix(low, "huart") {
+		return "", false
+	}
+	num := strings.TrimPrefix(low, "huart")
+	if num == "" {
+		return "", false
+	}
+	for _, c := range num {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return "USART" + num, true
+}
+
+func halUartTimeoutExpr(arg string) bool {
+	s := strings.TrimSpace(arg)
+	if _, ok := parseCIntLiteral(s); ok {
+		return true
+	}
+	switch s {
+	case "HAL_MAX_DELAY", "0xFFFFFFFF", "0xffffffff", "UINT32_MAX":
+		return true
+	}
+	return false
+}
+
+// decodeCStringExpr decodes a C string expression with optional casts, e.g.
+// "(uint8_t *)\"hello\"" or "(const uint8_t *)\"a\" \"b\"".
+func decodeCStringExpr(expr string) (string, bool) {
+	s := strings.TrimSpace(expr)
+	for {
+		// Strip enclosing parentheses only if the whole expression is wrapped.
+		if strings.HasPrefix(s, "(") {
+			end, ok := scanBalanced(s, 0, len(s), '(', ')')
+			if ok && end == len(s) {
+				s = strings.TrimSpace(s[1 : len(s)-1])
+				continue
+			}
+			// Strip a leading C cast "(uint8_t *)" or "(const char*)".
+			if ok && end < len(s) {
+				inner := s[1 : end-1]
+				if looksLikeCTypeCast(inner) {
+					s = strings.TrimSpace(s[end:])
+					continue
+				}
+			}
+		}
+		break
+	}
+	if !strings.HasPrefix(s, `"`) {
+		return "", false
+	}
+	out := strings.Builder{}
+	for {
+		s = strings.TrimSpace(s)
+		if !strings.HasPrefix(s, `"`) {
+			break
+		}
+		// Find closing quote respecting backslash escapes.
+		i := 1
+		for i < len(s) {
+			if s[i] == '\\' {
+				i += 2
+				continue
+			}
+			if s[i] == '"' {
+				break
+			}
+			i++
+		}
+		if i >= len(s) || s[i] != '"' {
+			return "", false
+		}
+		part, ok := decodeCStringLiteral(s[:i+1])
+		if !ok {
+			return "", false
+		}
+		out.WriteString(part)
+		s = s[i+1:]
+	}
+	if strings.TrimSpace(s) != "" {
+		return "", false
+	}
+	return out.String(), true
+}
+
+func looksLikeCTypeCast(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	// Allow type keywords, identifiers, whitespace, stars.
+	hasStar := false
+	for _, r := range s {
+		switch {
+		case r == '*':
+			hasStar = true
+		case r == ' ' || r == '\t' || r == '_':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	if !hasStar {
+		return false
+	}
+	low := strings.ToLower(s)
+	return strings.Contains(low, "int") || strings.Contains(low, "char") || strings.Contains(low, "uint8") || strings.Contains(low, "const")
 }
 
 // parseSimpleCallStatement parses "name(args);" where the whole statement is

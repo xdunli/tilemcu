@@ -88,12 +88,30 @@ type App struct {
 	symDirty bool
 
 	settingsOpen      bool
+	settingsChip      string
 	settingsDraft     ProjectSettings
 	settingsDefines   string
 	settingsIncludes  string
 	settingsLinker    string
 	settingsStartup   string
 	settingsLibraries string
+
+	// Single-file project workspace state.
+	projectPath       string
+	lastProjectDir    string
+	templateOpen      bool
+	versionOpen       bool
+	versions          []ProjectVersion
+	versionRestoring  bool
+	routineFileFilter string
+
+	// Local compile check state.
+	compileOpen       bool
+	compileRunning    bool
+	compileResult     *CompileResult
+	compileCompiler   string
+	compileShowOutput bool
+	compileGen        int
 
 	themeDark        bool
 	leftTab          int
@@ -117,9 +135,10 @@ type App struct {
 	panX, panY float32
 	zoom       float32
 	pendingFit bool
-	canvasEl   ui.Element
 	canvasW    float32
 	canvasH    float32
+	canvasWinX float32
+	canvasWinY float32
 
 	dragBlockID string
 	dragOffsetX float32
@@ -182,14 +201,16 @@ type App struct {
 
 func newApp() *App {
 	a := &App{
-		proj:          NewDemoProject(),
-		curRoutineID:  "main",
-		themeDark:     true,
-		paramBufs:     map[string]*string{},
-		zoom:          1,
-		aiCfg:         LoadAIConfig(),
-		lastImportDir: defaultStartDir(),
-		lastExportDir: defaultExportDir(),
+		proj:            NewDemoProject(),
+		curRoutineID:    "main",
+		themeDark:       true,
+		paramBufs:       map[string]*string{},
+		zoom:            1,
+		aiCfg:           LoadAIConfig(),
+		lastImportDir:   defaultStartDir(),
+		lastExportDir:   defaultExportDir(),
+		lastProjectDir:  defaultStartDir(),
+		compileCompiler: "auto",
 	}
 	a.aiDraft = a.aiCfg
 	a.selectedBlockIDs = map[string]bool{}
@@ -1024,8 +1045,7 @@ func (a *App) optionList(pd ParamDef, chip *ChipSpec) []string {
 
 // ---- Palette drag / click handling ----
 
-func (a *App) paletteInput(el ui.Element, kind, presetModule, label, category string, ev ui.InputEvent) bool {
-	bx, by := el.LocalToWindow(0, 0)
+func (a *App) paletteInput(bx, by float32, kind, presetModule, label, category string, ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 {
@@ -1059,7 +1079,7 @@ func (a *App) paletteInput(el ui.Element, kind, presetModule, label, category st
 		if d.Moved {
 			// Check if dropped over the canvas.
 			if a.canvasW > 0 && a.canvasH > 0 {
-				cx, cy := a.canvasEl.LocalToWindow(0, 0)
+				cx, cy := a.canvasWinX, a.canvasWinY
 				lx, ly := d.WinX-cx, d.WinY-cy
 				if lx >= 0 && ly >= 0 && lx <= a.canvasW && ly <= a.canvasH {
 					wx := (lx - a.panX) / a.zoom
@@ -1132,6 +1152,7 @@ func (a *App) beginImport(chosen string) {
 			a.pushUndo()
 			a.symDirty = true
 			a.proj = proj
+			a.projectPath = ""
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
 			a.pendingFit = true

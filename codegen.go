@@ -14,6 +14,16 @@ type GeneratedFile struct {
 	Content string
 }
 
+// BlockSpan maps generated source lines back to the routine/block that produced
+// them. Compile diagnostics use these spans to point back at Tile blocks.
+type BlockSpan struct {
+	File      string
+	RoutineID string
+	BlockID   string
+	StartLine int
+	EndLine   int
+}
+
 // GeneratedProject is the complete set of files produced from a Project.
 type GeneratedProject struct {
 	Files     []GeneratedFile
@@ -22,10 +32,13 @@ type GeneratedProject struct {
 	Blocks    int
 	Variables []string
 	UsedMods  []string
+	Spans     []BlockSpan
 }
 
 type funcDef struct {
 	ID        string
+	RoutineID string
+	BlockID   string
 	Signature string
 	Proto     string
 	Body      string
@@ -83,14 +96,16 @@ func GenerateProject(p *Project) *GeneratedProject {
 	}
 	g.collect()
 	mainSrc := g.generate()
+	cleanMain, mainSpans := stripTileMarkers(mainSrc, "Core/Src/main.c")
+	cleanBlocks, blockSpans := stripTileMarkers(g.blocksSource(), "Core/Src/blocks.c")
 	files := g.files
 	files = append(files,
 		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: tileHalHeader},
 		GeneratedFile{Path: "Core/Inc/board_pins.h", Content: g.boardPinsHeader()},
 		GeneratedFile{Path: "Core/Inc/tile_app_config.h", Content: g.appConfigHeader()},
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
-		GeneratedFile{Path: "Core/Src/main.c", Content: mainSrc},
-		GeneratedFile{Path: "Core/Src/blocks.c", Content: g.blocksSource()},
+		GeneratedFile{Path: "Core/Src/main.c", Content: cleanMain},
+		GeneratedFile{Path: "Core/Src/blocks.c", Content: cleanBlocks},
 		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: tilePlatformSource},
 		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
@@ -111,6 +126,7 @@ func GenerateProject(p *Project) *GeneratedProject {
 		Routines:  len(proj.Routines),
 		Blocks:    proj.TotalBlocks(),
 		Variables: append([]string{}, g.vars...),
+		Spans:     append(mainSpans, blockSpans...),
 	}
 	for _, m := range ListModules() {
 		if g.usedModules[m.Name] {
@@ -126,6 +142,39 @@ func (g *genCtx) warn(msg string) {
 	}
 	g.warnSet[msg] = true
 	g.warnings = append(g.warnings, msg)
+}
+
+// stripTileMarkers removes hidden line markers emitted by emitChain and records
+// the generated line range that each routine/block owns.
+func stripTileMarkers(src, file string) (string, []BlockSpan) {
+	lines := strings.Split(src, "\n")
+	out := make([]string, 0, len(lines))
+	spans := []BlockSpan{}
+	cur := -1
+	outLine := 1 // 1-based line number in the stripped output
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "/*@tile:") && strings.HasSuffix(trimmed, "@*/") {
+			if cur >= 0 && outLine-1 >= spans[cur].StartLine {
+				spans[cur].EndLine = outLine - 1
+			}
+			cur = -1
+			inner := strings.TrimSuffix(strings.TrimPrefix(trimmed, "/*@tile:"), "@*/")
+			if parts := strings.SplitN(inner, ":", 2); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+				spans = append(spans, BlockSpan{
+					File: file, RoutineID: parts[0], BlockID: parts[1], StartLine: outLine,
+				})
+				cur = len(spans) - 1
+			}
+			continue
+		}
+		out = append(out, line)
+		outLine++
+	}
+	if cur >= 0 && outLine-1 >= spans[cur].StartLine {
+		spans[cur].EndLine = outLine - 1
+	}
+	return strings.Join(out, "\n"), spans
 }
 
 func (g *genCtx) addVar(raw string) string {
@@ -578,6 +627,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	g.reached[blockID] = true
 	pad := strings.Repeat("    ", indent)
 	var out strings.Builder
+	out.WriteString(pad + "/*@tile:" + r.ID + ":" + b.ID + "@*/\n")
 
 	switch b.Type {
 	case "flow.loop":
@@ -866,7 +916,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "code.function":
 		// Function bodies are emitted at file scope in blocks.c.
-		g.registerFunction(b)
+		g.registerFunction(r, b)
 	default:
 		g.warn("跳过未知块类型：" + b.Type)
 		out.WriteString(pad + "/* 未知块类型：" + b.Type + " */\n")
@@ -878,7 +928,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	return out.String()
 }
 
-func (g *genCtx) registerFunction(b *Block) {
+func (g *genCtx) registerFunction(r *Routine, b *Block) {
 	if g.funcEmitted[b.ID] {
 		return
 	}
@@ -890,8 +940,14 @@ func (g *genCtx) registerFunction(b *Block) {
 	if functionNameFromSignature(sig) == "" {
 		g.warn("函数定义块缺少合法函数名：" + b.Params["signature"])
 	}
+	rid := ""
+	if r != nil {
+		rid = r.ID
+	}
 	g.funcDefs = append(g.funcDefs, funcDef{
 		ID:        b.ID,
+		RoutineID: rid,
+		BlockID:   b.ID,
 		Signature: sig,
 		Proto:     sig + ";",
 		Body:      trimStatementCode(b.Params["code"]),
@@ -907,7 +963,7 @@ func (g *genCtx) emitRoutineBody(r *Routine) string {
 	roots := []*Block{}
 	for _, b := range r.Blocks {
 		if b.Type == "code.function" {
-			g.registerFunction(b)
+			g.registerFunction(r, b)
 			continue
 		}
 		if incoming[b.ID] == 0 {
@@ -1003,7 +1059,7 @@ func (g *genCtx) generate() string {
 	for _, r := range g.proj.Routines {
 		for _, b := range r.Blocks {
 			if b.Type == "code.function" {
-				g.registerFunction(b)
+				g.registerFunction(r, b)
 			}
 		}
 	}
@@ -1013,6 +1069,9 @@ func (g *genCtx) generate() string {
 	var funcDefs strings.Builder
 	for _, fd := range g.funcDefs {
 		funcProtos.WriteString(fd.Proto + "\n")
+		if fd.BlockID != "" {
+			funcDefs.WriteString("/*@tile:" + fd.RoutineID + ":" + fd.BlockID + "@*/\n")
+		}
 		funcDefs.WriteString("/* 导入函数")
 		if fd.Source != "" {
 			funcDefs.WriteString("，来源：" + strings.ReplaceAll(fd.Source, "*/", "* /"))

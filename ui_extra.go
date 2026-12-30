@@ -370,12 +370,17 @@ func (a *App) openSettingsDialog() {
 		a.proj.EnsureSettings()
 	}
 	a.settingsDraft = cloneProjectSettings(a.proj.Settings)
+	a.settingsChip = a.proj.Chip
 	a.fillSettingsFields()
 	a.settingsOpen = true
 }
 
 func (a *App) resetSettingsDraft() {
-	a.settingsDraft = DefaultProjectSettings(a.proj.Chip)
+	chip := a.settingsChip
+	if ChipByName(chip) == nil {
+		chip = a.proj.Chip
+	}
+	a.settingsDraft = DefaultProjectSettings(chip)
 	a.fillSettingsFields()
 }
 
@@ -387,12 +392,22 @@ func (a *App) applySettingsDraft() {
 	a.settingsDraft.StartupFile = strings.TrimSpace(a.settingsStartup)
 	s := cloneProjectSettings(a.settingsDraft)
 	p := a.proj
+	chipChanged := false
+	if ChipByName(a.settingsChip) != nil && a.settingsChip != p.Chip {
+		chipChanged = true
+	}
 	a.markEdit()
+	if chipChanged {
+		p.Chip = a.settingsChip
+		p.NormalizeForChip()
+		a.clearSelection()
+	}
 	p.Settings = s
 	p.NormalizeSettings()
 	a.settingsOpen = false
 	a.symDirty = true
-	a.status = fmt.Sprintf("工程设置已应用：平台=%s，编译器=%s，标准=%s，优化=%s", p.Settings.TargetPlatform, p.Settings.Toolchain, p.Settings.CStandard, p.Settings.OptLevel)
+	a.syncEditors()
+	a.status = fmt.Sprintf("工程设置已应用：芯片=%s，平台=%s，编译器=%s，标准=%s，优化=%s", p.Chip, p.Settings.TargetPlatform, p.Settings.Toolchain, p.Settings.CStandard, p.Settings.OptLevel)
 	a.toast("工程设置已应用，导出的 Keil / CMake / Makefile 工程会同步更新")
 }
 
@@ -452,6 +467,7 @@ func (a *App) beginImportFile(chosen string) {
 			}
 			a.pushUndo()
 			a.proj = proj
+			a.projectPath = ""
 			a.symDirty = true
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
@@ -550,15 +566,18 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 						})
 					}
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						selectCell("目标芯片 chip", "切换芯片后会按新芯片引脚表自动校正积木引脚", &a.settingsChip, ChipNames())
 						selectCell("目标平台 target", "all=全部 / keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
-						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc)", &a.settingsDraft.Toolchain, validToolchains)
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc)", &a.settingsDraft.Toolchain, validToolchains)
 						selectCell("C 标准", "c11 / c99 / gnu11", &a.settingsDraft.CStandard, validCStandards)
+					})
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						selectCell("优化等级", "-O0 调试 … -Os 体积优化", &a.settingsDraft.OptLevel, validOptLevels)
 						selectCell("浮点 ABI", "soft / softfp / hard", &a.settingsDraft.FloatABI, validFloatABIs)
 					})
-					ui.Text(c, "目标芯片："+a.proj.Chip+"（在顶部下拉框切换）。Cortex-M 芯片未填写启动文件/链接脚本时，导出会自动生成通用 startup 与 .ld/.sct 模板；自定义填写后则使用你的文件路径。").FontSize(10.8).TextColor(p.Text3).Wrap()
+					ui.Text(c, "时钟配置：在画布拖入「时钟树配置」积木块设置时钟源（HSI/HSE/PLL）与主频，生成到 main() 开头；也可以在「业务代码」或内联 C 代码块里调用自定义 SystemClock_Config。Cortex-M 芯片未填写启动文件/链接脚本时，导出会自动生成通用 startup 与 .ld/.sct 模板；自定义填写后则使用你的文件路径。").FontSize(10.8).TextColor(p.Text3).Wrap()
 					ui.Text(c, "宏定义（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
 					ui.TextInput(c, &a.settingsDefines).FillWidth().FontSize(12).Label("宏定义").Placeholder("TILEMCU_GENERATED, USE_HAL_DRIVER")
 					ui.Text(c, "头文件路径（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
