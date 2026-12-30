@@ -514,6 +514,7 @@ func ApplyKeilConfigToProject(p *Project, cfg KeilConfig) {
 	}
 	def := DefaultProjectSettings(p.Chip)
 	s := def
+	s.TargetPlatform = "keil"
 	if cfg.Toolchain != "" {
 		s.Toolchain = cfg.Toolchain
 	}
@@ -544,6 +545,7 @@ func ApplyCMakeConfigToProject(p *Project, cfg CMakeConfig) {
 		return
 	}
 	s := DefaultProjectSettings(p.Chip)
+	s.TargetPlatform = "cmake"
 	if cfg.Toolchain != "" {
 		s.Toolchain = cfg.Toolchain
 	}

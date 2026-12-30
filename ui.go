@@ -96,6 +96,7 @@ func (a *App) view(c *ui.Context) {
 	a.templateDialog(c, p)
 	a.versionDialog(c, p)
 	a.compileDialog(c, p)
+	a.exportDialog(c, p)
 }
 
 // ---- Header ----
@@ -160,9 +161,17 @@ func (a *App) header(c *ui.Context, p palette) {
 		if compileBtn.Clicked() && !a.dialogBusy {
 			a.startCompile()
 		}
-		exp := ui.Button(c, "导出工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("导出完整可编译 C 工程，保留原工程源码，并生成 Keil / CMake / Makefile 工程（Ctrl+E）")
+		expTip := "导出完整可编译 C 工程（Ctrl+E）；首次点击可选择目标平台与目录"
+		if strings.TrimSpace(a.proj.ExportDir) != "" {
+			expTip = "一键更新上次导出目录：" + a.proj.ExportDir + "（目标：" + ExportTargetLabel(EffectiveExportTarget(a.proj)) + "，Ctrl+E）。点击右侧 ▾ 可切换目标或目录"
+		}
+		exp := ui.Button(c, "导出工程").Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip(expTip)
 		if exp.Clicked() && !a.dialogBusy {
 			a.startExport()
+		}
+		expCfg := ui.Button(c, "▾").Padding(4, 6).Radius(7).FontSize(11).Cursor(ui.CursorPointer).Tooltip("导出设置：选择导出目标（Keil / CMake / 裸机 Makefile）与导出目录")
+		if expCfg.Clicked() && !a.dialogBusy {
+			a.openExportDialog()
 		}
 		aiBtn := ui.PrimaryButton(c, "AI 版图").Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
 		if aiBtn.Clicked() {

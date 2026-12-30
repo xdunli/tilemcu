@@ -408,7 +408,7 @@ func (a *App) applySettingsDraft() {
 	a.symDirty = true
 	a.syncEditors()
 	a.status = fmt.Sprintf("工程设置已应用：芯片=%s，平台=%s，编译器=%s，标准=%s，优化=%s", p.Chip, p.Settings.TargetPlatform, p.Settings.Toolchain, p.Settings.CStandard, p.Settings.OptLevel)
-	a.toast("工程设置已应用，导出的 Keil / CMake / Makefile 工程会同步更新")
+	a.toast("工程设置已应用，导出时将只生成当前目标平台工程")
 }
 
 // ---- Single-file import ----
@@ -468,6 +468,7 @@ func (a *App) beginImportFile(chosen string) {
 			a.pushUndo()
 			a.proj = proj
 			a.projectPath = ""
+			a.syncRememberedExportDir()
 			a.symDirty = true
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
@@ -551,7 +552,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 		modalCard(panel, p, 760, 700)
 		panel.Children(func() {
 			dialogHeader(c, p, "工程设置 · 统一工程模型",
-				"设置芯片、源文件之外的工程抽象层信息；导出时平台适配层会渲染成 Keil MDK（.uvprojx）、CMake 与裸机 Makefile 工程，并自动带编译器、宏、头文件路径、链接脚本与启动文件。",
+				"设置统一工程模型信息；导出时只生成当前选定的一个目标平台（Keil / CMake / 裸机 Makefile），并自动带编译器、宏、头文件路径、链接脚本与启动文件。",
 				func() { a.settingsOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
@@ -567,7 +568,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 					}
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						selectCell("目标芯片 chip", "切换芯片后会按新芯片引脚表自动校正积木引脚", &a.settingsChip, ChipNames())
-						selectCell("目标平台 target", "all=全部 / keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
+						selectCell("目标平台 target", "每次只导出所选的一个目标：keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc)", &a.settingsDraft.Toolchain, validToolchains)
@@ -596,9 +597,10 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 					ui.TextInput(c, &a.settingsLibraries).FillWidth().FontSize(12).Label("依赖库").Placeholder("cmsis")
 					ui.Column(c).FillWidth().Gap(4).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 						ui.Text(c, "平台适配输出说明").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
-						ui.Text(c, "• Keil MDK-ARM：生成 MDK-ARM/<工程名>.uvprojx，支持 armcc5 / armcc6（AC6）切换、优化等级、宏、IncludePath 与 ScatterFile。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• CMake：生成 CMakeLists.txt 与 cmake/arm-none-eabi-gcc.cmake、armclang.cmake、armcc5.cmake 工具链文件。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• 裸机 Makefile：生成 GNU Arm GCC Makefile，另带 host `make sim` 仿真目标，方便在 PC 验证逻辑。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• Keil MDK-ARM：生成 MDK-ARM/<工程名>.uvprojx、startup_armasm.s 与 .sct 分散加载文件，支持 armcc5 / armcc6（AC6）切换、优化等级、宏与 IncludePath。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• CMake：生成 CMakeLists.txt、cmake/ 工具链文件、startup_gnu.s 与 .ld 链接脚本。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• 裸机 Makefile：生成 GNU Arm GCC Makefile（含 host `make sim` 仿真目标）、startup_gnu.s 与 .ld 链接脚本。").FontSize(10.8).TextColor(p.Text2).Wrap()
+						ui.Text(c, "• 每次导出只输出当前目标对应的文件；在「导出设置」切换目标再次导出时，会自动清理上一次目标留在导出目录里的旧构建文件。").FontSize(10.8).TextColor(p.Text2).Wrap()
 						ui.Text(c, "• 同时导出 blocks_schema.json（全部积木定义）与 Core/Inc/tile_app_config.h（宏与头文件去重结果）。").FontSize(10.8).TextColor(p.Text2).Wrap()
 					})
 				})

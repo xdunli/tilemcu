@@ -25,15 +25,16 @@ TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.
 - **AI 描述生成版图**：中文描述需求，AI 返回积木 + 连线并自动排版到主画布，可 Ctrl+Z 撤销。弹窗内可自定义 API 地址（任意 OpenAI 兼容 `/v1/chat/completions`）、模型名称与 API Key，并保存为默认设置。请求会自动关闭推理模型的思考模式（兼容 DashScope 的 `enable_thinking` 与 vLLM 的 `chat_template_kwargs`），避免思考过程过长导致超时；不支持这些参数的服务会自动回退到标准请求体，请求超时放宽到 240 秒。
 - **引脚图弹窗**：左右布局小窗——左侧大图显示芯片全部引脚（未占用 / 已占用 / 冲突 / 系统晶振着色），右侧显示所选引脚说明、所有占用位置与冲突修复按钮；不跳出主界面。
 - **工程体检与冲突修复**：右侧面板列出引脚冲突、无效子程序调用、重复模块初始化，并给出可点击的一键修复（改到空闲引脚或删除冲突块），保留撤销记录。
-- **统一工程模型与多平台导出**：顶部「工程设置」弹窗集中配置工程名、芯片、目标平台（Keil MDK-ARM / CMake / 裸机 Makefile）、工具链（armcc5 / armcc6 / arm-none-eabi-gcc）、C 标准、优化等级、浮点 ABI、宏定义、头文件路径、链接脚本/分散加载文件、启动文件与依赖库。保存后立即影响代码生成与导出：
-  - Keil：生成 `MDK-ARM/<工程名>.uvprojx`（正确写入 armcc5/armcc6、优化等级、宏、包含路径、启动文件与分散加载文件）；
-  - CMake：生成 `CMakeLists.txt` 与交叉编译工具链文件（GNU / armclang / armcc5）；
-  - 裸机 Makefile：适配 GNU ARM GCC / armclang / armcc；
+- **统一工程模型与单目标导出**：顶部「工程设置」弹窗集中配置工程名、芯片、目标平台（Keil MDK-ARM / CMake / 裸机 Makefile）、工具链（armcc5 / armcc6 / arm-none-eabi-gcc）、C 标准、优化等级、浮点 ABI、宏定义、头文件路径、链接脚本/分散加载文件、启动文件与依赖库。**导出时只生成工程设置里选中的那一个目标平台**，不会把三套构建系统一股脑全写出来：
+  - Keil：只生成 `MDK-ARM/<工程名>.uvprojx`、启动文件 `Core/Startup/startup_armasm.s` 与分散加载文件 `Core/Linker/generated_flash.sct`；`.uvprojx` 写入完整片上内存布局（IROM/RAM）、`<umfTarg>0</umfTarg>` 与可用的两区域堆栈启动代码，Keil AC6 可直接 Build 出 `.axf`；
+  - CMake：只生成 `CMakeLists.txt`、`cmake/*.cmake`、`Core/Startup/startup_gnu.s` 与 `generated_flash.ld`；
+  - 裸机 Makefile：只生成 `Makefile`、`Core/Startup/startup_gnu.s` 与 `generated_flash.ld`；
+  - **导出目标与目录记忆**：顶部「导出工程」首次点击弹出导出设置（选择目标 + 导出目录）；导出成功后把目标目录与目标平台写回工程配置并记录到本机（`%APPDATA%\TileMCU\export_state.json`）。之后点击「导出工程」会直接按上次目录一键更新，不再弹窗；右侧 `▾` 或工程菜单可随时切换目标 / 目录。同一目录切换目标重新导出时，会自动清理上一次目标生成的过期构建文件，同时保留源码与导入的原工程文件。
   - 自动为 Cortex-M 生成启动文件（GNU `.s` / armasm `.s`）与链接脚本（`.ld` / `.sct`），芯片资源自动匹配。
 - **杂乱 Keil / C 工程导入导出**：
   - 工程级导入：任意杂乱工程文件夹，自动识别芯片与模块线索，保留原工程全部源码 / 工程文件，拆分 C 函数为子程序画布并逆向生成图形块，识别 `main()`；同时解析 `.uvprojx` 或 `CMakeLists.txt` 中的目标芯片、工具链（armcc5/armcc6/GNU）、优化等级、C 标准、宏定义、头文件路径与分散加载/链接脚本，自动填入「工程设置」；
   - 文件级导入：顶部「导入文件」选择任意单个 `.c/.h`，C 函数逆向解析为图形块 + 原生 C 兜底块，`ImportReport` 统计已识别块数与兜底块数；
-  - 导出：导入工程会保留全部原文件与原目录结构，并在 `TileMCU/` 子目录输出新生成的代码工程与 `project.tilemcu.json`；全新工程直接输出完整可编译 C 工程（`Core/`、`drivers/`、启动文件、链接脚本、`Makefile`、`CMakeLists.txt`、Keil 工程、`README.md`）。
+  - 导出：导入工程会保留全部原文件与原目录结构，并在 `TileMCU/` 子目录输出新生成的代码工程与 `project.tilemcu.json`；全新工程直接输出完整可编译 C 工程（`Core/`、`drivers/`、启动文件、链接脚本、`README.md`，以及当前所选目标平台对应的 Keil / CMake / Makefile 文件）。
 - **其他**：深浅主题切换、软件内上手指南、状态栏进度提示、文件拖入窗口直接导入文件夹。
 
 ## 构建与运行
@@ -94,12 +95,13 @@ tilemcu/
 ├─ compile_dialog.go # 「编译」弹窗：编译器选择、诊断卡片、一键定位到积木
 ├─ ui_workspace.go  # 工程菜单、模板弹窗、版本历史弹窗、打开/保存工程
 ├─ import.go        # 杂乱工程扫描、编码识别（UTF-8/GBK）、C 函数解析与子程序拆分、单文件导入
-├─ export.go        # 导出生成工程 + 原工程文件保留（按原编码写回）
+├─ export.go        # 单目标导出、导出清单与旧目标文件清理、原工程文件保留（按原编码写回）、导出目录记忆
+├─ export_ui.go     # 导出设置弹窗（目标卡片 / 目录选择）与一键更新导出逻辑
 ├─ ai.go            # AI 提示词、OpenAI 兼容请求、JSON 解析、积木类型归一化与别名
 ├─ theme.go         # 深色/浅色配色
 ├─ core_test.go     # 模块/芯片、demo gcc 编译、杂乱工程导入导出、AI 解析、冲突修复、撤销测试
-├─ architecture_test.go # 架构测试：逆向导入编译运行、兜底块、符号表、新积木、多平台导出、Keil XML
-├─ roadmap_test.go  # 路线图测试：工程文件/版本、8 模板编译、GD32/ESP32、Keil/CMake 配置、HAL 逆向、本地编译错误定位
+├─ architecture_test.go # 架构测试：逆向导入编译运行、兜底块、符号表、新积木、单目标导出、Keil XML 内存/scatter
+├─ roadmap_test.go  # 路线图测试：工程文件/版本、8 模板编译、GD32/ESP32、Keil/CMake 配置、HAL 逆向、导出切换清理、导出目录记忆、本地编译错误定位、Keil UV4 实机构建（已安装时）
 ├─ ai_live_test.go  # 可选的真实 AI 接口生成测试（TILEMCU_LIVE_AI=1）
 ├─ assets/          # 窗口图标
 └─ go.mod / go.sum / README.md
@@ -109,7 +111,8 @@ tilemcu/
 
 - 样例工程 `D:\Ai-Thinker-LoRa-Driver\Ra-01\STM32F103C8T6-PingPong` 导入后会保留 80 个原工程文件（`.c/.h/.s/.uvprojx/.uvoptx/.bat/.md` 等），识别 54 个函数 / 53 个子程序画布并自动识别为 STM32F103C8T6；`USER/main.c` 的 GBK 中文注释在软件内正常显示与编辑，导出时恢复 GBK 编码写回。
 - 导出导入工程时，原文件写到导出目录根下保持相对路径不变，新生成工程写到 `TileMCU/` 子目录；原始 `USER/main.c` 不会被覆盖，方便对比与继续在原 Keil 工程里编译。
-- 全新工程（未导入）导出的 `Core/`、`drivers/`、`Makefile` 可直接由 `gcc` 构建主机可执行文件用于验证逻辑；无线模块驱动头文件为可编译占位实现，面向真实硬件时替换为 `D:\Ai-Thinker-*-Driver` 对应模块目录中的官方驱动即可。
+- 全新工程（未导入）按目标平台只生成一套构建文件：选 Keil 时用 uVision 打开 `MDK-ARM/<工程名>.uvprojx` 直接 Build（已用本机 Keil AC6 V6.22 验证 0 error 产出 `.axf`）；选 CMake / Makefile 时生成对应 GNU 工具链文件，并可用 `gcc` 构建主机仿真可执行文件验证逻辑。无线模块驱动头文件为可编译占位实现，面向真实硬件时替换为 `D:\Ai-Thinker-*-Driver` 对应模块目录中的官方驱动即可。
+- 如果之前的工程已经导出过，软件会从 `.tilemcu` 的 `exportDir` 或 `%APPDATA%\TileMCU\export_state.json` 恢复上次导出目录；打开旧工程后直接点「导出工程」即可覆盖更新上次的导出，想换目录或换目标点导出按钮右侧 `▾`。
 
 ## 性能说明
 

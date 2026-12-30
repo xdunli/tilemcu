@@ -8,7 +8,7 @@ import (
 // how the unified project model is rendered by platform adapters (Keil MDK,
 // CMake, bare-metal Makefile).
 type ProjectSettings struct {
-	TargetPlatform string   `json:"targetPlatform"` // all, keil, cmake, makefile
+	TargetPlatform string   `json:"targetPlatform"` // keil, cmake, makefile (single active export target)
 	Toolchain      string   `json:"toolchain"`      // armcc6, armcc5, gnu
 	CStandard      string   `json:"cStandard"`      // c11, c99, gnu11
 	OptLevel       string   `json:"optLevel"`       // -O0, -O1, -O2, -O3, -Os
@@ -21,7 +21,7 @@ type ProjectSettings struct {
 }
 
 var (
-	validTargetPlatforms = []string{"all", "keil", "cmake", "makefile"}
+	validTargetPlatforms = []string{"keil", "cmake", "makefile"}
 	validToolchains      = []string{"armcc6", "armcc5", "gnu"}
 	validCStandards      = []string{"c11", "c99", "gnu11"}
 	validOptLevels       = []string{"-O0", "-O1", "-O2", "-O3", "-Os"}
@@ -39,7 +39,7 @@ func DefaultProjectSettings(chipName string) ProjectSettings {
 		libs = append(libs, "cmsis")
 	}
 	return ProjectSettings{
-		TargetPlatform: "all",
+		TargetPlatform: "keil",
 		Toolchain:      "armcc6",
 		CStandard:      "c11",
 		OptLevel:       "-O0",
@@ -97,7 +97,7 @@ func (p *Project) NormalizeSettings() {
 		return
 	}
 	s := &p.Settings
-	s.TargetPlatform = normalizeChoice(s.TargetPlatform, validTargetPlatforms, "all")
+	s.TargetPlatform = normalizeChoice(s.TargetPlatform, validTargetPlatforms, "keil")
 	s.Toolchain = normalizeChoice(s.Toolchain, validToolchains, "armcc6")
 	s.CStandard = normalizeChoice(s.CStandard, validCStandards, "c11")
 	s.OptLevel = normalizeChoice(s.OptLevel, validOptLevels, "-O0")
@@ -146,8 +146,13 @@ func joinListField(list []string) string {
 	return strings.Join(list, ", ")
 }
 
-// TargetEnabled reports whether a platform adapter should emit files.
+// TargetEnabled reports whether a platform adapter should emit files. Only one
+// target platform is active per project; legacy "all" values are normalized to
+// "keil" by NormalizeSettings so exports never dump every build system at once.
 func (p *Project) TargetEnabled(platform string) bool {
 	t := p.Settings.TargetPlatform
-	return t == "" || t == "all" || t == platform
+	if t == "" || t == "all" {
+		t = "keil"
+	}
+	return t == platform
 }

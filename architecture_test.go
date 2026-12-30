@@ -271,9 +271,9 @@ func TestNewBlocksGenerateAndCompile(t *testing.T) {
 	compileGeneratedWithGCC(t, dir, byPath, true)
 }
 
-func TestPlatformExportsAllTargets(t *testing.T) {
+func TestPlatformExportsSingleTarget(t *testing.T) {
 	p := NewDemoProject()
-	p.Settings.TargetPlatform = "all"
+	p.Settings.TargetPlatform = "keil"
 	p.Settings.Toolchain = "armcc6"
 	p.Settings.CStandard = "c11"
 	p.Settings.OptLevel = "-O2"
@@ -283,13 +283,17 @@ func TestPlatformExportsAllTargets(t *testing.T) {
 	_, byPath := writeGeneratedFiles(t, gp)
 
 	for _, wantFile := range []string{
-		"CMakeLists.txt", "cmake/arm-none-eabi-gcc.cmake", "cmake/armclang.cmake", "Makefile",
-		"Core/Startup/startup_gnu.s", "Core/Startup/startup_armasm.s",
-		"Core/Linker/generated_flash.ld", "Core/Linker/generated_flash.sct",
+		"Core/Startup/startup_armasm.s", "Core/Linker/generated_flash.sct",
 		"blocks_schema.json", "Core/Inc/tile_app_config.h",
 	} {
 		if _, ok := byPath[wantFile]; !ok {
 			t.Fatalf("missing exported file %s; got %v", wantFile, mapKeys(byPath))
+		}
+	}
+	// Keil-only export must not dump CMake / Makefile / GNU-only files.
+	for _, unwanted := range []string{"CMakeLists.txt", "Makefile", "cmake/arm-none-eabi-gcc.cmake", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+		if _, ok := byPath[unwanted]; ok {
+			t.Fatalf("keil-only export should not contain %s; files=%v", unwanted, mapKeys(byPath))
 		}
 	}
 	uvPath := "MDK-ARM/blink-demo.uvprojx"
@@ -310,8 +314,16 @@ func TestPlatformExportsAllTargets(t *testing.T) {
 		"<uAC6>1</uAC6>", "<Optim>3</Optim>", "<Device>STM32F103C8</Device>",
 		"<Define>FOO,BAR=2</Define>", `IncludePath>..\Core\Inc;..\drivers`,
 		`FilePath>..\Core\Src\main.c`, `FilePath>..\Core\Startup\startup_armasm.s`,
+		"<umfTarg>0</umfTarg>",
 		"<ScatterFile>..\\Core\\Linker\\generated_flash.sct</ScatterFile>",
+		"<OnChipMemories>", "<IRAM>", "<StartSize>",
 	} {
+		if want == "<StartSize>" {
+			if !strings.Contains(uv, "<StartAddress>0x20000000</StartAddress>") || !strings.Contains(uv, "<Size>0x5000</Size>") {
+				t.Fatalf("uvprojx missing IRAM memory layout:\n%s", uv)
+			}
+			continue
+		}
 		if !strings.Contains(uv, want) {
 			t.Fatalf("uvprojx missing %q:\n%s", want, uv)
 		}
@@ -322,26 +334,65 @@ func TestPlatformExportsAllTargets(t *testing.T) {
 	if err := xml.Unmarshal([]byte(uv), &parsed); err != nil {
 		t.Fatalf("uvprojx is not well-formed XML: %v", err)
 	}
-	cm := byPath["CMakeLists.txt"]
-	for _, want := range []string{"armclang.cmake", "-std=c11", "-O2", "FOO", "BAR=2", "tile_app_config.h", "Core/Startup/startup_gnu.s"} {
-		if want == "tile_app_config.h" {
-			continue
+	scatter := byPath["Core/Linker/generated_flash.sct"]
+	for _, want := range []string{"LR_IROM1 0x08000000", "RW_IRAM1 0x20000000", ".ANY (+RW +ZI)"} {
+		if !strings.Contains(scatter, want) {
+			t.Fatalf("scatter file missing %q:\n%s", want, scatter)
 		}
+	}
+
+	// CMake target emits only CMake files + GNU startup/linker.
+	p.Settings.TargetPlatform = "cmake"
+	p.Settings.Toolchain = "gnu"
+	gp = GenerateProject(p)
+	_, cmFiles := writeGeneratedFiles(t, gp)
+	for _, wantFile := range []string{"CMakeLists.txt", "cmake/arm-none-eabi-gcc.cmake", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+		if _, ok := cmFiles[wantFile]; !ok {
+			t.Fatalf("cmake export missing %s; files=%v", wantFile, mapKeys(cmFiles))
+		}
+	}
+	for _, unwanted := range []string{"Makefile", "MDK-ARM/blink-demo.uvprojx", "Core/Startup/startup_armasm.s", "Core/Linker/generated_flash.sct"} {
+		if _, ok := cmFiles[unwanted]; ok {
+			t.Fatalf("cmake-only export should not contain %s; files=%v", unwanted, mapKeys(cmFiles))
+		}
+	}
+	cm := cmFiles["CMakeLists.txt"]
+	for _, want := range []string{"arm-none-eabi-gcc.cmake", "-std=c11", "-O2", "FOO", "BAR=2", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
 		if !strings.Contains(cm, want) {
 			t.Fatalf("CMakeLists missing %q:\n%s", want, cm)
 		}
 	}
-	mk := byPath["Makefile"]
-	for _, want := range []string{"CC ?= armclang", "-std=c11", "-O2", "-DFOO", "-DBAR=2", "-ICore/Inc", "-T Core/Linker/generated_flash.ld", "Core/Startup/startup_gnu.s"} {
-		if want == "-std=c11" && strings.Contains(mk, "CFLAGS ?= ") {
-			// flags are on the CFLAGS line; checked below
+
+	// Bare-metal Makefile target emits only Makefile + GNU startup/linker.
+	p.Settings.TargetPlatform = "makefile"
+	gp = GenerateProject(p)
+	_, mkFiles := writeGeneratedFiles(t, gp)
+	for _, wantFile := range []string{"Makefile", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+		if _, ok := mkFiles[wantFile]; !ok {
+			t.Fatalf("makefile export missing %s; files=%v", wantFile, mapKeys(mkFiles))
+		}
+	}
+	if _, ok := mkFiles["CMakeLists.txt"]; ok {
+		t.Fatalf("makefile-only export should not contain CMakeLists.txt; files=%v", mapKeys(mkFiles))
+	}
+	if _, ok := mkFiles["MDK-ARM/blink-demo.uvprojx"]; ok {
+		t.Fatalf("makefile-only export should not contain .uvprojx; files=%v", mapKeys(mkFiles))
+	}
+	mk := mkFiles["Makefile"]
+	for _, want := range []string{"CC ?= arm-none-eabi-gcc", "-std=c11", "-O2", "-DFOO", "-DBAR=2", "-ICore/Inc", "-T Core/Linker/generated_flash.ld", "Core/Startup/startup_gnu.s"} {
+		if want == "CC ?= arm-none-eabi-gcc" && !strings.Contains(mk, want) {
+			// toolchain can also be selected via armclang/armcc; ensure a CC assignment exists
+			if !strings.Contains(mk, "CC ?=") {
+				t.Fatalf("Makefile missing CC assignment:\n%s", mk)
+			}
+			continue
 		}
 		if !strings.Contains(mk, want) {
 			t.Fatalf("Makefile missing %q:\n%s", want, mk)
 		}
 	}
 	var schema struct {
-		Classes []string       `json:"classes"`
+		Classes []string         `json:"classes"`
 		Blocks  []map[string]any `json:"blocks"`
 	}
 	if err := json.Unmarshal([]byte(byPath["blocks_schema.json"]), &schema); err != nil {

@@ -205,50 +205,112 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 	p.EnsureSettings()
 	l := platformLayoutFor(p, existing)
 	out := []GeneratedFile{}
-	// Effective startup/linker files (auto-generated for Cortex-M chips unless
-	// the user provided custom files).
-	startupASM := strings.TrimSpace(p.Settings.StartupFile)
-	linkerLD := strings.TrimSpace(p.Settings.LinkerScript)
-	linkerSCT := ""
-	if l.IsCortexM {
-		if startupASM == "" {
-			startupASM = l.StartupASM
-			out = append(out,
-				GeneratedFile{Path: l.StartupASM, Content: keilStartupSource(l)},
-				GeneratedFile{Path: l.StartupGNU, Content: gnuStartupSource(l)},
-			)
+	emitted := map[string]bool{}
+	add := func(path, content string) {
+		clean, ok := safeRelPath(path)
+		if !ok || emitted[clean] {
+			return
 		}
-		if linkerLD == "" {
-			linkerLD = l.LinkerLD
-			linkerSCT = l.LinkerSCT
-			out = append(out,
-				GeneratedFile{Path: l.LinkerLD, Content: gnuLinkerScript(l)},
-				GeneratedFile{Path: l.LinkerSCT, Content: keilScatterFile(l)},
-			)
-		} else if strings.HasSuffix(strings.ToLower(linkerLD), ".sct") {
-			linkerSCT = linkerLD
-		}
+		emitted[clean] = true
+		out = append(out, GeneratedFile{Path: clean, Content: content})
 	}
-	startupGNU := l.StartupGNU
-	if startupASM != "" && !l.IsCortexM {
-		startupGNU = startupASM
+	// Custom startup/linker files that came from an imported project live at the
+	// export root, outside TileMCU/; copy them into the generated tree so the
+	// exported project is self-contained.
+	importedAsset := func(custom, destDir string) string {
+		custom = strings.TrimSpace(custom)
+		if custom == "" {
+			return ""
+		}
+		clean, ok := safeRelPath(custom)
+		if !ok {
+			return custom
+		}
+		if content, exists := p.ImportedFiles[clean]; exists {
+			dest := destDir + "/" + filepath.Base(clean)
+			add(dest, content)
+			return dest
+		}
+		return custom
+	}
+
+	needKeil := p.TargetEnabled("keil")
+	needGNU := p.TargetEnabled("cmake") || p.TargetEnabled("makefile")
+	startupCustom := strings.TrimSpace(p.Settings.StartupFile)
+	linkerCustom := strings.TrimSpace(p.Settings.LinkerScript)
+	keilStartup := ""
+	keilScatter := ""
+	gnuStartup := ""
+	gnuLinker := ""
+	if l.IsCortexM {
+		if needKeil {
+			if startupCustom != "" {
+				keilStartup = importedAsset(startupCustom, "Core/Startup")
+				if keilStartup == l.StartupASM {
+					add(l.StartupASM, keilStartupSource(l))
+				}
+			} else {
+				keilStartup = l.StartupASM
+				add(l.StartupASM, keilStartupSource(l))
+			}
+			if strings.HasSuffix(strings.ToLower(linkerCustom), ".sct") {
+				keilScatter = importedAsset(linkerCustom, "Core/Linker")
+			} else {
+				keilScatter = l.LinkerSCT
+				add(l.LinkerSCT, keilScatterFile(l))
+			}
+		}
+		if needGNU {
+			if startupCustom != "" {
+				// GNU toolchains need GNU-syntax startup; always emit our own for
+				// Cortex-M unless the user explicitly points at the GNU template.
+				if strings.EqualFold(startupCustom, l.StartupGNU) {
+					gnuStartup = l.StartupGNU
+					add(l.StartupGNU, gnuStartupSource(l))
+				} else if strings.Contains(strings.ToLower(filepath.Base(startupCustom)), "gnu") {
+					gnuStartup = importedAsset(startupCustom, "Core/Startup")
+					if gnuStartup == l.StartupGNU {
+						add(l.StartupGNU, gnuStartupSource(l))
+					}
+				} else {
+					gnuStartup = l.StartupGNU
+					add(l.StartupGNU, gnuStartupSource(l))
+				}
+			} else {
+				gnuStartup = l.StartupGNU
+				add(l.StartupGNU, gnuStartupSource(l))
+			}
+			if strings.HasSuffix(strings.ToLower(linkerCustom), ".ld") {
+				gnuLinker = importedAsset(linkerCustom, "Core/Linker")
+				if gnuLinker == l.LinkerLD {
+					add(l.LinkerLD, gnuLinkerScript(l))
+				}
+			} else {
+				gnuLinker = l.LinkerLD
+				add(l.LinkerLD, gnuLinkerScript(l))
+			}
+		}
+	} else {
+		if needKeil {
+			keilStartup = importedAsset(startupCustom, "Core/Startup")
+		}
+		if needGNU {
+			gnuStartup = importedAsset(startupCustom, "Core/Startup")
+			gnuLinker = importedAsset(linkerCustom, "Core/Linker")
+		}
 	}
 	if p.TargetEnabled("cmake") {
-		out = append(out, GeneratedFile{Path: "CMakeLists.txt", Content: cmakeListsFor(p, l, startupGNU, linkerLD)})
-		out = append(out, GeneratedFile{Path: "cmake/arm-none-eabi-gcc.cmake", Content: toolchainGNU})
-		out = append(out, GeneratedFile{Path: "cmake/armclang.cmake", Content: toolchainArmclang})
-		out = append(out, GeneratedFile{Path: "cmake/armcc5.cmake", Content: toolchainArmcc5})
+		add("CMakeLists.txt", cmakeListsFor(p, l, gnuStartup, gnuLinker))
+		add("cmake/arm-none-eabi-gcc.cmake", toolchainGNU)
+		add("cmake/armclang.cmake", toolchainArmclang)
+		add("cmake/armcc5.cmake", toolchainArmcc5)
 	}
 	if p.TargetEnabled("makefile") {
-		out = append(out, GeneratedFile{Path: "Makefile", Content: makefileFor(p, l, startupGNU, linkerLD)})
+		add("Makefile", makefileFor(p, l, gnuStartup, gnuLinker))
 	}
-	if p.TargetEnabled("keil") {
-		keilStartup := startupASM
-		if keilStartup == "" && l.IsCortexM {
-			keilStartup = l.StartupASM
-		}
-		uv := keilUVProjX(p, l, keilStartup, linkerSCT)
-		out = append(out, GeneratedFile{Path: "MDK-ARM/" + l.ProjectName + ".uvprojx", Content: uv})
+	if needKeil {
+		uv := keilUVProjX(p, l, keilStartup, keilScatter)
+		add("MDK-ARM/"+l.ProjectName+".uvprojx", uv)
 	}
 	return out
 }
@@ -286,6 +348,8 @@ func keilStartupSource(l platformLayout) string {
 	b.WriteString("; TileMCU generated ARMASM startup for " + l.Device + "\n")
 	b.WriteString("Stack_Size      EQU     0x00000400\n\n")
 	b.WriteString("                AREA    STACK, NOINIT, READWRITE, ALIGN=3\nStack_Mem       SPACE   Stack_Size\n__initial_sp\n\n")
+	b.WriteString("Heap_Size       EQU     0x00000200\n\n")
+	b.WriteString("                AREA    HEAP, NOINIT, READWRITE, ALIGN=3\n__heap_base\nHeap_Mem        SPACE   Heap_Size\n__heap_limit\n\n")
 	b.WriteString("                AREA    RESET, DATA, READONLY\n                EXPORT  __Vectors\n__Vectors       DCD     __initial_sp\n                DCD     Reset_Handler\n")
 	for _, h := range handlers {
 		b.WriteString("                DCD     " + h + "\n")
@@ -294,10 +358,13 @@ func keilStartupSource(l platformLayout) string {
 		b.WriteString("                DCD     " + h + "\n")
 	}
 	b.WriteString("\n                AREA    |.text|, CODE, READONLY\n")
-	b.WriteString("Reset_Handler   PROC\n                EXPORT  Reset_Handler             [WEAK]\n                IMPORT  main\n                LDR     R0, =main\n                BX      R0\n                ENDP\n")
+	b.WriteString("Reset_Handler   PROC\n                EXPORT  Reset_Handler             [WEAK]\n                IMPORT  __main\n                LDR     R0, =__main\n                BX      R0\n                ENDP\n")
 	for _, h := range append(handlers, irqs...) {
 		b.WriteString(h + " PROC\n                EXPORT  " + h + " [WEAK]\n                B       .\n                ENDP\n")
 	}
+	b.WriteString("\n                IF      :DEF:__MICROLIB\n                EXPORT  __initial_sp\n                EXPORT  __heap_base\n                EXPORT  __heap_limit\n                ELSE\n")
+	b.WriteString("                IMPORT  __use_two_region_memory\n                EXPORT  __user_initial_stackheap\n")
+	b.WriteString("__user_initial_stackheap\n                LDR     R0, =Heap_Mem\n                LDR     R1, =(Stack_Mem + Stack_Size)\n                LDR     R2, =(Heap_Mem + Heap_Size)\n                LDR     R3, =Stack_Mem\n                BX      LR\n                ALIGN\n                ENDIF\n")
 	b.WriteString("                END\n")
 	return b.String()
 }
@@ -543,6 +610,37 @@ func cmakeListsFor(p *Project, l platformLayout, startupGNU, linkerLD string) st
 	return b.String()
 }
 
+// keilOnChipMemoriesXML writes the Options-for-Target memory layout (IROM/IRAM
+// and OCR regions). Without it Keil reports "no default Read/Write range
+// selected" and cannot generate or locate a scatter description.
+func keilOnChipMemoriesXML(l platformLayout) string {
+	flash := fmt.Sprintf("0x%X", l.FlashKB*1024)
+	ram := fmt.Sprintf("0x%X", l.RAMKB*1024)
+	zero := func(tag string, typ int) string {
+		return fmt.Sprintf("              <%s>\n                <Type>%d</Type>\n                <StartAddress>0x0</StartAddress>\n                <Size>0x0</Size>\n              </%s>\n", tag, typ, tag)
+	}
+	var b strings.Builder
+	b.WriteString("            <OnChipMemories>\n")
+	for i := 1; i <= 6; i++ {
+		b.WriteString(zero(fmt.Sprintf("Ocm%d", i), 0))
+	}
+	b.WriteString(fmt.Sprintf("              <IRAM>\n                <Type>0</Type>\n                <StartAddress>0x20000000</StartAddress>\n                <Size>%s</Size>\n              </IRAM>\n", ram))
+	b.WriteString(fmt.Sprintf("              <IROM>\n                <Type>1</Type>\n                <StartAddress>0x8000000</StartAddress>\n                <Size>%s</Size>\n              </IROM>\n", flash))
+	b.WriteString(zero("XRAM", 0))
+	for _, tag := range []string{"OCR_RVCT1", "OCR_RVCT2", "OCR_RVCT3"} {
+		b.WriteString(zero(tag, 1))
+	}
+	b.WriteString(fmt.Sprintf("              <OCR_RVCT4>\n                <Type>1</Type>\n                <StartAddress>0x8000000</StartAddress>\n                <Size>%s</Size>\n              </OCR_RVCT4>\n", flash))
+	b.WriteString(zero("OCR_RVCT5", 1))
+	for _, tag := range []string{"OCR_RVCT6", "OCR_RVCT7", "OCR_RVCT8"} {
+		b.WriteString(zero(tag, 0))
+	}
+	b.WriteString(fmt.Sprintf("              <OCR_RVCT9>\n                <Type>0</Type>\n                <StartAddress>0x20000000</StartAddress>\n                <Size>%s</Size>\n              </OCR_RVCT9>\n", ram))
+	b.WriteString(zero("OCR_RVCT10", 0))
+	b.WriteString("            </OnChipMemories>\n")
+	return b.String()
+}
+
 func xmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
 	return r.Replace(s)
@@ -614,9 +712,18 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	b.WriteString("          <CreateExecutable>1</CreateExecutable>\n")
 	b.WriteString("          <ListingPath>.\\Listings\\</ListingPath>\n")
 	b.WriteString("        </TargetCommonOption>\n        <TargetArmAds>\n          <ArmAdsMisc>\n")
+	b.WriteString("            <AdsCpuType>\"" + xmlEscape(l.CPUTag) + "\"</AdsCpuType>\n")
+	if l.IsCortexM {
+		b.WriteString("            <hadIROM>1</hadIROM>\n            <hadIRAM>1</hadIRAM>\n")
+	}
+	b.WriteString("            <Ir1Chk>1</Ir1Chk>\n            <Im1Chk>1</Im1Chk>\n")
 	b.WriteString(fmt.Sprintf("            <uAC6>%d</uAC6>\n", uAC6))
 	b.WriteString(fmt.Sprintf("            <Optim>%d</Optim>\n", optim))
-	b.WriteString("            <uThumb>1</uThumb>\n            <uC99>1</uC99>\n          </ArmAdsMisc>\n")
+	b.WriteString("            <uThumb>1</uThumb>\n            <uC99>1</uC99>\n")
+	if l.IsCortexM {
+		b.WriteString(keilOnChipMemoriesXML(l))
+	}
+	b.WriteString("          </ArmAdsMisc>\n")
 	b.WriteString("          <Cads>\n            <interw>1</interw>\n")
 	b.WriteString(fmt.Sprintf("            <Optim>%d</Optim>\n", optim))
 	b.WriteString("            <OneElfS>1</OneElfS>\n            <wLevel>2</wLevel>\n")
@@ -627,7 +734,13 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	b.WriteString("              <IncludePath>" + xmlEscape(strings.Join(inc, ";")) + "</IncludePath>\n")
 	b.WriteString("            </VariousControls>\n          </Cads>\n")
 	b.WriteString("          <Aads>\n            <VariousControls>\n              <MiscControls></MiscControls>\n              <Define></Define>\n              <Undefine></Undefine>\n              <IncludePath></IncludePath>\n            </VariousControls>\n          </Aads>\n")
-	b.WriteString("          <LDads>\n            <umfTarg>1</umfTarg>\n            <ScatterFile>" + xmlEscape(func() string {
+	b.WriteString("          <LDads>\n            <Ropi>0</Ropi>\n            <Rwpi>0</Rwpi>\n            <noStLib>0</noStLib>\n            <RepFail>1</RepFail>\n            <useFile>0</useFile>\n")
+	umf := 1
+	if strings.TrimSpace(linkerSCT) != "" {
+		umf = 0
+	}
+	b.WriteString(fmt.Sprintf("            <umfTarg>%d</umfTarg>\n", umf))
+	b.WriteString("            <ScatterFile>" + xmlEscape(func() string {
 		if linkerSCT != "" {
 			return keilCompilePath(linkerSCT)
 		}

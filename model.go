@@ -23,6 +23,9 @@ type Project struct {
 	ExtraSources     map[string]string `json:"extraSources,omitempty"`
 	ImportNotes      []string          `json:"importNotes,omitempty"`
 	Settings         ProjectSettings   `json:"settings"`
+	// ExportDir remembers the last export folder so the header "导出工程"
+	// button can update that folder in one click.
+	ExportDir string `json:"exportDir,omitempty"`
 }
 
 // Routine is one function-level canvas: the main program or a subroutine.

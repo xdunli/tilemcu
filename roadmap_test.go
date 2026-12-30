@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -222,6 +223,9 @@ func TestParseKeilProjectConfigAndImport(t *testing.T) {
 	if proj.Settings.Toolchain != "armcc5" || proj.Settings.OptLevel != "-O0" {
 		t.Fatalf("imported settings mismatch: %+v", proj.Settings)
 	}
+	if proj.Settings.TargetPlatform != "keil" {
+		t.Fatalf("keil import should select keil export target, got %q", proj.Settings.TargetPlatform)
+	}
 	if proj.Chip != DefaultChipName {
 		t.Fatalf("imported chip mismatch: %s", proj.Chip)
 	}
@@ -264,6 +268,63 @@ set(CMAKE_EXE_LINKER_FLAGS "-T${CMAKE_CURRENT_SOURCE_DIR}/linker.ld")
 	}
 	if cfg.LinkerScript != "linker.ld" {
 		t.Fatalf("cmake linker: got %q", cfg.LinkerScript)
+	}
+	cmProj := NewProject("cmake-fw", "STM32F103C8T6")
+	ApplyCMakeConfigToProject(cmProj, cfg)
+	if cmProj.Settings.TargetPlatform != "cmake" || cmProj.Settings.CStandard != "c99" {
+		t.Fatalf("cmake settings not applied: %+v", cmProj.Settings)
+	}
+}
+
+func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
+	dir := t.TempDir()
+	p := NewDemoProject()
+	p.Settings.TargetPlatform = "keil"
+	res, err := ExportProject(p, dir)
+	if err != nil {
+		t.Fatalf("keil export: %v", err)
+	}
+	if res.Target != "keil" {
+		t.Fatalf("target=%q", res.Target)
+	}
+	for _, want := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Linker/generated_flash.sct", "Core/Startup/startup_armasm.s", ".tilemcu-export.json"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
+			t.Fatalf("keil export missing %s: %v", want, err)
+		}
+	}
+	for _, unwanted := range []string{"CMakeLists.txt", "Makefile", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(unwanted))); !os.IsNotExist(err) {
+			t.Fatalf("keil export should not write %s", unwanted)
+		}
+	}
+	uv, _ := os.ReadFile(filepath.Join(dir, "MDK-ARM", "blink-demo.uvprojx"))
+	if !strings.Contains(string(uv), "<umfTarg>0</umfTarg>") || !strings.Contains(string(uv), "<OnChipMemories>") {
+		t.Fatalf("keil project missing scatter/memory config:\n%s", uv)
+	}
+
+	// Switch target to CMake and re-export into the same directory; stale Keil
+	// artifacts must be cleaned up and no Makefile should appear.
+	p.Settings.TargetPlatform = "cmake"
+	res, err = ExportProject(p, dir)
+	if err != nil {
+		t.Fatalf("cmake export: %v", err)
+	}
+	if res.Target != "cmake" {
+		t.Fatalf("target=%q", res.Target)
+	}
+	for _, want := range []string{"CMakeLists.txt", "cmake/arm-none-eabi-gcc.cmake", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
+			t.Fatalf("cmake export missing %s: %v", want, err)
+		}
+	}
+	for _, stale := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Startup/startup_armasm.s", "Core/Linker/generated_flash.sct", "Makefile"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(stale))); !os.IsNotExist(err) {
+			t.Fatalf("stale file should be cleaned after target switch: %s", stale)
+		}
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, ".tilemcu-export.json"))
+	if err != nil || !strings.Contains(string(manifest), `"target": "cmake"`) {
+		t.Fatalf("manifest not updated: %v %s", err, manifest)
 	}
 }
 
@@ -355,6 +416,61 @@ func TestCompileProjectMapsErrorToBlock(t *testing.T) {
 	}
 	if !mapped {
 		t.Fatalf("error not mapped to block %s: %+v\noutput:\n%s", bad.ID, res.Diagnostics, res.Output)
+	}
+}
+
+func TestRememberedExportDir(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	if err := SaveRememberedExportDir("", "mq2_co2_monitor", `D:\out\mq2`); err != nil {
+		t.Fatalf("save remembered dir: %v", err)
+	}
+	if got := LoadRememberedExportDir("", "mq2_co2_monitor"); got != `D:\out\mq2` {
+		t.Fatalf("remembered dir=%q", got)
+	}
+	if err := SaveRememberedExportDir(`D:\proj\a.tilemcu`, "a", `D:\out\a`); err != nil {
+		t.Fatalf("save path dir: %v", err)
+	}
+	if got := LoadRememberedExportDir(`D:\proj\a.tilemcu`, "ignored-name"); got != `D:\out\a` {
+		t.Fatalf("remembered path dir=%q", got)
+	}
+}
+
+func TestExportKeilBuildsWithUV4IfAvailable(t *testing.T) {
+	candidates := []string{
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Keil_v5", "UV4", "UV4.exe"),
+		`C:\Keil_v5\UV4\UV4.exe`,
+		`D:\Keil_v5\UV4\UV4.exe`,
+	}
+	uv := ""
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			uv = c
+			break
+		}
+	}
+	if uv == "" {
+		t.Skip("Keil UV4 not installed")
+	}
+	dir := t.TempDir()
+	p := NewDemoProject()
+	p.Settings.TargetPlatform = "keil"
+	if _, err := ExportProject(p, dir); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	uvproj := filepath.Join(dir, "MDK-ARM", sanitizeFileBase(p.Name)+".uvprojx")
+	logPath := filepath.Join(dir, "keil_build.log")
+	cmd := exec.Command(uv, "-b", uvproj, "-j0", "-o", logPath)
+	_ = cmd.Run() // exit code 1 means warnings only; inspect the log below
+	logRaw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read UV4 log: %v", err)
+	}
+	log := string(logRaw)
+	if !strings.Contains(log, "0 Error(s)") || strings.Contains(log, "Error:") || strings.Contains(log, "Target not created") {
+		t.Fatalf("Keil UV4 build failed:\n%s", log)
+	}
+	if !strings.Contains(log, "Program Size:") {
+		t.Fatalf("Keil UV4 build did not produce an image:\n%s", log)
 	}
 }
 

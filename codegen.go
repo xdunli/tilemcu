@@ -1278,6 +1278,8 @@ func (g *genCtx) readme() string {
 	if core != "" {
 		b.WriteString("- 内核：" + core + "\n")
 	}
+	target := EffectiveExportTarget(g.proj)
+	b.WriteString("- 导出目标平台：" + ExportTargetLabel(target) + "（只生成该目标对应工程文件）\n")
 	b.WriteString(fmt.Sprintf("- 子程序数：%d，代码块：%d，流程变量：%d\n", len(g.proj.Routines), g.proj.TotalBlocks(), len(g.vars)))
 	if len(g.files) > 0 {
 		// no-op; used modules listed below
@@ -1299,11 +1301,20 @@ func (g *genCtx) readme() string {
 	b.WriteString("- `drivers/*.h`：Ai-Thinker 模块驱动头（默认给出可编译桩实现，指向 `D:\\Ai-Thinker-*-Driver` 对应官方工程替换即可）\n\n")
 	b.WriteString("## 构建与运行（主机仿真）\n\n")
 	b.WriteString("```bash\nmake run\n# 或\ngcc -std=c11 -Wall -Wextra -ICore/Inc -Idrivers Core/Src/main.c Core/Src/blocks.c Core/Src/tile_platform.c -o tilemcu_sim\n```\n\n")
+	b.WriteString("## 按当前导出目标构建\n\n")
+	switch target {
+	case "keil":
+		b.WriteString("用 Keil uVision 打开 `MDK-ARM/" + sanitizeFileBase(g.proj.Name) + ".uvprojx`，工程已配置启动文件、分散加载 `.sct` 与内存布局，直接 Build 即可。\n\n")
+	case "cmake":
+		b.WriteString("```bash\ncmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi-gcc.cmake\ncmake --build build\n```\n\n")
+	case "makefile":
+		b.WriteString("```bash\nmake          # GNU Arm GCC 交叉构建\nmake sim      # 主机仿真\n```\n\n")
+	}
 	b.WriteString("## 烧录到真实 MCU\n\n")
 	b.WriteString("1. 在目标工程中保留 `Core/Inc/tile_hal.h`、`Core/Src/main.c`、`Core/Src/blocks.c`、`Core/Inc/blocks.h`、`drivers/*.h`。\n")
 	b.WriteString("2. 用目标芯片 SDK（STM32 HAL/LL、ESP-IDF、ASR SDK、Telink SDK、STC 头文件等）实现 `tile_platform.c` 中的 `tile_*` 函数，或直接写一个适配文件替换它。\n")
 	b.WriteString("3. 将 Ai-Thinker 官方驱动文件加入工程，并替换 `drivers/*.h` 的桩函数实现。\n")
-	b.WriteString("4. 按目标构建系统（Keil / CMake / Makefile）加入上述源文件即可，工程不依赖缺失的 `Drivers/STM32F1xx_HAL_Driver` 路径。\n")
+	b.WriteString("4. 如需更换目标平台，在 TileMCU 的「工程设置」或「导出设置」里切换后重新导出即可。\n")
 	return b.String()
 }
 

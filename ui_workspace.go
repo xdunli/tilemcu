@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen
+	return a.dialogBusy || a.aiOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -24,6 +24,7 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	if path != "" {
 		a.lastProjectDir = filepath.Dir(path)
 	}
+	a.syncRememberedExportDir()
 	main := p.Main()
 	a.curRoutineID = main.ID
 	a.clearSelection()
@@ -316,6 +317,15 @@ func (a *App) projectMenu(c *ui.Context) {
 		}
 		if m.Item("导入单个 C/H 文件…").Disabled(a.dialogBusy).Chosen() {
 			a.startImportFile()
+		}
+		m.Separator()
+		if a.proj.ExportDir != "" {
+			if m.Item("立即更新导出（" + ExportTargetLabel(EffectiveExportTarget(a.proj)) + "）").Disabled(a.dialogBusy).Chosen() {
+				a.startExport()
+			}
+		}
+		if m.Item("导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+			a.openExportDialog()
 		}
 	})
 }

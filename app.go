@@ -105,6 +105,12 @@ type App struct {
 	versionRestoring  bool
 	routineFileFilter string
 
+	// Export dialog / remembered export destination state.
+	exportOpen        bool
+	exportDirDraft    string
+	exportTargetDraft string
+	exportPicking     bool
+
 	// Local compile check state.
 	compileOpen       bool
 	compileRunning    bool
@@ -217,6 +223,7 @@ func newApp() *App {
 	a.symDirty = true
 	a.syncEditors()
 	a.pendingFit = true
+	a.syncRememberedExportDir()
 	a.status = "示例工程「LED 闪烁」已载入：在画布上拖动代码块，或从左侧点击 / 拖入积木"
 	return a
 }
@@ -1153,6 +1160,7 @@ func (a *App) beginImport(chosen string) {
 			a.symDirty = true
 			a.proj = proj
 			a.projectPath = ""
+			a.syncRememberedExportDir()
 			a.curRoutineID = proj.MainRoutine
 			a.clearSelection()
 			a.pendingFit = true
@@ -1174,60 +1182,13 @@ func (a *App) startExport() {
 	if a.dialogBusy {
 		return
 	}
-	a.dialogBusy = true
-	dir := a.lastExportDir
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:      a.win,
-			Title:       "选择导出文件夹（生成完整可编译 C 工程；导入工程会保留原始源码）",
-			DefaultPath: dir,
-			Directory:   true,
-		})
-		if a.win == nil {
-			return
-		}
-		if err != nil || len(paths) == 0 {
-			a.win.Update(func() {
-				a.dialogBusy = false
-				if err != nil {
-					a.toast("打开文件夹对话框失败：" + err.Error())
-				}
-			})
-			return
-		}
-		chosen := paths[0]
-		projCopy := a.proj.DeepCopy()
-		a.win.Update(func() {
-			a.lastExportDir = chosen
-			a.busyText = "正在导出工程到 " + chosen + " …"
-			a.status = "正在生成 C 代码与工程文件…"
-		})
-		go func() {
-			res, err := ExportProject(projCopy, chosen)
-			if a.win == nil {
-				return
-			}
-			a.win.Update(func() {
-				a.busyText = ""
-				a.dialogBusy = false
-				if err != nil {
-					a.status = "导出失败：" + err.Error()
-					a.toast("导出失败：" + err.Error())
-					return
-				}
-				msg := fmt.Sprintf("已导出到 %s：生成 %d 个文件（%d 代码块 / %d 子程序）", res.Dest, len(res.Files), res.Blocks, res.Routines)
-				if res.Preserved > 0 {
-					msg += fmt.Sprintf("，保留原工程文件 %d 个", res.Preserved)
-				}
-				a.status = msg
-				toast := fmt.Sprintf("导出完成：%d 个文件已写入 %s", len(res.Files), res.Dest)
-				if len(res.Warnings) > 0 {
-					toast += "（" + itoa(len(res.Warnings)) + " 条提示）"
-				}
-				a.toast(toast)
-			})
-		}()
-	}()
+	// Once a project has exported to a folder, Ctrl+E /「导出工程」updates that
+	// folder in one click using the target platform saved in project settings.
+	if dir := strings.TrimSpace(a.proj.ExportDir); dir != "" {
+		a.exportProjectTo(dir, EffectiveExportTarget(a.proj))
+		return
+	}
+	a.openExportDialog()
 }
 
 func (a *App) openAIModal() {
