@@ -30,6 +30,9 @@ func BlockDefSchema(d *BlockDef) map[string]any {
 		case "module":
 			prop["type"] = "string"
 			prop["enum"] = ModuleNamesForCategory(p.ModuleCat)
+		case "component":
+			prop["type"] = "string"
+			prop["enum"] = ComponentOptions()
 		default:
 			prop["type"] = "string"
 		}

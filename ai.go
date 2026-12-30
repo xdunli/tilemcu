@@ -163,6 +163,9 @@ func buildAIMessages(prompt string, chipName string) []map[string]string {
 			if p.Kind == "module" {
 				cat.WriteString("[module]")
 			}
+			if p.Kind == "component" {
+				cat.WriteString("[component]")
+			}
 			cat.WriteString(";")
 		}
 		cat.WriteString("\n")
@@ -187,6 +190,10 @@ JSON schema:
 - 可用外设：UART=%s；I2C=%s；SPI=%s；TIMER=%s；ADC=%s
 - 无线模块只能用这些精确名称：%s
   当需求提到 LoRa / 2.4G / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G 用 GPIO 的 SPI+CS/IRQ/RST 引脚，RF433/UWB 用 UART 实例。
+- LoRa / LoRaWAN 完整能力：lora.config（frequency/bandwidth/sf/cr/power/sync/crc/preamble）→ lora.start_receive（mode/timeout_ms，连续或单次）→ lora.read_signal（rssi_var/snr_var）→ lora.sleep（mode）；lorawan.config（region/activation/dev_eui/join_eui/app_key/dev_addr/nwk_skey/app_skey/adr/data_rate）→ lorawan.join（timeout_ms/variable）→ lorawan.send（data/port/confirmed/variable）→ lorawan.recv（variable）。以上积木 params.module 写模块名（如 "Ra-01"）。
+- 无线消息监听与模块中断：module.on_receive（out 端口继续主流程，isr 端口连“收到消息时”的回调积木，回调内可用 module.recv 或 lorawan.recv 读取内容）；module.on_irq（params.event 取 接收完成/发送完成/接收超时/CRC 错误/入网成功/任意中断，isr 端口连中断回调积木）。edges 里回调连接写 [fromIndex, toIndex, "isr", "in"]。
+- 串口接收中断与 AT 指令工程（ESP8266/ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT、LoRa 串口 AT）：uart.init 后用 uart.rx_isr（params.instance/mode，isr 端口连“收到数据时”的回调，回调里内联 C 代码可直接使用 data/len）或 at.on_urc（params.instance/keyword，监听 URC / 任意数据，isr 端口连回调）；AT 收发用 at.command（instance/command/expect/timeout_ms/variable/response）、at.wifi_join（ssid/password/timeout_ms/variable）、at.tcp_connect（host/port/timeout_ms/variable）、at.tcp_send（data/variable）、at.mqtt_publish（topic/payload/qos/timeout_ms/variable）。params.instance 必须用芯片的 UART 实例。
+- 传感器/元器件库：component.init（component/pin/bus/address）→ component.read（component/channel/variable）→ component.write（component/channel/value）→ component.on_irq（component/event，isr 端口连事件回调）。params.component 填元件 ID 或名称，可用 ID：esp8266, esp32_at, nbiot, cat1, gsm_gprs, ble_at, lora_uart, gnss, w5500, nrf24, rfid, fingerprint, dht, th_i2c, ds18b20, thermocouple, env_pressure, co2_i2c, co2_uart, mq_gas, dust_uart, dust_adc, light_i2c, light_adc, pir, ultrasonic, tof, imu, hall, touch, input_hid, ir, soil, env_adc, power_i2c, power_adc, weight, biomed, ir_temp, relay, servo, stepper, motor, buzzer, led, oled, lcd_char, tft, eeprom, spi_flash, sdcard, rtc, io_expand, dac_adc。
 - 若需要持续运行，使用 flow.loop（condition 默认 "1"），把循环体第一个块连到 flow.loop 的 "body" 端口，退出流程连 "exit"。
 - 条件分支使用 flow.if，true 分支连 "true" 端口，false 分支连 "false" 端口，分支结束后的公共后续流程连 flow.if 的 "next" 端口。
 - for 循环使用 flow.for（params: init/condition/step），循环体第一个块连 "body"，循环结束后走 "exit"。
@@ -545,7 +552,24 @@ var aiBlockAliases = map[string]string{
 	"i2c.write": "i2c.write", "i2c.read": "i2c.read", "i2c.scan": "i2c.write",
 	"spi.tx": "spi.transfer", "spi.rx": "spi.transfer", "spi.send": "spi.transfer",
 	"lora.init": "module.init", "lora.send": "module.send", "lora.tx": "module.send", "lora.recv": "module.recv",
-	"lora.rx": "module.recv", "lora.receive": "module.recv", "lora.command": "module.command", "lora.setfreq": "module.command",
+	"lora.rx": "module.recv", "lora.receive": "module.recv", "lora.command": "module.command", "lora.setfreq": "lora.config",
+	"lora.configure": "lora.config", "lora.setup": "lora.config", "lora.startrx": "lora.start_receive", "lora.receive.start": "lora.start_receive",
+	"lora.sleep": "lora.sleep", "lora.rssi": "lora.read_signal", "lora.signal": "lora.read_signal",
+	"lorawan.init": "lorawan.config", "lorawan.configure": "lorawan.config", "lorawan.setup": "lorawan.config",
+	"lorawan.join": "lorawan.join", "lorawan.send": "lorawan.send", "lorawan.tx": "lorawan.send", "lorawan.recv": "lorawan.recv", "lorawan.rx": "lorawan.recv",
+	"module.on_receive": "module.on_receive", "module.onreceive": "module.on_receive", "module.listen": "module.on_receive",
+	"module.receive_callback": "module.on_receive", "lora.on_receive": "module.on_receive", "lora.listen": "module.on_receive",
+	"module.on_irq": "module.on_irq", "module.irq": "module.on_irq", "module.interrupt": "module.on_irq", "module.event": "module.on_irq",
+	"lora.irq": "module.on_irq", "lora.on_irq": "module.on_irq",
+	"uart.rx_isr": "uart.rx_isr", "uart.rx_callback": "uart.rx_isr", "uart.on_receive": "uart.rx_isr", "uart.interrupt": "uart.rx_isr",
+	"at.command": "at.command", "at.cmd": "at.command", "at.send": "at.command", "at.query": "at.command",
+	"at.wifi_join": "at.wifi_join", "wifi.connect": "at.wifi_join", "esp8266.connect": "at.wifi_join",
+	"at.tcp_connect": "at.tcp_connect", "tcp.connect": "at.tcp_connect", "at.tcp_send": "at.tcp_send", "tcp.send": "at.tcp_send",
+	"at.mqtt_publish": "at.mqtt_publish", "mqtt.publish": "at.mqtt_publish", "at.mqtt": "at.mqtt_publish",
+	"at.on_urc": "at.on_urc", "at.urc": "at.on_urc", "at.on_receive": "at.on_urc", "at.listen": "at.on_urc",
+	"component.init": "component.init", "sensor.init": "component.init", "device.init": "component.init",
+	"component.read": "component.read", "sensor.read": "component.read", "component.write": "component.write", "sensor.write": "component.write",
+	"component.on_irq": "component.on_irq", "sensor.on_irq": "component.on_irq", "component.on_event": "component.on_irq",
 	"g24.init": "module.init", "nrf.init": "module.init", "nrf24.init": "module.init", "rf433.init": "module.init",
 	"uwb.init": "module.init", "uwb.send": "module.send", "uwb.recv": "module.recv", "uwb.range": "uwb.range",
 	"module.initialize": "module.init", "module.tx": "module.send", "module.rx": "module.recv", "module.receive": "module.recv",
@@ -586,6 +610,9 @@ func resolveAIModuleHint(raw string, category string) string {
 	}{
 		{"sx127", "Ra-01"}, {"ra-01", "Ra-01"}, {"ra01", "Ra-01"}, {"sx126", "Ra-01S"}, {"ra-01s", "Ra-01S"},
 		{"ra-02", "Ra-02"}, {"ra-01h", "Ra-01H"}, {"ra-01sh", "Ra-01SH"}, {"ra-05", "Ra-05"},
+		{"nf-03", "NF-03"}, {"nf-01-s", "NF-01-S"}, {"nf-01-n", "NF-01-N"}, {"nf-02-pa", "NF-02-PA"},
+		{"nf-02-sm", "NF-02-SM"}, {"nf-02-pe", "NF-02-PE"}, {"nf-04", "NF-04"}, {"nf-04-mi", "NF-04-MI"},
+		{"nf-05", "NF-05"}, {"nf-05-s", "NF-05-S"},
 		{"nrf24", "NRF24L01P"}, {"bk2425", "BK2425"}, {"ci24r1", "CI24R1"}, {"si24r1", "SI24R1"},
 		{"sg01", "Ai-SG01"}, {"433", "Ai-SG01"},
 		{"bu01", "BU01"}, {"bu03", "BU03"}, {"bu04", "BU04"}, {"uwb", "BU03"},
@@ -638,10 +665,30 @@ func normalizeAIPlanParams(def *BlockDef, raw map[string]string, typeHint string
 			mapped = "command"
 		case "module_name", "model", "device":
 			mapped = "module"
+		case "component", "component_id", "sensor", "part":
+			mapped = "component"
 		}
 		if mapped != "" {
 			if pd, ok := byLower[mapped]; ok {
 				out[pd.Key] = v
+			}
+		}
+	}
+	// Resolve component names / model aliases (e.g. "DHT22", "OLED 0.96") to IDs.
+	if pd, ok := byLower["component"]; ok && pd.Kind == "component" {
+		if rawVal := strings.TrimSpace(out["component"]); rawVal != "" {
+			if id := ComponentIDFromChoice(rawVal); id != "" {
+				out["component"] = id
+			}
+		}
+	}
+	// Also allow a top-level "component" hint when the LLM used sensor.read etc.
+	if _, ok := byLower["component"]; ok {
+		if _, done := out["component"]; !done {
+			if rawVal := strings.TrimSpace(out["sensor"]); rawVal != "" {
+				if id := ComponentIDFromChoice(rawVal); id != "" {
+					out["component"] = id
+				}
 			}
 		}
 	}

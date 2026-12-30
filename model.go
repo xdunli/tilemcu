@@ -513,6 +513,15 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 			}
 		}
 		return opts[0]
+	case "component":
+		id := ComponentIDFromChoice(val)
+		if id == "" {
+			id = ComponentIDFromChoice(pd.Default)
+		}
+		if id == "" && len(componentDB) > 0 {
+			id = componentDB[0].ID
+		}
+		return id
 	case "routine":
 		if r != nil && p != nil {
 			for _, rt := range p.Routines {

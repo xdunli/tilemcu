@@ -10,14 +10,14 @@ import (
 
 func TestModulesAndChips(t *testing.T) {
 	mods := ListModules()
-	if len(mods) != 23 {
-		t.Fatalf("expected 23 Ai-Thinker modules, got %d", len(mods))
+	if len(mods) != 33 {
+		t.Fatalf("expected 33 Ai-Thinker modules, got %d", len(mods))
 	}
 	cats := map[string]int{}
 	for _, m := range mods {
 		cats[m.Category]++
 	}
-	if cats["lora"] != 14 || cats["g24"] != 4 || cats["rf433"] != 2 || cats["uwb"] != 3 {
+	if cats["lora"] != 14 || cats["g24"] != 14 || cats["rf433"] != 2 || cats["uwb"] != 3 {
 		t.Fatalf("unexpected module category counts: %+v", cats)
 	}
 	for _, want := range []string{"ASR6601", "TL3238E1", "STM32F103C8T6", "ESP32-C3", "ESP8266EX", "STC32G12K128", "PY32F030K18T"} {
@@ -122,21 +122,21 @@ func TestImportMessyPingPongProject(t *testing.T) {
 					// source path might be stored with different relative form
 					found := false
 					for pth := range p.ImportedFiles {
-					if strings.HasSuffix(strings.ReplaceAll(pth, "\\", "/"), "/"+base) || pth == base {
-						found = true
-						break
+						if strings.HasSuffix(strings.ReplaceAll(pth, "\\", "/"), "/"+base) || pth == base {
+							found = true
+							break
+						}
 					}
-				}
-				if !found {
-					keys := []string{}
-					for k := range p.ImportedFiles {
-						keys = append(keys, k)
+					if !found {
+						keys := []string{}
+						for k := range p.ImportedFiles {
+							keys = append(keys, k)
+						}
+						if len(keys) > 12 {
+							keys = keys[:12]
+						}
+						t.Fatalf("imported routine %s source %s not retained; keys sample=%v", r.ID, base, keys)
 					}
-					if len(keys) > 12 {
-						keys = keys[:12]
-					}
-					t.Fatalf("imported routine %s source %s not retained; keys sample=%v", r.ID, base, keys)
-				}
 				}
 			}
 		}

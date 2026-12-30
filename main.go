@@ -27,12 +27,18 @@ func isImportableSourceFile(path string) bool {
 //go:embed assets/icon.png
 var iconPNG []byte
 
-// brandLogo is the old M-circuit mark from the Tauri build, decoded once from
-// the transparent 512×512 PNG embedded above.
-var brandLogo *ui.Bitmap
+//go:embed assets/icon.svg
+var iconSVG []byte
+
+// brandLogo is the old M-circuit mark from the Tauri build. The SVG is kept as
+// a vector source so the header logo stays razor-sharp at any DPI/zoom; the
+// PNG is only a fallback if the SVG fails to parse.
+var brandLogo ui.ImageSource
 
 func init() {
-	if b, err := ui.DecodeBitmap(iconPNG); err == nil {
+	if svg, err := ui.ParseSVG(iconSVG); err == nil {
+		brandLogo = svg
+	} else if b, err := ui.DecodeBitmap(iconPNG); err == nil {
 		brandLogo = b
 	}
 }
@@ -65,10 +71,16 @@ func main() {
 		}
 		app.win.OnClose(func(e *mygo.CloseEvent) {
 			if app.forceClose || !app.projectDirty {
+				// Clean projects never have unsaved work worth recovering; make
+				// sure a stale recovery draft is not mistaken for a crash next time.
+				if !app.projectDirty {
+					app.clearAutoSaveDraft()
+				}
 				return
 			}
 			e.PreventDefault()
 			app.guardUnsaved("退出 TileMCU（未保存的修改将丢失）", func() {
+				app.clearAutoSaveDraft()
 				app.forceClose = true
 				if app.win != nil {
 					app.win.Close()

@@ -27,21 +27,33 @@ func projectDigest(p *Project) string {
 func (a *App) markProjectSaved() {
 	a.savedDigest = projectDigest(a.proj)
 	a.projectDirty = false
+	a.autoSaveNotice = ""
+	a.clearAutoSaveDraft()
 }
 
 // markProjectUnsavedNew marks a freshly created/imported/AI/restored project as
-// having no on-disk baseline yet.
+// having no on-disk baseline yet. Any previous recovery draft is discarded and
+// a new one is scheduled so crashing before Ctrl+S still recovers the work.
 func (a *App) markProjectUnsavedNew() {
 	a.savedDigest = ""
 	a.projectDirty = true
+	a.autoSaveNotice = ""
+	a.clearAutoSaveDraft()
+	a.scheduleAutoSave()
 }
 
 func (a *App) syncDirtyFromBaseline() {
 	if strings.TrimSpace(a.savedDigest) == "" {
 		a.projectDirty = true
-		return
+	} else {
+		a.projectDirty = projectDigest(a.proj) != a.savedDigest
 	}
-	a.projectDirty = projectDigest(a.proj) != a.savedDigest
+	if a.projectDirty {
+		a.scheduleAutoSave()
+	} else {
+		a.clearAutoSaveDraft()
+		a.autoSaveNotice = ""
+	}
 }
 
 // guardUnsaved runs next immediately when the project is clean; otherwise it

@@ -192,7 +192,7 @@ func TestChipPickerConfirmFlow(t *testing.T) {
 	a := newApp()
 	oldChip := a.proj.Chip
 	a.openChipPicker("header")
-	if !a.chipPickerOpen || a.chipPickerKind != chipPickerKindAll || a.chipPickerChoice != oldChip {
+	if !a.chipPickerOpen || a.chipPickerKind != chipPickerKindCommon || a.chipPickerChoice != oldChip {
 		t.Fatalf("unexpected picker initial state: open=%v kind=%s choice=%s", a.chipPickerOpen, a.chipPickerKind, a.chipPickerChoice)
 	}
 	a.chipPickerChoice = "STM32L476RETX"
@@ -225,15 +225,15 @@ func TestChipPickerConfirmFlow(t *testing.T) {
 
 func TestCoreGroupsAndPinSynthesis(t *testing.T) {
 	cases := map[string]string{
-		"ARM Cortex-M4":        "Cortex-M4",
-		"Arm Cortex-M4F":       "Cortex-M4",
-		"Cortex-M0+":           "Cortex-M0+",
-		"RISC-V 32-bit":        "RISC-V",
-		"RISC-V dual-core":     "RISC-V",
-		"Xtensa LX6 双核":       "Xtensa",
-		"增强型 1T 8051":         "8051",
-		"Arm China STAR-MC1":   "STAR-MC1",
-		"AVR megaAVR":          "AVR",
+		"ARM Cortex-M4":      "Cortex-M4",
+		"Arm Cortex-M4F":     "Cortex-M4",
+		"Cortex-M0+":         "Cortex-M0+",
+		"RISC-V 32-bit":      "RISC-V",
+		"RISC-V dual-core":   "RISC-V",
+		"Xtensa LX6 双核":      "Xtensa",
+		"增强型 1T 8051":        "8051",
+		"Arm China STAR-MC1": "STAR-MC1",
+		"AVR megaAVR":        "AVR",
 	}
 	for in, want := range cases {
 		if got := chipCoreGroup(in); got != want {

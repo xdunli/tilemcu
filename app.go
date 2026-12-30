@@ -116,13 +116,16 @@ type App struct {
 	versionRestoring  bool
 	routineFileFilter string
 
-	// Unsaved-change tracking and confirmation modal.
-	projectDirty  bool
-	savedDigest   string
-	unsavedOpen   bool
-	unsavedLabel  string
-	unsavedAction func()
-	forceClose    bool
+	// Unsaved-change tracking, autosave and crash confirmation modal.
+	projectDirty       bool
+	savedDigest        string
+	unsavedOpen        bool
+	unsavedLabel       string
+	unsavedAction      func()
+	forceClose         bool
+	autoSaveGen        int
+	autoSaveLastDigest string
+	autoSaveNotice     string
 
 	// Export dialog / remembered export destination state.
 	exportOpen        bool
@@ -245,6 +248,9 @@ func newApp() *App {
 	a.syncRememberedExportDir()
 	a.savedDigest = projectDigest(a.proj)
 	a.status = "示例工程「LED 闪烁」已载入：在画布上拖动代码块，或从左侧点击 / 拖入积木"
+	// If the previous process exited unexpectedly while edits were unsaved,
+	// restore that work automatically instead of showing the demo project.
+	a.restoreRecoveredDraft()
 	return a
 }
 
@@ -399,6 +405,7 @@ func (a *App) recordUndo(e undoEntry) {
 func (a *App) pushUndo() {
 	a.recordUndo(a.currentEntry())
 	a.projectDirty = true
+	a.scheduleAutoSave()
 }
 
 func (a *App) restoreEntry(e undoEntry) {
@@ -483,6 +490,7 @@ func (a *App) markEdit() {
 			}
 		})
 	}
+	a.scheduleAutoSave()
 }
 
 func cloneStrMap(in map[string]string) map[string]string {
@@ -538,7 +546,14 @@ func (a *App) addPaletteBlock(kind, presetModule, label, category string, wx, wy
 		return
 	}
 	if presetModule != "" {
-		b.Params["module"] = presetModule
+		if kind == "component.init" {
+			if cid := ComponentIDFromChoice(presetModule); cid != "" {
+				b.Params["component"] = cid
+				applyComponentInitDefaults(b, cid)
+			}
+		} else {
+			b.Params["module"] = presetModule
+		}
 		NormalizeBlockParams(b, ChipByName(a.proj.Chip), a.proj, r)
 	}
 	a.selectBlock(b.ID)
@@ -561,6 +576,20 @@ func snapGrid(v float32) float32 {
 
 func (a *App) deleteSelectedBlock() {
 	a.deleteSelectedBlocks()
+}
+
+// deleteSelectionAction is the keyboard (Del / Backspace) entry point: it
+// removes selected blocks first, then a selected edge, otherwise leaves a hint.
+func (a *App) deleteSelectionAction() {
+	if len(a.selectedBlockSet()) > 0 {
+		a.deleteSelectedBlocks()
+		return
+	}
+	if a.selectedEdgeID != "" {
+		a.deleteSelectedEdge()
+		return
+	}
+	a.status = "先点击画布上的积木或连线，再按 Del / Backspace 删除"
 }
 
 func (a *App) duplicateSelectedBlock() {
@@ -685,6 +714,7 @@ func (a *App) applyChipChange(newChip string) {
 	a.syncEditors()
 	a.editSessionActive = false
 	chip := ChipByName(newChip)
+	recordChipUsage(chip.Name)
 	a.status = fmt.Sprintf("已切换芯片：%s（%s / %s），引脚已自动适配", chip.Name, chip.Core, chip.Package)
 }
 
@@ -767,6 +797,12 @@ func collectPinUses(p *Project) []PinUse {
 					add(r, b, "irq", "模块 IRQ", "module")
 					add(r, b, "rst_n", "模块 RST", "module")
 				}
+			case "component.init":
+				role := "元器件引脚"
+				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
+					role = c.Name + " · " + c.Interface
+				}
+				add(r, b, "pin", role, "component")
 			}
 		}
 	}
@@ -968,6 +1004,11 @@ func (a *App) paramBuffer(b *Block, pd ParamDef) *string {
 		return p
 	}
 	val := b.Params[pd.Key]
+	if pd.Kind == "component" {
+		if cid := ComponentIDFromChoice(val); cid != "" {
+			val = ComponentLabelByID(cid)
+		}
+	}
 	if pd.Kind == "routine" {
 		if r := a.proj.RoutineByID(val); r != nil {
 			val = r.Name
@@ -981,6 +1022,28 @@ func (a *App) paramBuffer(b *Block, pd ParamDef) *string {
 	return p
 }
 
+// applyComponentInitDefaults fills bus/address/pin defaults matching the newly
+// selected component (used when the user switches the component dropdown or
+// drops a specific device from the palette).
+func applyComponentInitDefaults(b *Block, id string) {
+	c := ComponentByID(id)
+	if b == nil || c == nil {
+		return
+	}
+	if b.Params == nil {
+		b.Params = map[string]string{}
+	}
+	if b.Type == "component.init" {
+		b.Params["pin"] = c.DefaultPin
+		b.Params["bus"] = c.DefaultBus
+		if c.DefaultAddr == "" {
+			b.Params["address"] = "-"
+		} else {
+			b.Params["address"] = c.DefaultAddr
+		}
+	}
+}
+
 func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
 	val := raw
 	if pd.Kind == "routine" {
@@ -992,6 +1055,17 @@ func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
 			}
 		}
 	}
+	if pd.Kind == "component" {
+		prev := b.Params[pd.Key]
+		id := ComponentIDFromChoice(raw)
+		if id == "" {
+			id = prev
+		}
+		val = id
+		if !strings.EqualFold(prev, id) && b.Type == "component.init" {
+			applyComponentInitDefaults(b, id)
+		}
+	}
 	if b.Params == nil {
 		b.Params = map[string]string{}
 	}
@@ -1001,7 +1075,7 @@ func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
 		r = a.currentRoutine()
 	}
 	NormalizeBlockParams(b, ChipByName(a.proj.Chip), a.proj, r)
-	if pd.Kind == "module" || pd.Kind == "routine" {
+	if pd.Kind == "module" || pd.Kind == "routine" || pd.Kind == "component" {
 		a.refreshBlockBuffersKeepLabel()
 	}
 }
@@ -1053,7 +1127,13 @@ func (a *App) optionList(pd ParamDef, chip *ChipSpec) []string {
 		if pd.ModuleCat == "uwb" {
 			return ModuleNamesForCategory("uwb")
 		}
+		if pd.ModuleCat != "" && pd.ModuleCat != "all" {
+			return ModuleNamesForCategory(pd.ModuleCat)
+		}
 		return AllModuleNames()
+	}
+	if pd.Kind == "component" {
+		return ComponentOptions()
 	}
 	if pd.Kind == "pin" {
 		if chip != nil {

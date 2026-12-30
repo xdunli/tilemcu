@@ -157,8 +157,18 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 			switch b.Type {
 			case "flow.set", "flow.add", "bit.op", "math.op":
 				addVar(b.Params["variable"], "流程变量", BlockLabel(b, p))
-			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range":
+			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
+				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
+				"at.mqtt_publish", "component.read":
 				addVar(b.Params["variable"], "外设读取结果", BlockLabel(b, p))
+			case "lora.read_signal":
+				addVar(b.Params["rssi_var"], "LoRa RSSI", BlockLabel(b, p))
+				addVar(b.Params["snr_var"], "LoRa SNR", BlockLabel(b, p))
+			case "at.command":
+				addVar(b.Params["variable"], "AT 指令结果", BlockLabel(b, p))
+				if resp := strings.TrimSpace(b.Params["response"]); resp != "" {
+					addVar(resp, "AT 响应缓冲区", BlockLabel(b, p))
+				}
 			case "string.op":
 				addVar(b.Params["target"], "缓冲区 / 数组", BlockLabel(b, p))
 				if strings.HasPrefix(b.Params["op"], "strlen") {
@@ -190,7 +200,7 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 					addUnique(&st.Routines, Symbol{Kind: SymRoutine, Name: tgt.Name, Detail: tgt.ID, Source: r.Name})
 				}
 			}
-			if strings.HasPrefix(b.Type, "module.") || b.Type == "uwb.range" {
+			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
 					moduleSet[m.Name] = Symbol{Kind: SymModule, Name: m.Name, Detail: m.CategoryName + " · " + m.Interface}
 				}

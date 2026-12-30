@@ -59,6 +59,12 @@ func (a *App) view(c *ui.Context) {
 			a.startSaveProject(false)
 		}
 	}
+	// Delete / Backspace removes the focused canvas selection. Focused text
+	// fields consume these keys first, so editing a parameter never deletes a
+	// block. Guarded by the modal check so dialogs keep their own editing keys.
+	if !a.anyModalOpen() && (c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace)) {
+		a.deleteSelectionAction()
+	}
 
 	root := ui.Column(c).Fill().Background(p.Bg).Font(uiFont).FontSize(13).TextColor(p.Text)
 	root.DrawOver(func(pt *ui.Painter, r ui.Rect) {
@@ -109,9 +115,9 @@ func (a *App) view(c *ui.Context) {
 func (a *App) header(c *ui.Context, p palette) {
 	ui.Row(c).FillWidth().Height(50).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface).Children(func() {
 		if brandLogo != nil {
-			ui.Image(c, brandLogo).Width(28).Height(28).Tooltip("TileMCU · M 电路走线品牌标识")
+			ui.Image(c, brandLogo).Width(32).Height(32).Tooltip("TileMCU · M 电路走线品牌标识（SVG 矢量高清）")
 		} else {
-			ui.Box(c).Width(28).Height(28).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Box(c).Width(32).Height(32).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
 			})
 		}
@@ -260,29 +266,42 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					shown++
 				}
 				for _, m := range ListModules() {
-					hay := strings.ToLower(m.Name + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir)
+					hay := strings.ToLower(m.Name + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir + " " + ModuleSeriesText(m.Category))
 					if !strings.Contains(hay, query) {
 						continue
 					}
 					a.paletteModuleItem(c, p, m)
 					shown++
 				}
+				for _, cs := range ListComponents() {
+					hay := strings.ToLower(cs.Name + " " + cs.ID + " " + cs.Group + " " + cs.Interface + " " + cs.Models + " " + cs.Summary)
+					if !strings.Contains(hay, query) {
+						continue
+					}
+					a.paletteComponentItem(c, p, cs)
+					shown++
+				}
 				if shown == 0 {
-					ui.Text(c, "没有匹配的积木或模块。试试搜索“GPIO”“LoRa”“UWB”“串口”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
+					ui.Text(c, "没有匹配的积木、模块或元器件。试试搜索“GPIO”“LoRa”“UWB”“AT”“DHT22”“OLED”“MQ-2”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
 				}
 				return
 			}
 			cats := []struct {
 				title  string
 				cat    string
+				hint   string
 				filter func(string) bool
 			}{
-				{CatBasic, CatBasic, nil},
-				{CatPeripheral, CatPeripheral, func(t string) bool { return !isWirelessOpType(t) }},
-				{"无线模块操作", CatPeripheral, isWirelessOpType},
-				{CatTool, CatTool, nil},
-				{CatConfig, CatConfig, nil},
-				{CatNative, CatNative, nil},
+				{CatBasic, CatBasic, "", nil},
+				{CatPeripheral, CatPeripheral, "", func(t string) bool {
+					return !isWirelessOpType(t) && !isATOpType(t) && !isComponentOpType(t)
+				}},
+				{"无线模块操作（LoRa / LoRaWAN / 监听 / 中断）", CatPeripheral, "LoRa / LoRaWAN 参数配置、进入接收、休眠、RSSI/SNR、入网、上下行收发，以及收到消息与模块中断回调；配合下方模组组件使用，可在属性面板切换同系列任意型号。", isWirelessOpType},
+				{"串口接收中断与 AT 指令", CatPeripheral, "AT 指令工程完整链路：串口接收中断 / URC 监听 → AT 指令收发 → WiFi 连接 → TCP 连接/发送 → MQTT 发布；适用于 ESP8266 / ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT 与 LoRa 串口模组。", isATOpType},
+				{"传感器与元器件通用操作", CatPeripheral, "以下 4 个通用积木配合下方「传感器与元器件库」使用；选中积木后在右侧属性面板可切换器件并查看全部兼容型号。", isComponentOpType},
+				{CatTool, CatTool, "", nil},
+				{CatConfig, CatConfig, "", nil},
+				{CatNative, CatNative, "", nil},
 			}
 			for _, cat := range cats {
 				hasAny := false
@@ -296,6 +315,9 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					continue
 				}
 				sectionLabel(c, p, cat.title, "")
+				if cat.hint != "" {
+					ui.Text(c, cat.hint).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 4)
+				}
 				for _, def := range blockDefs {
 					if def.Hidden || def.Category != cat.cat || (cat.filter != nil && !cat.filter(def.Type)) {
 						continue
@@ -308,11 +330,13 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				}
 			}
 			// Built-in Ai-Thinker module components grouped by category.
-			modCats := []struct{ id, title, badge string }{
-				{"lora", "LoRa 模块组件", "14"},
-				{"g24", "2.4G 模块组件", "4"},
-				{"rf433", "RF433 模块组件", "2"},
-				{"uwb", "UWB 模块组件", "3"},
+			modCats := []struct {
+				id, title string
+			}{
+				{"lora", "LoRa 模块组件"},
+				{"g24", "2.4G 模块组件"},
+				{"rf433", "RF433 模块组件"},
+				{"uwb", "UWB 模块组件"},
 			}
 			for _, mc := range modCats {
 				first := true
@@ -321,15 +345,52 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 						continue
 					}
 					if first {
-						sectionLabel(c, p, mc.title, mc.badge)
+						sectionLabel(c, p, mc.title, fmt.Sprintf("%d 款 · %d 个兼容型号", countModulesInCategory(mc.id), len(ModuleSeriesNames(mc.id))))
+						if mc.id == "lora" {
+							ui.Text(c, "全系列："+ModuleSeriesText("lora")).FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+							ui.Text(c, "点击或拖入会添加「模块初始化」；其他参数配置、进入接收、休眠、RSSI/SNR、LoRaWAN 配置/入网/收发、监听消息与中断回调请用上方「无线模块操作」积木，并在属性面板选择对应型号。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 4)
+						}
 						first = false
 					}
 					a.paletteModuleItem(c, p, m)
 				}
 			}
-			ui.Text(c, "共 23 个 Ai-Thinker 官方驱动模块：点击或拖入即可加入「无线模块初始化」组件，导出时自动附带对应驱动头文件。").FontSize(10.5).TextColor(p.Text4).Wrap().Padding(4, 6, 8, 6)
+			// Component / sensor / actuator / display library.
+			components := ListComponents()
+			if len(components) > 0 {
+				sectionLabel(c, p, "传感器与元器件库", fmt.Sprintf("%d 类 · 型号全部列出", len(components)))
+				ui.Text(c, "点击或拖入即可添加「元器件初始化」积木；下方与属性面板均完整列出同驱动的全部兼容型号，不省略、不偷懒。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+				for _, group := range ComponentGroups() {
+					sectionLabel(c, p, group, "")
+					for _, cs := range components {
+						if cs.Group != group {
+							continue
+						}
+						a.paletteComponentItem(c, p, cs)
+					}
+				}
+			}
+			ui.Text(c, fmt.Sprintf("现有 %d 个 Ai-Thinker 官方驱动模块（%d 个同驱动兼容型号）与 %d 类元器件/传感器，均可在属性面板查看完整型号列表。", len(ListModules()), totalModuleSeriesModels(), len(components))).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
 		})
 	})
+}
+
+func countModulesInCategory(cat string) int {
+	n := 0
+	for _, m := range ListModules() {
+		if m.Category == cat {
+			n++
+		}
+	}
+	return n
+}
+
+func totalModuleSeriesModels() int {
+	n := 0
+	for _, cat := range []string{"lora", "g24", "rf433", "uwb"} {
+		n += len(ModuleSeriesNames(cat))
+	}
+	return n
 }
 
 func sectionLabel(c *ui.Context, p palette, title, badge string) {
@@ -368,6 +429,12 @@ func (a *App) paletteModuleItem(c *ui.Context, p palette, m ModuleSpec) {
 	sub := fmt.Sprintf("%s · %s · %s", m.CategoryName, m.Interface, m.Summary)
 	// Reuse paletteItem with preset module and per-module color category name.
 	a.paletteItem(c, p, "module.init", m.Name, m.Name+" 模块组件", sub, "module:"+m.Category)
+}
+
+func (a *App) paletteComponentItem(c *ui.Context, p palette, cs ComponentSpec) {
+	modelList := strings.Split(cs.Models, " / ")
+	sub := fmt.Sprintf("%s · 全部 %d 款：%s", cs.Interface, len(modelList), cs.Models)
+	a.paletteItem(c, p, "component.init", cs.ID, cs.Name, sub, "component:"+cs.Group)
 }
 
 func (a *App) routinesTab(c *ui.Context, p palette) {
@@ -928,7 +995,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				ui.Column(c).FillWidth().Gap(3).Children(func() {
 					ui.Text(c, pd.Label).FontSize(10.8).TextColor(p.Text3).SingleLine()
 					switch pd.Kind {
-					case "select", "pin", "module", "routine":
+					case "select", "pin", "module", "routine", "component":
 						opts := a.optionList(pd, chip)
 						cur := *buf
 						has := false
@@ -970,6 +1037,28 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 						ui.Text(c, pd.Help).FontSize(10).TextColor(p.Text4).Wrap()
 					}
 				})
+			}
+			switch {
+			case strings.HasPrefix(b.Type, "component."):
+				if help := ComponentHelpText(b.Params["component"]); help != "" {
+					ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
+						ui.Text(c, "全部兼容型号 / 通道说明").FontSize(10.8).Bold().TextColor(p.Text2)
+						ui.Text(c, help).FontSize(10.5).TextColor(p.Text3).Wrap()
+					})
+				}
+			default:
+				if isWirelessOpType(b.Type) || b.Type == "module.init" {
+					if m := ModuleByName(b.Params["module"]); m != nil {
+						series := ModuleSeriesNames(m.Category)
+						ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
+							ui.Text(c, fmt.Sprintf("同驱动系列型号（%d 款，共用本积木配置）", len(series))).FontSize(10.8).Bold().TextColor(p.Text2)
+							ui.Text(c, strings.Join(series, " / ")).FontSize(10.5).TextColor(p.Text3).Wrap()
+							if cap := ModuleCapabilitySummary(m.Category); cap != "" {
+								ui.Text(c, cap).FontSize(10.2).TextColor(p.Text4).Wrap()
+							}
+						})
+					}
+				}
 			}
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				dupLabel, delLabel := "复制代码块", "删除代码块"
@@ -1223,8 +1312,11 @@ func (a *App) statusBar(c *ui.Context, p palette) {
 			msg = a.busyText
 		}
 		ui.Text(c, msg).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(msg)
+		if a.autoSaveNotice != "" {
+			ui.Text(c, "⟳ "+a.autoSaveNotice).FontSize(10.5).Bold().TextColor(p.Accent).SingleLine().Tooltip("自动保存已开启：编辑停止约 0.8 秒后自动写入工程文件，新工程写入崩溃恢复草稿；意外退出后下次启动会自动恢复")
+		}
 		if a.projectDirty {
-			ui.Text(c, "● 未保存 · Ctrl+S 保存").FontSize(10.5).Bold().TextColor(p.Warn).SingleLine().Tooltip("当前工程有尚未写入磁盘的修改，关闭或替换工程前会提醒保存")
+			ui.Text(c, "● 未保存 · Ctrl+S 保存").FontSize(10.5).Bold().TextColor(p.Warn).SingleLine().Tooltip("当前工程有尚未写入磁盘的修改，关闭或替换工程前会提醒保存；自动保存草稿已同步写入恢复目录")
 		} else if strings.TrimSpace(a.projectPath) != "" {
 			ui.Text(c, "已保存").FontSize(10.5).TextColor(p.Success).SingleLine().Tooltip(a.projectPath)
 		} else {

@@ -9,6 +9,7 @@ type PortDef struct {
 }
 
 // ParamDef describes one editable parameter in the inspector.
+// Kind: text | number | select | pin | module | component | routine | code
 type ParamDef struct {
 	Key         string
 	Label       string
@@ -328,6 +329,180 @@ func buildBlockDefs() []*BlockDef {
 			moduleParam("uwb"),
 			{Key: "variable", Label: "距离保存到", Kind: "text", Default: "distance_mm"},
 		}})
+	// ---- LoRa / LoRaWAN 完整操作链（全部同驱动型号共用） ----
+	add(&BlockDef{Type: "lora.config", Name: "LoRa 参数配置", Category: "无线模块",
+		Description: "配置 LoRa 物理层参数：频率、带宽、扩频因子、编码率、发射功率、同步字、CRC 与前导码。适用同驱动全系列：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "frequency", Label: "载波频率 (MHz)", Kind: "text", Default: "433.0", Help: "Ra-01/Ra-02 常用 433/470；Ra-01H/Ra-02 等 803–930MHz 型号填 868/915 等"},
+			{Key: "bandwidth", Label: "带宽 (kHz)", Kind: "select", Default: "125", Options: []string{"125", "250", "500"}},
+			{Key: "sf", Label: "扩频因子 SF", Kind: "select", Default: "9", Options: []string{"7", "8", "9", "10", "11", "12"}},
+			{Key: "cr", Label: "编码率 CR", Kind: "select", Default: "4/7", Options: []string{"4/5", "4/6", "4/7", "4/8"}},
+			{Key: "power", Label: "发射功率 (dBm)", Kind: "number", Default: "17", Help: "SX127x 通常 2–20 dBm；高功率型号按模组规格填写"},
+			{Key: "sync", Label: "同步字 SyncWord", Kind: "text", Default: "0x12", Help: "私有协议常用 0x12；LoRaWAN 常用 0x34"},
+			{Key: "crc", Label: "载荷 CRC", Kind: "select", Default: "开启", Options: []string{"开启", "关闭"}},
+			{Key: "preamble", Label: "前导码长度", Kind: "number", Default: "8"},
+		},
+		CodeTemplate: "{prefix}_LoraConfig({frequency}f, {bandwidth}, {sf}, {cr_value}, {power}, {sync}, {crc_on}, {preamble});"})
+	add(&BlockDef{Type: "lora.start_receive", Name: "LoRa 进入接收", Category: "无线模块",
+		Description: "让 LoRa 模块进入接收监听（连续接收或单次超时接收）。收到数据后会触发「监听消息 / 模块中断」回调子程序。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "mode", Label: "接收模式", Kind: "select", Default: "连续接收", Options: []string{"连续接收", "单次接收(超时)"}},
+			{Key: "timeout_ms", Label: "单次超时 (ms)", Kind: "number", Default: "3000"},
+		}})
+	add(&BlockDef{Type: "lora.sleep", Name: "LoRa 休眠 / 待机", Category: "无线模块",
+		Description: "将 LoRa 模块切换到低功耗休眠（SLEEP）或待机（STANDBY）模式。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "mode", Label: "功耗模式", Kind: "select", Default: "待机 STANDBY", Options: []string{"待机 STANDBY", "休眠 SLEEP"}},
+		}})
+	add(&BlockDef{Type: "lora.read_signal", Name: "LoRa 读取 RSSI / SNR", Category: "无线模块",
+		Description: "读取最近一次收包的信号强度 RSSI（dBm）与信噪比 SNR（dB），保存到两个变量。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "rssi_var", Label: "RSSI 保存到", Kind: "text", Default: "lora_rssi"},
+			{Key: "snr_var", Label: "SNR 保存到", Kind: "text", Default: "lora_snr"},
+		}})
+	add(&BlockDef{Type: "lorawan.config", Name: "LoRaWAN 参数配置", Category: "无线模块",
+		Description: "配置 LoRaWAN 区域、激活方式（OTAA/ABP）、DevEUI、AppEUI/JoinEUI、AppKey、DevAddr、NwkSKey、AppSKey、ADR 与数据速率。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "region", Label: "区域频段", Kind: "select", Default: "CN470", Options: []string{"CN470", "CN779", "EU868", "US915", "AU915", "AS923", "KR920", "IN865"}},
+			{Key: "activation", Label: "激活方式", Kind: "select", Default: "OTAA", Options: []string{"OTAA", "ABP"}},
+			{Key: "dev_eui", Label: "DevEUI (16 位十六进制)", Kind: "text", Default: "0011223344556677"},
+			{Key: "join_eui", Label: "AppEUI / JoinEUI", Kind: "text", Default: "70B3D57ED0000000"},
+			{Key: "app_key", Label: "AppKey (32 位十六进制)", Kind: "text", Default: "2B7E151628AED2A6ABF7158809CF4F3C"},
+			{Key: "dev_addr", Label: "DevAddr（ABP）", Kind: "text", Default: "26011BDA"},
+			{Key: "nwk_skey", Label: "NwkSKey（ABP）", Kind: "text", Default: "2B7E151628AED2A6ABF7158809CF4F3C"},
+			{Key: "app_skey", Label: "AppSKey（ABP）", Kind: "text", Default: "2B7E151628AED2A6ABF7158809CF4F3C"},
+			{Key: "adr", Label: "ADR 自适应速率", Kind: "select", Default: "开启", Options: []string{"开启", "关闭"}},
+			{Key: "data_rate", Label: "数据速率", Kind: "select", Default: "ADAPTIVE", Options: []string{"ADAPTIVE", "SF7BW125", "SF8BW125", "SF9BW125", "SF10BW125", "SF11BW125", "SF12BW125", "SF7BW250"}},
+		}})
+	add(&BlockDef{Type: "lorawan.join", Name: "LoRaWAN 入网", Category: "无线模块",
+		Description: "执行 LoRaWAN 入网（OTAA Join 或 ABP 自动就绪），超时返回结果 1/0 到变量。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "timeout_ms", Label: "入网超时 (ms)", Kind: "number", Default: "10000"},
+			{Key: "variable", Label: "入网结果保存到", Kind: "text", Default: "lora_join_ok"},
+		}})
+	add(&BlockDef{Type: "lorawan.send", Name: "LoRaWAN 发送上行", Category: "无线模块",
+		Description: "发送 LoRaWAN 上行数据帧（可设置 FPort 与确认/非确认帧），结果保存到变量。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "data", Label: "上行内容", Kind: "text", Default: "hello lorawan"},
+			{Key: "port", Label: "FPort (1-223)", Kind: "number", Default: "2"},
+			{Key: "confirmed", Label: "帧类型", Kind: "select", Default: "非确认帧", Options: []string{"非确认帧", "确认帧"}},
+			{Key: "variable", Label: "发送结果保存到", Kind: "text", Default: "lora_uplink_ok"},
+		}})
+	add(&BlockDef{Type: "lorawan.recv", Name: "LoRaWAN 接收下行", Category: "无线模块",
+		Description: "尝试读取 LoRaWAN 下行数据帧并保存长度到变量。适用：" + ModuleSeriesText("lora"),
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "lora", Params: []ParamDef{
+			moduleParam("lora"),
+			{Key: "variable", Label: "长度保存到变量", Kind: "text", Default: "lora_down_len"},
+		}})
+	add(&BlockDef{Type: "module.on_receive", Name: "监听无线消息（接收回调）", Category: "无线模块",
+		Description: "注册收到无线消息时的回调子程序（中断监听）。主流程从「后续」继续；连在「收到消息时」端口后的积木会生成回调函数，回调中可调用「无线接收 / 模组接收」或 LoRaWAN 下行接收读取数据。适用：" + ModuleSeriesText("lora") + "；2.4G：" + ModuleSeriesText("g24") + "；RF433：" + ModuleSeriesText("rf433") + "；UWB：" + ModuleSeriesText("uwb"),
+		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "收到消息时"}}, ModuleOnly: "all", Params: []ParamDef{moduleParam("all")}})
+	add(&BlockDef{Type: "module.on_irq", Name: "模块中断事件回调", Category: "无线模块",
+		Description: "注册模块事件中断回调（接收完成 / 发送完成 / 接收超时 / CRC 错误 / 入网成功等），连在「中断事件」后的积木生成回调函数。适用：" + ModuleSeriesText("lora") + "；" + ModuleSeriesText("g24") + "；" + ModuleSeriesText("rf433") + "；" + ModuleSeriesText("uwb"),
+		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "中断事件"}}, ModuleOnly: "all", Params: []ParamDef{
+			moduleParam("all"),
+			{Key: "event", Label: "中断事件", Kind: "select", Default: "接收完成", Options: []string{"接收完成", "发送完成", "接收超时", "CRC 错误", "入网成功", "任意中断"}},
+		}})
+
+	// ---- 串口接收中断与 AT 指令工程 ----
+	add(&BlockDef{Type: "uart.rx_isr", Name: "串口接收中断回调", Category: "通信总线",
+		Description: "开启 UART 接收中断并注册回调子程序。连在「收到数据时」后面的积木生成带参回调 void handler(const uint8_t *data, int len)：可内联 C 代码里直接使用 data/len，或用串口发送 / AT 指令积木响应。是 AT 指令异步接收、URC 上报、协议帧解析的关键积木。",
+		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "收到数据时"}}, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART1"},
+			{Key: "mode", Label: "中断模式", Kind: "select", Default: "空闲中断", Options: []string{"空闲中断", "RxCplt 字节中断"}},
+		}})
+	add(&BlockDef{Type: "at.command", Name: "AT 指令收发（等待响应）", Category: "通信总线",
+		Description: "发送 AT 指令并等待期望响应（如 OK / READY / >），返回成功标志 1/0 并把原始响应保存到缓冲区。适用于全部 UART AT 模组：ESP8266（ESP-01/ESP-12F 等）、ESP32 AT、NB-IoT（BC26/BC28/BC95/M5311/SIM7020 等）、4G Cat.1（EC800/Air724UG/ML307/A7670 等）、GSM/GPRS（SIM800C/SIM900A/A9G 等）、蓝牙 AT（HC-05/JDY-31 等）、LoRa 串口 AT（E22/E220/E32 等）。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "command", Label: "AT 指令", Kind: "text", Default: "AT", Placeholder: "例如 AT / AT+CWMODE=1 / AT+CGATT?"},
+			{Key: "expect", Label: "期望响应", Kind: "text", Default: "OK", Placeholder: "OK / READY / SEND OK / >；留空表示只发送"},
+			{Key: "timeout_ms", Label: "超时 (ms)", Kind: "number", Default: "1000"},
+			{Key: "variable", Label: "结果保存到变量", Kind: "text", Default: "at_ok"},
+			{Key: "response", Label: "响应缓冲区名", Kind: "text", Default: "at_resp", Help: "生成 char <名称>[256] 保存模组原始响应，可在内联 C 代码 / 字符串积木中读取"},
+		}})
+	add(&BlockDef{Type: "at.wifi_join", Name: "AT 连接 WiFi 热点", Category: "通信总线",
+		Description: "组合发送 AT+CWMODE=1、AT+CWJAP 并等待 WIFI GOT IP（自动重试/超时），结果保存到变量。适用 ESP8266（ESP-01/01S/07/12E/12F/12S/12N 等）与 ESP32 AT（WROOM/WROVER/S2/S3/C2/C3/C6 等）。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "ssid", Label: "WiFi 名称 SSID", Kind: "text", Default: "TileMCU_WiFi"},
+			{Key: "password", Label: "WiFi 密码", Kind: "text", Default: "12345678"},
+			{Key: "timeout_ms", Label: "连接超时 (ms)", Kind: "number", Default: "15000"},
+			{Key: "variable", Label: "结果保存到变量", Kind: "text", Default: "wifi_ok"},
+		}})
+	add(&BlockDef{Type: "at.tcp_connect", Name: "AT 建立 TCP 连接", Category: "通信总线",
+		Description: "发送 AT+CIPSTART=\"TCP\",host,port 并等待连接成功，结果保存到变量。适用于 ESP8266 / ESP32 AT / NB-IoT / 4G Cat.1 / GSM 等支持标准 AT+CIPSTART 的模组。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "host", Label: "服务器地址 / IP", Kind: "text", Default: "192.168.1.100"},
+			{Key: "port", Label: "端口", Kind: "number", Default: "8080"},
+			{Key: "timeout_ms", Label: "超时 (ms)", Kind: "number", Default: "5000"},
+			{Key: "variable", Label: "结果保存到变量", Kind: "text", Default: "tcp_ok"},
+		}})
+	add(&BlockDef{Type: "at.tcp_send", Name: "AT 发送 TCP 数据", Category: "通信总线",
+		Description: "使用 AT+CIPSEND 发送字符串数据并等待 SEND OK，返回成功标志。适用于 ESP8266 / ESP32 AT / NB-IoT / 4G Cat.1 / GSM 等。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "data", Label: "发送内容", Kind: "text", Default: "hello tcp"},
+			{Key: "variable", Label: "结果保存到变量", Kind: "text", Default: "tcp_sent"},
+		}})
+	add(&BlockDef{Type: "at.mqtt_publish", Name: "AT MQTT 发布消息", Category: "通信总线",
+		Description: "通过 AT+MQTTPUB 发布 MQTT 消息并等待成功响应。适用于 ESP8266 / ESP32 AT、EC800/Air724UG/ML307/A7670 等 4G Cat.1、BC26/BC28 等 NB-IoT 模组。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "topic", Label: "MQTT 主题 Topic", Kind: "text", Default: "tilemcu/status"},
+			{Key: "payload", Label: "消息内容 Payload", Kind: "text", Default: "{\"online\":1}"},
+			{Key: "qos", Label: "QoS", Kind: "select", Default: "0", Options: []string{"0", "1", "2"}},
+			{Key: "timeout_ms", Label: "超时 (ms)", Kind: "number", Default: "5000"},
+			{Key: "variable", Label: "结果保存到变量", Kind: "text", Default: "mqtt_ok"},
+		}})
+	add(&BlockDef{Type: "at.on_urc", Name: "监听串口上报 URC（中断回调）", Category: "通信总线",
+		Description: "注册串口接收中断并监听 AT 模组主动上报（URC）或任意串口数据：匹配关键字（留空=任意字节）时执行回调子程序，回调可读取 data/len 或直接调用 AT / 串口发送积木。适用于 +RECEIVE / +IPD / +MQTTSUBRECV / RING / CLOSED 等异步消息处理。",
+		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "收到数据 / URC 时"}}, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "keyword", Label: "匹配关键字（空=任意）", Kind: "text", Default: "RECV", Placeholder: "例如 +IPD / +RECEIVE / OK；留空匹配任意串口数据"},
+		}})
+
+	// ---- 传感器 / 元器件通用积木 ----
+	componentParam := func() ParamDef {
+		return ParamDef{Key: "component", Label: "元器件 / 模组", Kind: "component", Default: "dht",
+			Help: "下拉选择具体元器件；下方会列出该器件全部兼容型号，同驱动代码的不同型号完整列出不省略"}
+	}
+	add(&BlockDef{Type: "component.init", Name: "元器件初始化", Category: CatPeripheral,
+		Description: "初始化传感器 / 显示 / 执行器 / 存储 / 透传模组。覆盖 45+ 类常用器件与 AT 模组；每个器件在左侧面板、属性面板和提示中完整列出全部兼容型号。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+			pinParam("pin", "引脚（单总线/GPIO/片选等）", "PA0"),
+			{Key: "bus", Label: "总线 / 实例（I2C/SPI/UART/TIM）", Kind: "text", Default: "GPIO", Placeholder: "I2C1 / SPI1 / USART2 / TIM3 / ADC1 / GPIO"},
+			{Key: "address", Label: "I2C 地址 / 通道（无则填 -）", Kind: "text", Default: "-", Placeholder: "0x3C / 0x3D / -"},
+		}})
+	add(&BlockDef{Type: "component.read", Name: "元器件读取", Category: CatPeripheral,
+		Description: "从所选传感器 / 模组读取一个通道并保存到变量（如温度、湿度、CO2、距离、电流、坐标、时间等）。具体通道示例见属性面板帮助。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+			{Key: "channel", Label: "读取通道", Kind: "text", Default: "value", Placeholder: "temperature / humidity / co2 / distance / current / x / time …"},
+			{Key: "variable", Label: "保存到变量", Kind: "text", Default: "sensor_value"},
+		}})
+	add(&BlockDef{Type: "component.write", Name: "元器件写入 / 控制", Category: CatPeripheral,
+		Description: "向所选显示 / 执行器 / 模组写入通道或控制值（如继电器 on/off、舵机角度、灯带颜色、OLED 文本、EEPROM 数据等）。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+			{Key: "channel", Label: "写入通道", Kind: "text", Default: "value", Placeholder: "on_off / angle / speed / color / text / addr:data …"},
+			{Key: "value", Label: "写入值", Kind: "text", Default: "1"},
+		}})
+	add(&BlockDef{Type: "component.on_irq", Name: "元器件中断 / 事件回调", Category: CatPeripheral,
+		Description: "为所选元器件注册数据就绪 / 阈值越界 / 按键触发 / 电平变化等中断回调；连在「事件触发时」后面的积木生成回调函数。覆盖传感器、触摸、编码器、RFID、指纹与通信模组。",
+		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "事件触发时"}}, Params: []ParamDef{
+			componentParam(),
+			{Key: "event", Label: "触发事件", Kind: "select", Default: "数据就绪", Options: []string{"数据就绪", "阈值越界", "按键/触发", "上升沿", "下降沿", "低电平", "高电平", "任意事件"}},
+		}})
 
 	// ---- 自定义代码 ----
 	add(&BlockDef{Type: "code.custom", Name: "内联 C 代码", Category: "自定义代码", Description: "在当前流程位置插入任意 C 语句（原生 C 代码块：内联位置）。",
@@ -373,7 +548,21 @@ func buildBlockDefs() []*BlockDef {
 }
 
 func isWirelessOpType(t string) bool {
-	return strings.HasPrefix(t, "module.") || t == "uwb.range"
+	return strings.HasPrefix(t, "module.") || strings.HasPrefix(t, "lora.") || strings.HasPrefix(t, "lorawan.") || t == "uwb.range"
+}
+
+func isATOpType(t string) bool {
+	return strings.HasPrefix(t, "at.") || t == "uart.rx_isr"
+}
+
+func isComponentOpType(t string) bool {
+	return strings.HasPrefix(t, "component.")
+}
+
+// isLoRaFamilyOp reports whether the block references a LoRa/LoRaWAN module
+// param and therefore needs a LoRa driver header and symbol-table module entry.
+func isLoRaFamilyOp(t string) bool {
+	return strings.HasPrefix(t, "lora.") || strings.HasPrefix(t, "lorawan.")
 }
 
 func BlockDefByType(t string) *BlockDef {
@@ -405,6 +594,53 @@ func BlockLabel(b *Block, p *Project) string {
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			action := map[string]string{"module.init": "初始化", "module.send": "发送", "module.recv": "接收", "module.command": "指令", "uwb.range": "测距"}[b.Type]
 			return m.Name + " " + action
+		}
+	case "lora.config":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " LoRa 参数配置"
+	case "lora.start_receive":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " 进入接收"
+	case "lora.sleep":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " " + b.Params["mode"]
+	case "lora.read_signal":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " 读 RSSI/SNR"
+	case "lorawan.config":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " LoRaWAN 配置"
+	case "lorawan.join":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " LoRaWAN 入网"
+	case "lorawan.send":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " LoRaWAN 发送"
+	case "lorawan.recv":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " LoRaWAN 接收"
+	case "module.on_receive":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " 监听消息"
+	case "module.on_irq":
+		return moduleNameOr(b.Params["module"], "Ra-01") + " 中断·" + b.Params["event"]
+	case "uart.rx_isr":
+		return b.Params["instance"] + " 接收中断"
+	case "at.command":
+		return "AT: " + truncateText(b.Params["command"], 18)
+	case "at.wifi_join":
+		return "WiFi 连接 " + truncateText(b.Params["ssid"], 16)
+	case "at.tcp_connect":
+		return "TCP 连接 " + b.Params["host"] + ":" + b.Params["port"]
+	case "at.tcp_send":
+		return "TCP 发送 " + truncateText(b.Params["data"], 16)
+	case "at.mqtt_publish":
+		return "MQTT 发布 " + truncateText(b.Params["topic"], 16)
+	case "at.on_urc":
+		return b.Params["instance"] + " 监听 URC"
+	case "component.init", "component.read", "component.write", "component.on_irq":
+		if c := ComponentByID(b.Params["component"]); c != nil {
+			switch b.Type {
+			case "component.init":
+				return c.Name + " 初始化"
+			case "component.read":
+				return c.Name + " 读 " + b.Params["channel"]
+			case "component.write":
+				return c.Name + " 写 " + truncateText(b.Params["value"], 12)
+			case "component.on_irq":
+				return c.Name + " 中断·" + b.Params["event"]
+			}
 		}
 	case "call.routine":
 		if p != nil {
@@ -521,6 +757,56 @@ func BlockSummary(b *Block, p *Project) string {
 		return truncateText(b.Params["command"], 22)
 	case "uwb.range":
 		return "→ " + b.Params["variable"] + " (mm)"
+	case "lora.config":
+		return b.Params["frequency"] + "MHz · SF" + b.Params["sf"] + " · BW" + b.Params["bandwidth"] + "k · " + b.Params["power"] + "dBm"
+	case "lora.start_receive":
+		if b.Params["mode"] == "单次接收(超时)" {
+			return "超时 " + b.Params["timeout_ms"] + "ms"
+		}
+		return "连续监听，收到消息触发回调"
+	case "lora.sleep":
+		return "低功耗模式切换"
+	case "lora.read_signal":
+		return b.Params["rssi_var"] + " / " + b.Params["snr_var"]
+	case "lorawan.config":
+		return b.Params["region"] + " · " + b.Params["activation"] + " · DR " + b.Params["data_rate"] + " · ADR " + b.Params["adr"]
+	case "lorawan.join":
+		return "超时 " + b.Params["timeout_ms"] + "ms → " + b.Params["variable"]
+	case "lorawan.send":
+		return "FPort " + b.Params["port"] + " · " + b.Params["confirmed"] + " → " + b.Params["variable"]
+	case "lorawan.recv":
+		return "下行长度 → " + b.Params["variable"]
+	case "module.on_receive":
+		return "注册收到消息回调子程序"
+	case "module.on_irq":
+		return "事件：" + b.Params["event"]
+	case "uart.rx_isr":
+		return b.Params["mode"] + " · 回调读取 data/len"
+	case "at.command":
+		return "期望 " + truncateText(b.Params["expect"], 14) + " · 响应→" + b.Params["response"] + " · 结果→" + b.Params["variable"]
+	case "at.wifi_join":
+		return b.Params["ssid"] + " → " + b.Params["variable"]
+	case "at.tcp_connect":
+		return b.Params["host"] + ":" + b.Params["port"] + " → " + b.Params["variable"]
+	case "at.tcp_send":
+		return truncateText(b.Params["data"], 20) + " → " + b.Params["variable"]
+	case "at.mqtt_publish":
+		return b.Params["topic"] + " · QoS" + b.Params["qos"] + " → " + b.Params["variable"]
+	case "at.on_urc":
+		if strings.TrimSpace(b.Params["keyword"]) == "" {
+			return "匹配任意串口数据并触发回调"
+		}
+		return "关键字 " + b.Params["keyword"] + " → 回调"
+	case "component.init":
+		if c := ComponentByID(b.Params["component"]); c != nil {
+			return c.Interface + " · " + b.Params["bus"] + " · " + b.Params["pin"]
+		}
+	case "component.read":
+		return b.Params["channel"] + " → " + b.Params["variable"]
+	case "component.write":
+		return b.Params["channel"] + " ← " + truncateText(b.Params["value"], 18)
+	case "component.on_irq":
+		return "事件：" + b.Params["event"]
 	case "code.custom", "code.raw":
 		line := strings.TrimSpace(strings.Split(b.Params["code"], "\n")[0])
 		if line == "" {
@@ -583,4 +869,14 @@ func truncateText(s string, max int) string {
 		return string(r[:max])
 	}
 	return string(r[:max-1]) + "…"
+}
+
+func moduleNameOr(name, fallback string) string {
+	if m := ModuleByName(name); m != nil {
+		return m.Name
+	}
+	if strings.TrimSpace(name) != "" {
+		return name
+	}
+	return fallback
 }

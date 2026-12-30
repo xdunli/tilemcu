@@ -492,12 +492,13 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			return
 		}
 		selected := a.isBlockSelected(b.ID)
-		// The card is always laid out in its unrotated horizontal form and
-		// then turned around its center for vertical/reversed orientations.
+		// The card shell (background, accent strip, ports) rotates with its
+		// orientation, while all text is drawn afterwards in screen space so
+		// it always stays upright and readable at every rotation.
 		centerX, centerY := screenX+bwZ/2, screenY+bhZ/2
 		sw, sh := blockWidth*z, blockHeight*z
 
-		drawCard := func() {
+		drawShell := func() {
 			sx, sy := centerX-sw/2, centerY-sh/2
 			radius := float32(11) * z
 			if radius < 4 {
@@ -530,55 +531,9 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			}
 			p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, catCol, stripW/2)
 
-			// Title.
-			title := BlockLabel(b, a.proj)
-			typeText := def.Name
-			if b.Type == "code.function" {
-				typeText = "导入函数"
-			}
-			titleSize := float32(14.5) * z
-			if titleSize < 7.5 {
-				titleSize = 7.5
-			}
-			typeSize := float32(10.2) * z
-			if typeSize < 6.5 {
-				typeSize = 6.5
-			}
-			typeW := approxTextWidth(typeText, typeSize)
-			showType := sw > 140*z && sw-30*z-typeW > 70*z
-			titleMaxW := sw - 27*z
-			if showType {
-				titleMaxW -= typeW + 9*z
-			}
-			title = fitRunesWidth(title, titleMaxW, titleSize)
-			p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
-
-			// Type / category label on the top right.
-			if showType {
-				p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
-			}
-
-			// Summary.
-			summary := BlockSummary(b, a.proj)
-			sumSize := float32(11.2) * z
-			if sumSize < 7 {
-				sumSize = 7
-			}
-			summary = fitRunesWidth(summary, sw-28*z, sumSize)
-			p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
-
-			// Footer hint: important params (pin / instance) or module badge.
-			footer := blockFooter(b)
-			if footer != "" {
-				fSize := float32(9.8) * z
-				if fSize >= 6.8 {
-					p.Text(sx+15*z, sy+sh-21*z, fitRunesWidth(footer, sw-28*z, fSize), fSize, pal.Text4)
-				}
-			}
-
 			// Ports are drawn in the card's local coordinates; the painter
-			// transform above rotates them together with the card.
-			drawPorts := func(output bool) {
+			// transform rotates the circles together with the card shell.
+			drawPortDots := func(output bool) {
 				ports := def.Inputs
 				if output {
 					ports = def.Outputs
@@ -611,29 +566,155 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 					cpath.Circle(psx, psy, pr)
 					p.FillPath(&cpath, fill)
 					p.StrokePath(&cpath, 1.8*z+0.4, stroke)
-					// Port labels for multi-port blocks.
-					label := port.Name
-					if len(ports) > 1 && label != "" {
-						fs := float32(8.8) * z
-						if fs >= 6 {
-							if output {
-								lw := approxTextWidth(label, fs)
-								p.Text(psx-lw-10*z, psy-fs*0.55, label, fs, pal.Text3)
-							} else {
-								p.Text(psx+10*z, psy-fs*0.55, label, fs, pal.Text3)
-							}
-						}
-					}
 				}
 			}
-			drawPorts(false)
-			drawPorts(true)
+			drawPortDots(false)
+			drawPortDots(true)
 		}
+
+		drawUprightText := func() {
+			title := BlockLabel(b, a.proj)
+			typeText := def.Name
+			if b.Type == "code.function" {
+				typeText = "导入函数"
+			}
+			summary := BlockSummary(b, a.proj)
+			footer := blockFooter(b)
+
+			// Upright labels for multi-port blocks; positions are mapped
+			// through the same rotation used by hit-testing.
+			drawPortLabels := func(output bool) {
+				ports := def.Inputs
+				if output {
+					ports = def.Outputs
+				}
+				if len(ports) <= 1 {
+					return
+				}
+				fs := float32(8.8) * z
+				if fs < 6 {
+					return
+				}
+				for _, port := range ports {
+					if port.Name == "" {
+						continue
+					}
+					lx, ly, ok := portLocalPos(def, output, port.ID)
+					if !ok {
+						continue
+					}
+					dx, dy := rotateVec(rot, lx-blockWidth/2, ly-blockHeight/2)
+					px, py := centerX+dx*z, centerY+dy*z
+					lw := approxTextWidth(port.Name, fs)
+					var tx, ty float32
+					if rot%2 == 0 {
+						if output {
+							tx = px - 10*z - lw
+						} else {
+							tx = px + 10*z
+						}
+						ty = py - fs*0.55
+					} else {
+						tx = px + 8*z
+						ty = py - fs - 3*z
+						if py > centerY {
+							ty = py + 4*z
+						}
+						// Keep the label inside the card's horizontal band.
+						minX, maxX := centerX-sh/2+2*z, centerX+sh/2-2*z
+						if tx+lw > maxX {
+							tx = px - 8*z - lw
+						}
+						if tx < minX {
+							tx = minX
+						}
+					}
+					p.Text(tx, ty, port.Name, fs, pal.Text3)
+				}
+			}
+
+			if rot%2 == 0 {
+				// Horizontal card (head left or head right): lay out text in the
+				// card rectangle without rotating it.
+				sx, sy := centerX-sw/2, centerY-sh/2
+				titleSize := float32(14.5) * z
+				if titleSize < 7.5 {
+					titleSize = 7.5
+				}
+				typeSize := float32(10.2) * z
+				if typeSize < 6.5 {
+					typeSize = 6.5
+				}
+				typeW := approxTextWidth(typeText, typeSize)
+				showType := sw > 140*z && sw-30*z-typeW > 70*z
+				titleMaxW := sw - 27*z
+				if showType {
+					titleMaxW -= typeW + 9*z
+				}
+				title = fitRunesWidth(title, titleMaxW, titleSize)
+				p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
+				if showType {
+					p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
+				}
+				sumSize := float32(11.2) * z
+				if sumSize < 7 {
+					sumSize = 7
+				}
+				summary = fitRunesWidth(summary, sw-28*z, sumSize)
+				p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
+				if footer != "" {
+					fSize := float32(9.8) * z
+					if fSize >= 6.8 {
+						p.Text(sx+15*z, sy+sh-21*z, fitRunesWidth(footer, sw-28*z, fSize), fSize, pal.Text4)
+					}
+				}
+				drawPortLabels(false)
+				drawPortLabels(true)
+				return
+			}
+
+			// Vertical card (head top / head bottom): the card is only
+			// blockHeight wide, so stack upright lines centred in that column.
+			cardW := sh
+			maxW := cardW - 12*z
+			if maxW < 24 {
+				maxW = 24
+			}
+			titleSize := float32(12.4) * z
+			if titleSize < 7.5 {
+				titleSize = 7.5
+			}
+			sumSize := float32(9.6) * z
+			if sumSize < 7 {
+				sumSize = 7
+			}
+			centerLine := func(text string, y, fontSize float32, color ui.Color) {
+				if text == "" {
+					return
+				}
+				fit := fitRunesWidth(text, maxW, fontSize)
+				tw := approxTextWidth(fit, fontSize)
+				p.Text(centerX-tw/2, y, fit, fontSize, color)
+			}
+			centerLine(title, centerY-23*z, titleSize, pal.Text)
+			centerLine(summary, centerY+3*z, sumSize, pal.Text3)
+			if footer != "" {
+				fSize := float32(8.8) * z
+				if fSize < 6.8 {
+					fSize = 6.8
+				}
+				centerLine(footer, centerY+24*z, fSize, pal.Text4)
+			}
+			drawPortLabels(false)
+			drawPortLabels(true)
+		}
+
 		if rot == 0 {
-			drawCard()
+			drawShell()
 		} else {
-			p.Transform(ui.Rotation(float32(rot*90)), centerX, centerY, drawCard)
+			p.Transform(ui.Rotation(float32(rot*90)), centerX, centerY, drawShell)
 		}
+		drawUprightText()
 	}
 
 	for _, b := range route.Blocks {
@@ -711,6 +792,18 @@ func blockFooter(b *Block) string {
 	case "module.send", "module.recv", "module.command", "uwb.range":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			return m.Name + " · " + m.CategoryName
+		}
+	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal",
+		"lorawan.config", "lorawan.join", "lorawan.send", "lorawan.recv",
+		"module.on_receive", "module.on_irq":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			return m.Name + " · " + m.CategoryName + " · " + m.Interface
+		}
+	case "uart.rx_isr", "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc":
+		return "UART " + b.Params["instance"]
+	case "component.init", "component.read", "component.write", "component.on_irq":
+		if c := ComponentByID(b.Params["component"]); c != nil {
+			return c.Interface + " · " + c.ID
 		}
 	case "gpio.init", "gpio.write", "gpio.toggle", "gpio.read":
 		return "引脚 " + b.Params["pin"]

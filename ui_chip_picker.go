@@ -23,7 +23,9 @@ func (a *App) openChipPicker(target string) {
 	a.chipPickerOpen = true
 	a.chipPickerTarget = target
 	a.chipPickerQuery = ""
-	a.chipPickerKind = chipPickerKindAll
+	// The picker opens directly in category mode with "常用" as the first
+	// category; it shows curated chips until the user has usage history.
+	a.chipPickerKind = chipPickerKindCommon
 	a.chipPickerGroup = ""
 	a.chipPickerPage = 0
 	a.chipPickerChoice = chipPickDefault(a.chipPickerCurrentName())
@@ -39,9 +41,17 @@ func (a *App) confirmChipPicker() {
 		return
 	}
 	target := a.chipPickerTarget
+	current := a.chipPickerCurrentName()
 	a.chipPickerOpen = false
 	if target == "settings" {
+		// Staged only until project settings are applied/saved.
 		a.settingsChip = name
+		return
+	}
+	if strings.EqualFold(current, name) {
+		// Confirming the already-active chip still refreshes its "常用"
+		// recency position.
+		recordChipUsage(name)
 		return
 	}
 	a.applyChipChange(name)
@@ -68,6 +78,8 @@ func chipPickerGroupLabel(kind, id string) string {
 
 func chipPickerScopeName(kind, group string) string {
 	switch kind {
+	case chipPickerKindCommon:
+		return "常用芯片（最近使用优先；未使用时显示精选）"
 	case chipPickerKindCurated:
 		return "精选芯片（手工校准引脚表）"
 	case chipPickerKindVendor:
@@ -89,53 +101,69 @@ func chipPickerScopeName(kind, group string) string {
 	return "全部芯片"
 }
 
-func (a *App) chipPickerSidebar(c *ui.Context, p palette, kind string) {
-	title := "厂商分类"
-	allLabel := "全部厂商"
-	groups := chipVendorGroups
-	switch kind {
-	case chipPickerKindCore:
-		title = "内核分类"
-		allLabel = "全部内核"
-		groups = chipCoreGroups
-	case chipPickerKindFamily:
-		title = "系列分类"
-		allLabel = "全部系列"
-		groups = chipFamilyGroups
-	}
-	ui.Column(c).Width(216).FillHeight().Shrink(0).Gap(6).Padding(0, 0, 4, 0).Children(func() {
-		ui.Text(c, title).FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+// chipPickerSidebar is always visible now: categories are the primary
+// navigation instead of a secondary filter behind top tabs. The first entry
+// is "常用" and is the default view when the dialog opens.
+func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
+	ui.Column(c).Width(226).FillHeight().Shrink(0).Gap(4).Padding(0, 0, 4, 0).Children(func() {
+		sideButton := func(label string, count int, active bool, onClick func()) {
+			item := ui.ButtonBase(c).FillWidth().Height(30).Padding(3, 8).Radius(7).
+				Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
+			if active {
+				item = item.Border(1, p.Accent).Background(p.AccentSoft)
+			} else if item.Hovered() {
+				item = item.Background(p.Hover)
+			}
+			if item.Clicked() && onClick != nil {
+				onClick()
+			}
+			item.Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					tc := p.Text2
+					if active {
+						tc = p.Accent
+					}
+					ui.Text(c, fitRunes(label, 22)).FontSize(11.2).TextColor(tc).Grow(1).SingleLine().Tooltip(label)
+					ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10).TextColor(p.Text4).SingleLine()
+				})
+			})
+		}
+		selectKind := func(kind, group string) {
+			a.chipPickerKind = kind
+			a.chipPickerGroup = group
+			a.chipPickerQuery = ""
+			a.chipPickerPage = 0
+			a.chipPickerChoice = ""
+		}
+		commonCount := len(commonChipBriefs(loadChipUsageHistory()))
+		if commonCount == 0 {
+			commonCount = chipCommonLimit()
+		}
+		sideButton("常用", commonCount, a.chipPickerKind == chipPickerKindCommon, func() {
+			selectKind(chipPickerKindCommon, "")
+		})
+		sideButton("全部芯片", CatalogChipCount(), a.chipPickerKind == chipPickerKindAll, func() {
+			selectKind(chipPickerKindAll, "")
+		})
+		sideButton("精选芯片", len(chipDB), a.chipPickerKind == chipPickerKindCurated, func() {
+			selectKind(chipPickerKindCurated, "")
+		})
+		ui.Box(c).Width(1).FillWidth().Height(1).Background(p.Border)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(3).Children(func() {
-				sideItem := func(id, label string, count int) {
-					selected := a.chipPickerGroup == id
-					item := ui.ButtonBase(c).FillWidth().Height(31).Padding(3, 8).Radius(7).
-						Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
-					if selected {
-						item = item.Border(1, p.Accent).Background(p.AccentSoft)
-					} else if item.Hovered() {
-						item = item.Background(p.Hover)
-					}
-					if item.Clicked() {
-						a.chipPickerGroup = id
-						a.chipPickerPage = 0
-						a.chipPickerChoice = ""
-					}
-					item.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-							tc := p.Text2
-							if selected {
-								tc = p.Accent
-							}
-							ui.Text(c, fitRunes(label, 20)).FontSize(10.8).TextColor(tc).Grow(1).SingleLine().Tooltip(label)
-							ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10).TextColor(p.Text4).SingleLine()
+			ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 4, 0).Children(func() {
+				section := func(title string, groups []ChipPickerGroup, kind string) {
+					ui.Text(c, fmt.Sprintf("%s · %d", title, len(groups))).FontSize(10).Bold().TextColor(p.Text4).SingleLine().Padding(2, 6, 2, 2).Margin(4, 0, 0, 0)
+					for _, g := range groups {
+						g := g
+						active := a.chipPickerKind == kind && a.chipPickerGroup == g.ID
+						sideButton(g.Label, g.Count, active, func() {
+							selectKind(kind, g.ID)
 						})
-					})
+					}
 				}
-				sideItem("", allLabel, CatalogChipCount())
-				for _, g := range groups {
-					sideItem(g.ID, g.Label, g.Count)
-				}
+				section("厂商分类", chipVendorGroups, chipPickerKindVendor)
+				section("内核分类", chipCoreGroups, chipPickerKindCore)
+				section("系列分类", chipFamilyGroups, chipPickerKindFamily)
 			})
 		})
 	})
@@ -200,7 +228,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 			curatedN, catalogN, vendorN := CatalogStats()
 			_ = catalogN
 			dialogHeader(c, p, "选择目标芯片",
-				fmt.Sprintf("共 %d 款芯片（%d 款精选 + STM32CubeMX 6.17 全量目录，覆盖 %d 个厂商分类）。支持型号与中文厂商名搜索，按厂商 / 内核 / 系列分类筛选；选中后点右下角确认。", totalAll, curatedN, vendorN),
+				fmt.Sprintf("共 %d 款芯片（%d 款精选 + STM32CubeMX 6.17 全量目录，覆盖 %d 个厂商分类）。左侧直接按分类浏览，第一个分类「常用」未使用时展示精选，使用过的芯片会按上次使用时间排序并逐步替换精选；搜索框会自动搜索全库。", totalAll, curatedN, vendorN),
 				a.closeChipPicker)
 
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 20).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -220,50 +248,23 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				}
 			})
 
-			ui.Row(c).FillWidth().Shrink(0).Padding(4, 20, 2, 20).Gap(6).AlignItems(ui.Center).Children(func() {
-				tabs := []struct {
-					kind  string
-					label string
-					count int
-				}{
-					{chipPickerKindAll, "全部", CatalogChipCount()},
-					{chipPickerKindCurated, "精选", len(chipDB)},
-					{chipPickerKindVendor, "厂商", len(chipVendorGroups)},
-					{chipPickerKindCore, "内核", len(chipCoreGroups)},
-					{chipPickerKindFamily, "系列", len(chipFamilyGroups)},
-				}
-				for _, tab := range tabs {
-					tab := tab
-					label := fmt.Sprintf("%s %d", tab.label, tab.count)
-					var btn ui.Element
-					if a.chipPickerKind == tab.kind {
-						btn = ui.PrimaryButton(c, label)
-					} else {
-						btn = ui.Button(c, label)
-					}
-					btn = btn.Padding(4, 10).Radius(13).FontSize(11.2).Cursor(ui.CursorPointer)
-					if btn.Clicked() && a.chipPickerKind != tab.kind {
-						a.chipPickerKind = tab.kind
-						a.chipPickerGroup = ""
-						a.chipPickerPage = 0
-					}
-				}
-				ui.Box(c).Grow(1)
-				ui.Text(c, "支持中文厂商名：兆易 / 乐鑫 / 沁恒 / 宏晶 / 雅特力 / 灵动 / 极海…").FontSize(10.2).TextColor(p.Text4).SingleLine()
-			})
-
-			items, total, pages, page := filterChipPicker(a.chipPickerQuery, a.chipPickerKind, a.chipPickerGroup, a.chipPickerPage, chipPickerPageSize)
+			query := strings.TrimSpace(a.chipPickerQuery)
+			filterKind, filterGroup := a.chipPickerKind, a.chipPickerGroup
+			if query != "" {
+				// Free-text search always spans the whole catalogue so a
+				// chip outside "常用" is reachable without switching category.
+				filterKind, filterGroup = chipPickerKindAll, ""
+			}
+			items, total, pages, page := filterChipPicker(a.chipPickerQuery, filterKind, filterGroup, a.chipPickerPage, chipPickerPageSize)
 			a.chipPickerPage = page
 
 			ui.Row(c).Grow(1).FillWidth().Padding(4, 20, 4, 20).Gap(12).Children(func() {
-				if a.chipPickerKind == chipPickerKindVendor || a.chipPickerKind == chipPickerKindCore || a.chipPickerKind == chipPickerKindFamily {
-					a.chipPickerSidebar(c, p, a.chipPickerKind)
-					ui.Box(c).Width(1).FillHeight().Background(p.Border)
-				}
+				a.chipPickerSidebar(c, p)
+				ui.Box(c).Width(1).FillHeight().Background(p.Border)
 				ui.Column(c).Grow(1).FillHeight().Gap(6).Children(func() {
-					summary := fmt.Sprintf("%s · 匹配 %d 款", chipPickerScopeName(a.chipPickerKind, a.chipPickerGroup), total)
-					if q := strings.TrimSpace(a.chipPickerQuery); q != "" {
-						summary += fmt.Sprintf(" · 关键词“%s”", q)
+					summary := fmt.Sprintf("%s · 匹配 %d 款", chipPickerScopeName(filterKind, filterGroup), total)
+					if query != "" {
+						summary = fmt.Sprintf("全库搜索（跨分类） · 匹配 %d 款 · 关键词“%s”", total, query)
 					}
 					if total > 0 {
 						first := page*chipPickerPageSize + 1
@@ -281,7 +282,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 							if len(items) == 0 {
 								ui.Column(c).FillWidth().Padding(34, 18).Gap(8).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, "没有找到匹配的芯片").FontSize(14).Bold().TextColor(p.Text2).SingleLine()
-									ui.Text(c, "试试型号前缀（如 STM32F4、ESP32、GD32）、厂商中文名（兆易 / 乐鑫 / 沁恒 / 宏晶 / 雅特力），或点击上方「全部」后再搜索。").FontSize(11.2).TextColor(p.Text3).Wrap()
+									ui.Text(c, "试试型号前缀（如 STM32F4、ESP32、GD32）、厂商中文名（兆易 / 乐鑫 / 沁恒 / 宏晶 / 雅特力）；搜索会自动覆盖全部 10,000+ 款芯片，不局限于当前左侧分类。").FontSize(11.2).TextColor(p.Text3).Wrap()
 								})
 								return
 							}

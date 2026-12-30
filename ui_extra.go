@@ -471,6 +471,7 @@ func (a *App) applySettingsDraft() {
 		p.Chip = a.settingsChip
 		p.NormalizeForChip()
 		a.clearSelection()
+		recordChipUsage(a.settingsChip)
 	}
 	p.Settings = s
 	p.NormalizeSettings()

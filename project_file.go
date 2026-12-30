@@ -168,6 +168,32 @@ func SaveProjectFile(path string, p *Project) (snapshot string, changed bool, er
 	return snapshot, true, nil
 }
 
+// SaveProjectFileDirect writes the .tilemcu file atomically without creating a
+// version snapshot. It is used by autosave so frequent background saves do not
+// flood the version history.
+func SaveProjectFileDirect(path string, p *Project) error {
+	path = EnsureTileMCUExtension(strings.TrimSpace(path))
+	if path == "" {
+		return errors.New("保存路径为空")
+	}
+	data, err := EncodeProjectFile(p)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".autosave.tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // ProjectVersionsDir returns the directory holding automatic snapshots for the
 // given .tilemcu path.
 func ProjectVersionsDir(projectPath string) string {

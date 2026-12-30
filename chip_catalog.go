@@ -15,6 +15,7 @@ import (
 //     (originally vendor-catalog-data.ts + vendor-catalog-extra.ts).
 //   - assets/chips-stm32.tsv: 2,717 parts expanded from STM32CubeMX 6.17.0
 //     device list RN0094 Rev 80.
+//
 // The curated chips in chip.go stay first in the picker and keep their
 // hand-written pin tables; catalogue rows are materialised on demand so
 // loading 10k+ parts stays cheap in memory.
@@ -26,6 +27,7 @@ var vendorChipCatalogTSV string
 var stm32ChipCatalogTSV string
 
 const (
+	chipPickerKindCommon  = "common"
 	chipPickerKindAll     = "all"
 	chipPickerKindCurated = "curated"
 	chipPickerKindVendor  = "vendor"
@@ -105,59 +107,59 @@ var avrWordRe = regexp.MustCompile(`\bavr\b`)
 var picWordRe = regexp.MustCompile(`\bpic\b|pic\d`)
 
 var chipVendorAliases = map[string]string{
-	"stmicroelectronics":    "st 意法 意法半导体 stm32 stm8",
-	"gigadevice":            "gd 兆易 兆易创新",
-	"espressif systems":     "espressif 乐鑫 乐鑫科技 esp8266 esp32",
-	"espressif":             "乐鑫 乐鑫科技",
-	"wch":                   "沁恒 沁恒微 南京沁恒 ch32",
-	"stc micro":             "stc 宏晶 宏晶科技",
-	"artery technology":     "雅特力 雅特力科技 at32",
-	"mindmotion":            "灵动 灵动微 灵动微电子 mm32",
-	"geehy":                 "极海 极海半导体 apm32",
-	"nations technologies":  "国民技术 n32",
+	"stmicroelectronics":     "st 意法 意法半导体 stm32 stm8",
+	"gigadevice":             "gd 兆易 兆易创新",
+	"espressif systems":      "espressif 乐鑫 乐鑫科技 esp8266 esp32",
+	"espressif":              "乐鑫 乐鑫科技",
+	"wch":                    "沁恒 沁恒微 南京沁恒 ch32",
+	"stc micro":              "stc 宏晶 宏晶科技",
+	"artery technology":      "雅特力 雅特力科技 at32",
+	"mindmotion":             "灵动 灵动微 灵动微电子 mm32",
+	"geehy":                  "极海 极海半导体 apm32",
+	"nations technologies":   "国民技术 n32",
 	"fudan microelectronics": "复旦微 复旦微电子 fm",
-	"huada semiconductor":   "华大 华大半导体 hdsc hc32",
-	"jieli technology":      "杰理 杰理科技",
-	"cmsemicon":             "中微 中微半导体 cms",
-	"chipsea":               "芯海 芯海科技 csu",
-	"sinowealth":            "中颖 中颖电子",
-	"puya semiconductor":    "普冉 普冉半导体 py32",
-	"hangshun chip":         "航顺 航顺芯片 hk32",
-	"nuvoton":               "新唐 新唐科技",
-	"renesas":               "瑞萨 瑞萨电子",
-	"infineon":              "英飞凌 xmc",
-	"nxp":                   "恩智浦 lpc kinetis",
-	"microchip":             "微芯 pic avr sam",
-	"holtek":                "合泰 盛群",
-	"texas instruments":     "ti 德州仪器 msp430",
-	"silicon labs":          "芯科 芯科科技 efm32 efr32",
-	"toshiba":               "东芝",
-	"cypress":               "赛普拉斯 psoc",
-	"bouffalo lab":          "博流 博流智能 bl",
-	"beken":                 "博通集成 bk",
-	"telink":                "泰凌 泰凌微 tlsr tl",
-	"winnermicro":           "联盛德 wm",
-	"phyplus":               "奉加微 phy",
-	"bluetrum":              "中科蓝讯 ab",
-	"asr microelectronics":  "翱捷 翱捷科技 asr",
-	"nordic semiconductor":  "北欧 nordic nrf",
-	"realtek":               "瑞昱 ameba",
-	"ambiq":                 "安必奇 apollo",
-	"hpmicro":               "先楫 先楫半导体 hpm",
-	"synwit":                "华芯微特 swm",
-	"fortior tech":          "峰岹",
-	"raspberry pi":          "树莓派 rp2040 rp2350",
-	"padauk":                "应广",
-	"actions semiconductor": "炬芯",
-	"greenwaves":            "青浪 gap",
-	"feeling technology":    "飞凌",
-	"shengxi micro":         "晟矽微",
-	"kungfu":                "芯旺微",
-	"silan micro":           "士兰微",
-	"analog devices":        "adi 亚德诺 maxim",
-	"abov":                  "现代",
-	"sonix":                 "松翰",
-	"actions":               "炬力",
+	"huada semiconductor":    "华大 华大半导体 hdsc hc32",
+	"jieli technology":       "杰理 杰理科技",
+	"cmsemicon":              "中微 中微半导体 cms",
+	"chipsea":                "芯海 芯海科技 csu",
+	"sinowealth":             "中颖 中颖电子",
+	"puya semiconductor":     "普冉 普冉半导体 py32",
+	"hangshun chip":          "航顺 航顺芯片 hk32",
+	"nuvoton":                "新唐 新唐科技",
+	"renesas":                "瑞萨 瑞萨电子",
+	"infineon":               "英飞凌 xmc",
+	"nxp":                    "恩智浦 lpc kinetis",
+	"microchip":              "微芯 pic avr sam",
+	"holtek":                 "合泰 盛群",
+	"texas instruments":      "ti 德州仪器 msp430",
+	"silicon labs":           "芯科 芯科科技 efm32 efr32",
+	"toshiba":                "东芝",
+	"cypress":                "赛普拉斯 psoc",
+	"bouffalo lab":           "博流 博流智能 bl",
+	"beken":                  "博通集成 bk",
+	"telink":                 "泰凌 泰凌微 tlsr tl",
+	"winnermicro":            "联盛德 wm",
+	"phyplus":                "奉加微 phy",
+	"bluetrum":               "中科蓝讯 ab",
+	"asr microelectronics":   "翱捷 翱捷科技 asr",
+	"nordic semiconductor":   "北欧 nordic nrf",
+	"realtek":                "瑞昱 ameba",
+	"ambiq":                  "安必奇 apollo",
+	"hpmicro":                "先楫 先楫半导体 hpm",
+	"synwit":                 "华芯微特 swm",
+	"fortior tech":           "峰岹",
+	"raspberry pi":           "树莓派 rp2040 rp2350",
+	"padauk":                 "应广",
+	"actions semiconductor":  "炬芯",
+	"greenwaves":             "青浪 gap",
+	"feeling technology":     "飞凌",
+	"shengxi micro":          "晟矽微",
+	"kungfu":                 "芯旺微",
+	"silan micro":            "士兰微",
+	"analog devices":         "adi 亚德诺 maxim",
+	"abov":                   "现代",
+	"sonix":                  "松翰",
+	"actions":                "炬力",
 }
 
 var chipVendorLabels = map[string]string{
@@ -687,23 +689,23 @@ func formatChipMemory(flashKB, ramKB int) string {
 
 func (e *chipCatalogEntry) toChipSpec() *ChipSpec {
 	c := &ChipSpec{
-		Name:     e.Name,
-		Vendor:   e.Vendor,
-		Core:     e.Core,
-		Family:   e.FamilyLabel,
-		Package:  e.packageName(),
-		FlashKB:  e.FlashKB,
-		RAMKB:    e.RAMKB,
-		Pins:     catalogPins(e.PinKind, e.PinArg),
-		UART:     append([]string(nil), e.UARTs...),
-		I2C:      append([]string(nil), e.I2Cs...),
-		SPI:      append([]string(nil), e.SPIs...),
-		Timers:   append([]string(nil), e.Timers...),
-		ADC:      append([]string(nil), e.ADCs...),
-		HasPWM:   e.HasPWM,
-		HasEXTI:  e.HasEXTI,
-		HasRadio: e.HasRadio,
-		Note:     fmt.Sprintf("%s · %s · %d MHz · %s", e.FamilyLabel, chipVendorLabel(e.Vendor), e.ClockMHz, formatChipMemory(e.FlashKB, e.RAMKB)),
+		Name:       e.Name,
+		Vendor:     e.Vendor,
+		Core:       e.Core,
+		Family:     e.FamilyLabel,
+		Package:    e.packageName(),
+		FlashKB:    e.FlashKB,
+		RAMKB:      e.RAMKB,
+		Pins:       catalogPins(e.PinKind, e.PinArg),
+		UART:       append([]string(nil), e.UARTs...),
+		I2C:        append([]string(nil), e.I2Cs...),
+		SPI:        append([]string(nil), e.SPIs...),
+		Timers:     append([]string(nil), e.Timers...),
+		ADC:        append([]string(nil), e.ADCs...),
+		HasPWM:     e.HasPWM,
+		HasEXTI:    e.HasEXTI,
+		HasRadio:   e.HasRadio,
+		Note:       fmt.Sprintf("%s · %s · %d MHz · %s", e.FamilyLabel, chipVendorLabel(e.Vendor), e.ClockMHz, formatChipMemory(e.FlashKB, e.RAMKB)),
 		DefaultBus: map[string]string{},
 	}
 	if len(c.UART) > 0 {
@@ -929,7 +931,14 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 		}
 		return page
 	}
-	// Hot path: the default "全部" list with no keyword can be sliced
+	// "常用" is dynamically built: recently used chips (by last-use time)
+	// first, then curated chips filling the remaining slots. With no usage
+	// history this is exactly the curated list.
+	if queryRaw == "" && kind == chipPickerKindCommon {
+		common := commonChipBriefs(loadChipUsageHistory())
+		return paginateChipBriefs(common, page, pageSize)
+	}
+	// Hot path: the full catalogue list with no keyword can be sliced
 	// directly, avoiding a 10k-element scan/allocation on every frame.
 	if queryRaw == "" && (kind == "" || kind == chipPickerKindAll) {
 		total = len(chipBriefs)

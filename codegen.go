@@ -52,11 +52,14 @@ type genCtx struct {
 	warnSet              map[string]bool
 	vars                 []string
 	varSet               map[string]bool
+	buffers              []string
+	bufferSet            map[string]bool
 	usedModules          map[string]bool
 	funcDefs             []funcDef
 	funcEmitted          map[string]bool
 	isrOrder             []string
 	isrBodies            map[string]string
+	isrSigs              map[string]string
 	reached              map[string]bool
 	routineNames         map[string]string
 	pendingRoutineProtos string
@@ -81,9 +84,11 @@ func GenerateProject(p *Project) *GeneratedProject {
 		proj:             proj,
 		warnSet:          map[string]bool{},
 		varSet:           map[string]bool{},
+		bufferSet:        map[string]bool{},
 		usedModules:      map[string]bool{},
 		funcEmitted:      map[string]bool{},
 		isrBodies:        map[string]string{},
+		isrSigs:          map[string]string{},
 		reached:          map[string]bool{},
 		routineNames:     map[string]string{},
 		includeSet:       map[string]bool{},
@@ -186,6 +191,16 @@ func (g *genCtx) addVar(raw string) string {
 	return name
 }
 
+// addBuffer declares a named char buffer (e.g. AT response capture).
+func (g *genCtx) addBuffer(raw string) string {
+	name := cVarName(raw)
+	if name != "" && !g.bufferSet[name] {
+		g.bufferSet[name] = true
+		g.buffers = append(g.buffers, name)
+	}
+	return name
+}
+
 var cKeywords = map[string]bool{
 	"auto": true, "break": true, "case": true, "char": true, "const": true, "continue": true,
 	"default": true, "do": true, "double": true, "else": true, "enum": true, "extern": true,
@@ -239,8 +254,18 @@ func (g *genCtx) collect() {
 				if strings.HasPrefix(b.Params["op"], "strlen") {
 					g.addVar(b.Params["variable"])
 				}
-			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range":
+			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
+				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
+				"at.mqtt_publish", "component.read":
 				g.addVar(b.Params["variable"])
+			case "lora.read_signal":
+				g.addVar(b.Params["rssi_var"])
+				g.addVar(b.Params["snr_var"])
+			case "at.command":
+				g.addVar(b.Params["variable"])
+				if strings.TrimSpace(b.Params["response"]) != "" {
+					g.addBuffer(b.Params["response"])
+				}
 			case "cfg.include":
 				if h := strings.TrimSpace(b.Params["header"]); h != "" {
 					g.addIncludeRaw(h)
@@ -258,7 +283,7 @@ func (g *genCtx) collect() {
 					g.globalCode = append(g.globalCode, code)
 				}
 			}
-			if strings.HasPrefix(b.Type, "module.") || b.Type == "uwb.range" {
+			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
 					g.usedModules[m.Name] = true
 				} else {
@@ -539,6 +564,55 @@ func cHexValue(s string, def int) int {
 		return int(n)
 	}
 	return def
+}
+
+// cFloatLit formats a floating point literal for generated C code.
+func cFloatLit(s string, def float64) string {
+	s = strings.TrimSpace(s)
+	v := def
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		v = f
+	}
+	out := strconv.FormatFloat(v, 'f', 1, 64)
+	if !strings.Contains(out, ".") {
+		out += ".0"
+	}
+	return out
+}
+
+// registerISR emits the sub-chain attached to an "isr" port as a callback
+// function body. sig is the parameter list after the function name, e.g.
+// "(void)" or "(const uint8_t *data, int len)".
+func (g *genCtx) registerISR(r *Routine, b *Block, isrName, port, sig string, indent int, path map[string]bool) {
+	if strings.TrimSpace(sig) == "" {
+		sig = "(void)"
+	}
+	isrBody := g.emitFromEdge(r, b.ID, port, indent, path)
+	if strings.TrimSpace(isrBody) == "" {
+		if strings.Contains(sig, "data") {
+			isrBody = "    /* 空中断 / 回调处理（可使用 data / len） */\n"
+		} else {
+			isrBody = "    /* 空中断处理 */\n"
+		}
+	}
+	if _, exists := g.isrBodies[isrName]; !exists {
+		g.isrOrder = append(g.isrOrder, isrName)
+	}
+	g.isrBodies[isrName] = isrBody
+	g.isrSigs[isrName] = sig
+}
+
+const isrSigUART = "(const uint8_t *data, int len)"
+
+// componentDriverID maps a component spec to a stable integer driver ID used
+// by the generated HAL calls.
+func componentDriverID(id string) int {
+	for i, c := range ListComponents() {
+		if c.ID == id {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func mapModeParam(v string) string {
@@ -846,6 +920,182 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			v := g.addVar(b.Params["variable"])
 			out.WriteString(fmt.Sprintf("%s%s = %s_Range();\n", pad, v, ModulePrefix(*m)))
 		}
+	case "lora.config":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			cr := 3
+			switch b.Params["cr"] {
+			case "4/5":
+				cr = 1
+			case "4/6":
+				cr = 2
+			case "4/8":
+				cr = 4
+			}
+			crcOn := 0
+			if b.Params["crc"] != "关闭" {
+				crcOn = 1
+			}
+			out.WriteString(fmt.Sprintf("%s%s_LoraConfig(%sf, %d, %d, %d, %d, 0x%02X, %d, %d); /* CR=%s */\n", pad, ModulePrefix(*m),
+				cFloatLit(b.Params["frequency"], 433.0), cIntValue(b.Params["bandwidth"], 125), cIntValue(b.Params["sf"], 9), cr,
+				cIntValue(b.Params["power"], 17), cHexValue(b.Params["sync"], 0x12)&0xFF, crcOn, cIntValue(b.Params["preamble"], 8), b.Params["cr"]))
+		}
+	case "lora.start_receive":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			timeout := 0
+			if b.Params["mode"] == "单次接收(超时)" {
+				timeout = cIntValue(b.Params["timeout_ms"], 3000)
+				if timeout < 1 {
+					timeout = 1
+				}
+			}
+			out.WriteString(fmt.Sprintf("%s%s_LoraStartReceive(%d);\n", pad, ModulePrefix(*m), timeout))
+		}
+	case "lora.sleep":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			mode := 0
+			if b.Params["mode"] == "休眠 SLEEP" {
+				mode = 1
+			}
+			out.WriteString(fmt.Sprintf("%s%s_LoRaSleep(%d); /* %s */\n", pad, ModulePrefix(*m), mode, b.Params["mode"]))
+		}
+	case "lora.read_signal":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			rssi := g.addVar(b.Params["rssi_var"])
+			snr := g.addVar(b.Params["snr_var"])
+			out.WriteString(fmt.Sprintf("%s%s_LoRaReadSignal(&%s, &%s);\n", pad, ModulePrefix(*m), rssi, snr))
+		}
+	case "lorawan.config":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			activation := 0
+			if b.Params["activation"] != "ABP" {
+				activation = 1
+			}
+			adrOn := 0
+			if b.Params["adr"] != "关闭" {
+				adrOn = 1
+			}
+			out.WriteString(fmt.Sprintf("%s%s_LoRaWANConfig(%s, %d, %s, %s, %s, %s, %s, %s, %d, %s);\n", pad, ModulePrefix(*m),
+				cStringLit(b.Params["region"]), activation, cStringLit(b.Params["dev_eui"]), cStringLit(b.Params["join_eui"]),
+				cStringLit(b.Params["app_key"]), cStringLit(b.Params["dev_addr"]), cStringLit(b.Params["nwk_skey"]),
+				cStringLit(b.Params["app_skey"]), adrOn, cStringLit(b.Params["data_rate"])))
+		}
+	case "lorawan.join":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["variable"])
+			timeout := cIntValue(b.Params["timeout_ms"], 10000)
+			if timeout < 1 {
+				timeout = 1000
+			}
+			out.WriteString(fmt.Sprintf("%s%s = %s_LoRaWANJoin(%d);\n", pad, v, ModulePrefix(*m), timeout))
+		}
+	case "lorawan.send":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["variable"])
+			port := cIntValue(b.Params["port"], 2)
+			confirmed := 0
+			if b.Params["confirmed"] == "确认帧" {
+				confirmed = 1
+			}
+			out.WriteString(fmt.Sprintf("%s%s = %s_LoRaWANSendText(%s, %d, %d);\n", pad, v, ModulePrefix(*m), cStringLit(b.Params["data"]), port, confirmed))
+		}
+	case "lorawan.recv":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["variable"])
+			out.WriteString(pad + "{\n" + pad + "    uint8_t down_buf[64];\n")
+			out.WriteString(fmt.Sprintf("%s    %s = %s_LoRaWANReceive(down_buf, (int)sizeof(down_buf));\n", pad, v, ModulePrefix(*m)))
+			out.WriteString(pad + "}\n")
+		}
+	case "module.on_receive":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			isrName := "isr_" + sanitizeCIdent(b.ID)
+			out.WriteString(fmt.Sprintf("%s%s_OnReceive(%s);\n", pad, ModulePrefix(*m), isrName))
+			g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
+		}
+	case "module.on_irq":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			isrName := "isr_" + sanitizeCIdent(b.ID)
+			ev := 0
+			switch b.Params["event"] {
+			case "发送完成":
+				ev = 1
+			case "接收超时":
+				ev = 2
+			case "CRC 错误":
+				ev = 3
+			case "入网成功":
+				ev = 4
+			case "任意中断":
+				ev = 5
+			}
+			out.WriteString(fmt.Sprintf("%s%s_OnEvent(%d, %s); /* %s */\n", pad, ModulePrefix(*m), ev, isrName, b.Params["event"]))
+			g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
+		}
+	case "uart.rx_isr":
+		isrName := "isr_" + sanitizeCIdent(b.ID)
+		out.WriteString(fmt.Sprintf("%stile_uart_set_rx_callback(%s, %s); /* %s */\n", pad, cStringLit(b.Params["instance"]), isrName, b.Params["mode"]))
+		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
+	case "at.command":
+		v := g.addVar(b.Params["variable"])
+		buf := g.addBuffer(b.Params["response"])
+		if strings.HasPrefix(buf, "value") && strings.TrimSpace(b.Params["response"]) == "" {
+			out.WriteString(pad + "{\n" + pad + "    char at_resp_tmp[256];\n")
+			out.WriteString(fmt.Sprintf("%s    %s = tile_at_command(%s, %s, %s, %d, at_resp_tmp, (int)sizeof(at_resp_tmp));\n",
+				pad, v, cStringLit(b.Params["instance"]), cStringLit(b.Params["command"]), cStringLit(b.Params["expect"]), cIntValue(b.Params["timeout_ms"], 1000)))
+			out.WriteString(pad + "}\n")
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_at_command(%s, %s, %s, %d, %s, (int)sizeof(%s));\n", pad, v,
+				cStringLit(b.Params["instance"]), cStringLit(b.Params["command"]), cStringLit(b.Params["expect"]),
+				cIntValue(b.Params["timeout_ms"], 1000), buf, buf))
+		}
+	case "at.wifi_join":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_wifi_join(%s, %s, %s, %d);\n", pad, v,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["ssid"]), cStringLit(b.Params["password"]), cIntValue(b.Params["timeout_ms"], 15000)))
+	case "at.tcp_connect":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_connect(%s, %s, %d, %d);\n", pad, v,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["host"]), cIntValue(b.Params["port"], 8080), cIntValue(b.Params["timeout_ms"], 5000)))
+	case "at.tcp_send":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_send(%s, %s);\n", pad, v, cStringLit(b.Params["instance"]), cStringLit(b.Params["data"])))
+	case "at.mqtt_publish":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_mqtt_publish(%s, %s, %s, %d, %d);\n", pad, v,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["topic"]), cStringLit(b.Params["payload"]),
+			cIntValue(b.Params["qos"], 0), cIntValue(b.Params["timeout_ms"], 5000)))
+	case "at.on_urc":
+		isrName := "isr_" + sanitizeCIdent(b.ID)
+		out.WriteString(fmt.Sprintf("%stile_at_on_urc(%s, %s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["keyword"]), isrName))
+		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
+	case "component.init":
+		cid := ComponentIDFromChoice(b.Params["component"])
+		if c := ComponentByID(cid); c != nil {
+			out.WriteString(fmt.Sprintf("%stile_component_init(%d, %s, %s, %s); /* %s %s, 兼容型号: %s */\n", pad,
+				componentDriverID(c.ID), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, c.Models))
+		} else {
+			g.warn("元器件初始化块引用了未知器件")
+			out.WriteString(pad + "/* 未知元器件 */\n")
+		}
+	case "component.read":
+		v := g.addVar(b.Params["variable"])
+		cid := ComponentIDFromChoice(b.Params["component"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_component_read(%d, %s);\n", pad, v, componentDriverID(cid), cStringLit(b.Params["channel"])))
+	case "component.write":
+		cid := ComponentIDFromChoice(b.Params["component"])
+		out.WriteString(fmt.Sprintf("%stile_component_write(%d, %s, %s);\n", pad, componentDriverID(cid), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
+	case "component.on_irq":
+		isrName := "isr_" + sanitizeCIdent(b.ID)
+		ev := 0
+		events := []string{"数据就绪", "阈值越界", "按键/触发", "上升沿", "下降沿", "低电平", "高电平", "任意事件"}
+		for i, name := range events {
+			if b.Params["event"] == name {
+				ev = i
+				break
+			}
+		}
+		cid := ComponentIDFromChoice(b.Params["component"])
+		out.WriteString(fmt.Sprintf("%stile_component_on_event(%d, %d, %s); /* %s */\n", pad, componentDriverID(cid), ev, isrName, b.Params["event"]))
+		g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
 	case "dma.init":
 		length := cIntValue(b.Params["length"], 64)
 		if length < 0 {
@@ -1087,8 +1337,15 @@ func (g *genCtx) generate() string {
 	var isrProtos strings.Builder
 	var isrDefs strings.Builder
 	for _, name := range g.isrOrder {
-		isrProtos.WriteString("void " + name + "(void);\n")
-		isrDefs.WriteString("/* 外部中断服务函数 */\nvoid " + name + "(void)\n{\n")
+		sig := "(void)"
+		if s, ok := g.isrSigs[name]; ok && strings.TrimSpace(s) != "" {
+			sig = s
+		}
+		isrProtos.WriteString("void " + name + sig + ";\n")
+		isrDefs.WriteString("/* 中断 / 回调服务函数 */\nvoid " + name + sig + "\n{\n")
+		if strings.Contains(sig, "data") && strings.Contains(sig, "len") {
+			isrDefs.WriteString("    (void)data; (void)len;\n")
+		}
 		isrDefs.WriteString(g.isrBodies[name])
 		isrDefs.WriteString("}\n\n")
 	}
@@ -1162,6 +1419,14 @@ func (g *genCtx) blocksHeader() string {
 			b.WriteString("extern int " + v + ";\n")
 		}
 	}
+	b.WriteString("\n/* 文本缓冲区 */\n")
+	if len(g.buffers) == 0 {
+		b.WriteString("/* （无） */\n")
+	} else {
+		for _, v := range g.buffers {
+			b.WriteString("extern char " + v + "[256];\n")
+		}
+	}
 	b.WriteString("\n/* 子程序 */\n")
 	if strings.TrimSpace(g.pendingRoutineProtos) == "" {
 		b.WriteString("/* （无） */\n")
@@ -1198,6 +1463,14 @@ func (g *genCtx) blocksSource() string {
 			} else {
 				b.WriteString("int " + v + " = 0;\n")
 			}
+		}
+	}
+	b.WriteString("\n/* 文本缓冲区定义 */\n")
+	if len(g.buffers) == 0 {
+		b.WriteString("/* （无文本缓冲区） */\n")
+	} else {
+		for _, v := range g.buffers {
+			b.WriteString("char " + v + "[256] = {0};\n")
 		}
 	}
 	b.WriteString("\n")
@@ -1368,6 +1641,23 @@ void tile_pinmux_config(const char *pin, const char *af);
 void tile_nvic_set_priority(const char *irq, int preempt, int sub);
 void tile_dma_init(const char *instance, const char *channel, const char *direction, int length);
 
+/* 中断回调、串口接收中断、AT 指令与通用元器件平台接口 */
+typedef void (*tile_event_cb_t)(void);
+typedef void (*tile_uart_rx_cb_t)(const uint8_t *data, int len);
+
+void tile_uart_set_rx_callback(const char *instance, tile_uart_rx_cb_t handler);
+void tile_at_on_urc(const char *instance, const char *keyword, tile_uart_rx_cb_t handler);
+int  tile_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len);
+int  tile_at_wifi_join(const char *instance, const char *ssid, const char *password, int timeout_ms);
+int  tile_at_tcp_connect(const char *instance, const char *host, int port, int timeout_ms);
+int  tile_at_tcp_send(const char *instance, const char *data);
+int  tile_at_mqtt_publish(const char *instance, const char *topic, const char *payload, int qos, int timeout_ms);
+
+void tile_component_init(int driver_id, const char *pin, const char *bus, const char *address);
+int  tile_component_read(int driver_id, const char *channel);
+void tile_component_write(int driver_id, const char *channel, const char *value);
+void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler);
+
 #endif /* TILE_HAL_H */
 `
 
@@ -1523,5 +1813,78 @@ void tile_nvic_set_priority(const char *irq, int preempt, int sub)
 void tile_dma_init(const char *instance, const char *channel, const char *direction, int length)
 {
     printf("[dma] %s %s %s len=%d\n", instance, channel, direction, length);
+}
+
+void tile_uart_set_rx_callback(const char *instance, tile_uart_rx_cb_t handler)
+{
+    (void)handler;
+    printf("[uart] %s rx interrupt callback registered\n", instance);
+}
+
+void tile_at_on_urc(const char *instance, const char *keyword, tile_uart_rx_cb_t handler)
+{
+    (void)handler;
+    printf("[at] %s URC listener keyword=%s\n", instance, (keyword && keyword[0]) ? keyword : "*");
+}
+
+int tile_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)
+{
+    const char *reply = "OK\r\n";
+    (void)timeout_ms;
+    if (resp && resp_len > 0) {
+        snprintf(resp, (size_t)resp_len, "%s", reply);
+    }
+    printf("[at] %s >> %s (expect=%s)\n", instance, cmd ? cmd : "", (expect && expect[0]) ? expect : "*");
+    if (!expect || expect[0] == '\0') return 1;
+    return strstr(reply, expect) ? 1 : 0;
+}
+
+int tile_at_wifi_join(const char *instance, const char *ssid, const char *password, int timeout_ms)
+{
+    (void)password; (void)timeout_ms;
+    printf("[at] %s connect WiFi ssid=%s\n", instance, ssid ? ssid : "");
+    return 1;
+}
+
+int tile_at_tcp_connect(const char *instance, const char *host, int port, int timeout_ms)
+{
+    (void)timeout_ms;
+    printf("[at] %s TCP connect %s:%d\n", instance, host ? host : "", port);
+    return 1;
+}
+
+int tile_at_tcp_send(const char *instance, const char *data)
+{
+    printf("[at] %s TCP send: %s\n", instance, data ? data : "");
+    return 1;
+}
+
+int tile_at_mqtt_publish(const char *instance, const char *topic, const char *payload, int qos, int timeout_ms)
+{
+    (void)timeout_ms;
+    printf("[at] %s MQTT publish topic=%s qos=%d payload=%s\n", instance, topic ? topic : "", qos, payload ? payload : "");
+    return 1;
+}
+
+void tile_component_init(int driver_id, const char *pin, const char *bus, const char *address)
+{
+    printf("[component] init driver=%d pin=%s bus=%s addr=%s\n", driver_id, pin ? pin : "", bus ? bus : "", address ? address : "");
+}
+
+int tile_component_read(int driver_id, const char *channel)
+{
+    printf("[component] read driver=%d channel=%s\n", driver_id, channel ? channel : "");
+    return 0;
+}
+
+void tile_component_write(int driver_id, const char *channel, const char *value)
+{
+    printf("[component] write driver=%d channel=%s value=%s\n", driver_id, channel ? channel : "", value ? value : "");
+}
+
+void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler)
+{
+    (void)handler;
+    printf("[component] driver=%d event=%d callback registered\n", driver_id, event);
 }
 `
