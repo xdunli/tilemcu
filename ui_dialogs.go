@@ -517,7 +517,7 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				if a.aiGenerating {
-					ui.Text(c, "AI 正在思考并生成版图，请稍候…").FontSize(11.5).TextColor(p.Accent).Grow(1).SingleLine()
+					ui.Text(c, "AI 正在生成版图，请稍候…").FontSize(11.5).TextColor(p.Accent).Grow(1).SingleLine()
 					stop := ui.Button(c, "停止等待").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
 					if stop.Clicked() {
 						a.cancelAIGeneration()
@@ -655,7 +655,7 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 		{"4. 无线模块组件（Ai-Thinker 全系列）",
 			"左侧「积木」底部的模块组件覆盖 23 个模块：LoRa 14 个（Ra-01 / Ra-01S / Ra-02 / Ra-05 等）、2.4G 4 个（BK2425 / CI24R1 / NRF24L01P / SI24R1）、RF433 2 个（Ai-SG01 系列）、UWB 3 个（BU01 / BU03 / BU04）。\n点击或拖入即添加「无线模块初始化」代码块并自动选中对应模块；再配「无线发送」「无线接收」「无线指令」「UWB 测距」使用。导出工程自动生成对应驱动头文件。"},
 		{"5. AI 描述生成版图（API 可自定义）",
-			"点击顶部「AI 版图」（或按 Ctrl+B），用中文描述功能，例如“PA5 每 500ms 翻转 LED，USART1 每秒打印计数”。AI 返回积木与连线后会自动排版并应用到主画布，可 Ctrl+Z 撤销。\n弹窗内可自定义 API 地址（任意 OpenAI 兼容 /v1/chat/completions）、模型名称、API Key，并点击「保存为默认设置」持久化到本机用户配置；默认已内置官方接口。"},
+			"点击顶部「AI 版图」（或按 Ctrl+B），用中文描述功能，例如“PA5 每 500ms 翻转 LED，USART1 每秒打印计数”。AI 返回积木与连线后会自动排版并应用到主画布，可 Ctrl+Z 撤销。\n弹窗内可自定义 API 地址（任意 OpenAI 兼容 /v1/chat/completions）、模型名称、API Key，并点击「保存为默认设置」持久化到本机用户配置；默认已内置官方接口。请求会自动关闭推理模型的思考模式避免长时间超时，不支持该参数的服务会自动回退。"},
 		{"6. 引脚图弹窗与冲突修复",
 			"点击顶部「引脚图」打开小窗弹窗：左边大图显示芯片全部引脚（按占用 / 冲突 / 系统着色），右边显示所选引脚的说明、占用位置和修复方案，左右同时可见。\n右侧「工程体检与修复」会列出所有引脚冲突、无效调用、重复初始化，并给出可点击执行的修复按钮（例如改到空闲引脚或删除冲突块），点击即可修改并保留撤销记录。"},
 		{"7. 导入杂乱工程 / 导出完整工程",

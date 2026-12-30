@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -350,6 +355,71 @@ func TestCompileProjectMapsErrorToBlock(t *testing.T) {
 	}
 	if !mapped {
 		t.Fatalf("error not mapped to block %s: %+v\noutput:\n%s", bad.ID, res.Diagnostics, res.Output)
+	}
+}
+
+func TestCallAIChatDisablesThinking(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if v, ok := body["enable_thinking"].(bool); !ok || v {
+			t.Errorf("first attempt should send enable_thinking=false, got %#v", body["enable_thinking"])
+		}
+		kw, _ := body["chat_template_kwargs"].(map[string]any)
+		if v, ok := kw["enable_thinking"].(bool); !ok || v {
+			t.Errorf("first attempt should send chat_template_kwargs.enable_thinking=false, got %#v", body["chat_template_kwargs"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"name\":\"ok\"}"}}]}`))
+	}))
+	defer server.Close()
+	cfg := AIConfig{Endpoint: server.URL, APIKey: "test-key", Model: "test-model"}
+	content, err := callAIChat(context.Background(), cfg, []map[string]string{{"role": "user", "content": "hi"}})
+	if err != nil {
+		t.Fatalf("callAIChat: %v", err)
+	}
+	if content != `{"name":"ok"}` || atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("unexpected content=%q calls=%d", content, calls)
+	}
+}
+
+func TestCallAIChatFallsBackForStrictProvider(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		raw := make([]byte, r.ContentLength)
+		_, _ = r.Body.Read(raw)
+		body := string(raw)
+		if strings.Contains(body, "enable_thinking") || strings.Contains(body, "chat_template_kwargs") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unrecognized request argument supplied: enable_thinking"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"fallback-ok"}}]}`))
+	}))
+	defer server.Close()
+	cfg := AIConfig{Endpoint: server.URL, APIKey: "test-key", Model: "strict-model"}
+	content, err := callAIChat(context.Background(), cfg, []map[string]string{{"role": "user", "content": "hi"}})
+	if err != nil {
+		t.Fatalf("callAIChat fallback: %v", err)
+	}
+	if content != "fallback-ok" || atomic.LoadInt32(&calls) != 3 {
+		t.Fatalf("unexpected content=%q calls=%d", content, calls)
+	}
+}
+
+func TestFormatAIRequestErrorTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 1)
+	defer cancel()
+	<-ctx.Done()
+	err := formatAIRequestError(ctx, ctx.Err())
+	if err == nil || !strings.Contains(err.Error(), "超时") || !strings.Contains(err.Error(), "关闭思考模式") {
+		t.Fatalf("unexpected timeout message: %v", err)
 	}
 }
 

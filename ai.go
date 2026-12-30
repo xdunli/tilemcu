@@ -211,10 +211,31 @@ BLOCK CATALOG (type | label | category | params):
 }
 
 type aiChatRequest struct {
-	Model       string              `json:"model"`
-	Messages    []map[string]string `json:"messages"`
-	Temperature float64             `json:"temperature"`
-	Stream      bool                `json:"stream"`
+	Model              string              `json:"model"`
+	Messages           []map[string]string `json:"messages"`
+	Temperature        float64             `json:"temperature"`
+	Stream             bool                `json:"stream"`
+	EnableThinking     *bool               `json:"enable_thinking,omitempty"`
+	ChatTemplateKwargs map[string]any      `json:"chat_template_kwargs,omitempty"`
+}
+
+// aiRequestTimeout is generous on purpose: reasoning-style models may keep
+// thinking for a long time before returning a non-streaming response.
+const aiRequestTimeout = 240 * time.Second
+
+// aiHTTPStatusError carries a non-2xx response so callers can decide whether to
+// retry with a simplified request payload.
+type aiHTTPStatusError struct {
+	Status int
+	Body   string
+}
+
+func (e *aiHTTPStatusError) Error() string {
+	snippet := strings.TrimSpace(e.Body)
+	if len(snippet) > 400 {
+		snippet = snippet[:400]
+	}
+	return fmt.Sprintf("AI 接口返回 HTTP %d：%s", e.Status, snippet)
 }
 
 type aiChatResponse struct {
@@ -259,20 +280,27 @@ func extractMessageContent(raw json.RawMessage) string {
 	return ""
 }
 
-func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
-	cfg = NormalizeAIConfig(cfg)
-	if cfg.APIKey == "" {
-		return "", errors.New("未配置 AI API Key，请在“AI 设置”里填写")
+// buildAIChatPayload prepares a request body. Mode 0 disables thinking through
+// both the DashScope-style flag and vLLM chat_template_kwargs; mode 1 only uses
+// enable_thinking; mode 2 sends neither, for strict OpenAI-compatible servers
+// that reject unknown fields.
+func buildAIChatPayload(cfg AIConfig, messages []map[string]string, mode int) ([]byte, error) {
+	reqBody := aiChatRequest{Model: cfg.Model, Messages: messages, Temperature: 0.2, Stream: false}
+	if mode <= 1 {
+		f := false
+		reqBody.EnableThinking = &f
 	}
-	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
-		return "", err
+	if mode == 0 {
+		reqBody.ChatTemplateKwargs = map[string]any{"enable_thinking": false}
 	}
-	payload, err := json.Marshal(aiChatRequest{Model: cfg.Model, Messages: messages, Temperature: 0.2, Stream: false})
+	return json.Marshal(reqBody)
+}
+
+func doAIChatRequest(reqCtx context.Context, client *http.Client, cfg AIConfig, messages []map[string]string, mode int) (string, error) {
+	payload, err := buildAIChatPayload(cfg, messages, mode)
 	if err != nil {
 		return "", err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
@@ -280,10 +308,9 @@ func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 95 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("请求 AI 接口失败：%w", err)
+		return "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
@@ -291,11 +318,7 @@ func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string)
 		return "", fmt.Errorf("读取 AI 响应失败：%w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := strings.TrimSpace(string(body))
-		if len(snippet) > 400 {
-			snippet = snippet[:400]
-		}
-		return "", fmt.Errorf("AI 接口返回 HTTP %d：%s", resp.StatusCode, snippet)
+		return "", &aiHTTPStatusError{Status: resp.StatusCode, Body: string(body)}
 	}
 	var parsed aiChatResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
@@ -312,6 +335,62 @@ func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string)
 		return "", errors.New("AI 返回了空内容")
 	}
 	return content, nil
+}
+
+func isAIRequestRetryableStatus(err error) bool {
+	var httpErr *aiHTTPStatusError
+	if !errors.As(err, &httpErr) {
+		return false
+	}
+	// Some strict OpenAI-compatible gateways reject unknown request fields with
+	// 400/422. Retry once with the bare payload.
+	return httpErr.Status == http.StatusBadRequest || httpErr.Status == http.StatusUnprocessableEntity
+}
+
+func formatAIRequestError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return errors.New("已停止等待 AI 响应")
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("请求 AI 接口超时（已等待 %s）：模型响应过慢或服务繁忙，已自动关闭思考模式，请重试或在 AI 设置里换用更快模型（%v）", aiRequestTimeout, err)
+	}
+	var httpErr *aiHTTPStatusError
+	if errors.As(err, &httpErr) {
+		return err
+	}
+	return fmt.Errorf("请求 AI 接口失败：%w", err)
+}
+
+func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+	cfg = NormalizeAIConfig(cfg)
+	if cfg.APIKey == "" {
+		return "", errors.New("未配置 AI API Key，请在“AI 设置”里填写")
+	}
+	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
+		return "", err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, aiRequestTimeout)
+	defer cancel()
+	client := &http.Client{Timeout: aiRequestTimeout + 5*time.Second}
+	// Try disabling reasoning first (much faster and avoids 90s+ thought
+	// traces). Fall back progressively for strict OpenAI-compatible servers.
+	modes := []int{0, 1, 2}
+	var lastErr error
+	for i, mode := range modes {
+		content, err := doAIChatRequest(reqCtx, client, cfg, messages, mode)
+		if err == nil {
+			return content, nil
+		}
+		lastErr = err
+		if i < len(modes)-1 && isAIRequestRetryableStatus(err) {
+			continue
+		}
+		break
+	}
+	return "", formatAIRequestError(reqCtx, lastErr)
 }
 
 // GenerateAILayout asks the configured AI endpoint for a block layout and
