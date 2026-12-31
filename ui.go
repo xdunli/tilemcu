@@ -135,14 +135,12 @@ func (a *App) header(c *ui.Context, p palette) {
 				a.themeDark = !a.themeDark
 			}
 		}
-		var brandIcon ui.Element
-		if brandLogo != nil {
-			brandIcon = ui.Image(c, brandLogo).Width(32).Height(32).Tooltip("TileMCU · M 电路走线品牌标识（SVG 矢量高清）· 右键查看快捷菜单")
-		} else {
-			brandIcon = ui.Box(c).Width(32).Height(32).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
-			})
-		}
+		// Old Tauri header brand mark: a line-art chip in the theme accent color on
+		// an accent-soft rounded tile (the old green icon tile is only the app icon).
+		brandIcon := ui.Box(c).Width(34).Height(34).Radius(10).Background(p.AccentSoft).Border(1, p.Accent.Alpha(0.36)).AlignItems(ui.Center).Justify(ui.Center).
+			Tooltip("TileMCU · 芯片标识（主题强调色矢量图标）· 右键查看快捷菜单").Children(func() {
+			ui.Icon(c, remixIcon("cpu-line")).FontSize(20).TextColor(p.Accent)
+		})
 		brandIcon = brandIcon.ContextMenu(brandMenu)
 		titleCol := ui.Column(c).Gap(0).Shrink(0).ContextMenu(brandMenu).Children(func() {
 			ui.Text(c, "TileMCU").FontSize(14).Bold().TextColor(p.Text).SingleLine()
@@ -291,6 +289,45 @@ func (a *App) header(c *ui.Context, p palette) {
 		})
 	})
 	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+}
+
+// routineInfoBar renders a slim strip above the canvas so every main/subroutine
+// canvas visibly carries its C signature, source file:line and file-scope
+// declaration summary (headers / macros / typedefs / globals / prototypes).
+func (a *App) routineInfoBar(c *ui.Context, p palette) {
+	r := a.currentRoutine()
+	if r == nil {
+		return
+	}
+	ctxInfo, srcFile := fileContextForRoutine(a.proj, r)
+	sig := strings.TrimSpace(r.Signature)
+	if sig == "" && r.ID == a.proj.MainRoutine {
+		sig = "int main(void)"
+	}
+	if sig == "" {
+		sig = r.Name + "()"
+	}
+	ui.Row(c).FillWidth().Height(26).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface2).Children(func() {
+		kind := "子程序"
+		if r.ID == a.proj.MainRoutine {
+			kind = "主程序"
+		}
+		ui.Icon(c, remixIcon("code-s-line")).FontSize(12).TextColor(p.Accent).Shrink(0)
+		ui.Text(c, kind+"签名："+fitRunes(sig, 64)).Font(monoFont).FontSize(10.6).TextColor(p.Text2).Shrink(0).SingleLine().
+			Tooltip("原始函数签名：" + sig)
+		if r.SourceRef != "" {
+			ui.Text(c, "· 来源 "+fitRunes(r.SourceRef, 46)).Font(monoFont).FontSize(10.5).TextColor(p.Text3).Shrink(0).SingleLine().
+				Tooltip("源码位置（文件:行）：" + r.SourceRef)
+		}
+		if ctxInfo != nil && ctxInfo.SymbolCount() > 0 {
+			summary := fmt.Sprintf("· %s：头文件 %d / 宏 %d / 类型 %d / 全局变量 %d / 原型 %d",
+				fitRunes(srcFile, 28), len(ctxInfo.Includes), len(ctxInfo.Macros), len(ctxInfo.Typedefs), len(ctxInfo.Globals), len(ctxInfo.Prototypes))
+			ui.Text(c, fitRunes(summary, 96)).FontSize(10.2).TextColor(p.Text3).Grow(1).SingleLine().
+				Tooltip("该源文件作用域声明统计：头文件 " + itoa(len(ctxInfo.Includes)) + "，宏 " + itoa(len(ctxInfo.Macros)) + "，类型 " + itoa(len(ctxInfo.Typedefs)) + "，全局变量 " + itoa(len(ctxInfo.Globals)) + "，函数原型 " + itoa(len(ctxInfo.Prototypes)))
+		} else {
+			ui.Box(c).Grow(1)
+		}
+	})
 }
 
 // ---- Left sidebar ----
@@ -1097,6 +1134,9 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 			}
 		})
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
+		if a.centerTab == 0 {
+			a.routineInfoBar(c, p)
+		}
 		switch a.centerTab {
 		case 0:
 			a.canvasView(c, p)
@@ -1694,6 +1734,11 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 			}
 		})
 		ui.Text(c, route.Name).FontSize(13).TextColor(p.Text).SingleLine()
+		if sig := strings.TrimSpace(route.Signature); sig != "" {
+			ui.Text(c, "函数签名："+sig).Font(monoFont).FontSize(10.4).TextColor(p.Text2).Wrap()
+		} else if route.ID == a.proj.MainRoutine {
+			ui.Text(c, "函数签名：int main(void)").Font(monoFont).FontSize(10.4).TextColor(p.Text2).Wrap()
+		}
 		ui.Text(c, fmt.Sprintf("%d 个代码块 · %d 条连线", len(route.Blocks), len(route.Edges))).FontSize(11).TextColor(p.Text3).SingleLine()
 		if route.SourceRef != "" {
 			ui.Text(c, "来源："+route.SourceRef).FontSize(10.8).TextColor(p.Text3).Wrap()
@@ -1714,6 +1759,24 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 					}
 				}
 			}
+		}
+		if ctxInfo, _ := fileContextForRoutine(a.proj, route); ctxInfo != nil && ctxInfo.SymbolCount() > 0 {
+			ui.Column(c).FillWidth().Gap(3).Padding(7, 8).Radius(7).Background(p.Surface).Border(1, p.Border).Children(func() {
+				ui.Text(c, fmt.Sprintf("文件作用域  ·  头文件 %d / 宏 %d / 类型 %d / 全局变量 %d / 原型 %d",
+					len(ctxInfo.Includes), len(ctxInfo.Macros), len(ctxInfo.Typedefs), len(ctxInfo.Globals), len(ctxInfo.Prototypes))).FontSize(10.2).Bold().TextColor(p.Text2).Wrap()
+				if len(ctxInfo.Globals) > 0 {
+					ui.Text(c, "全局变量："+strings.Join(ctxInfo.Globals, "、")).FontSize(10).TextColor(p.Text3).Wrap()
+				}
+				if len(ctxInfo.Typedefs) > 0 {
+					ui.Text(c, "类型："+strings.Join(ctxInfo.Typedefs, "、")).FontSize(10).TextColor(p.Text3).Wrap()
+				}
+				if len(ctxInfo.Macros) > 0 {
+					ui.Text(c, "宏："+strings.Join(ctxInfo.Macros, "、")).FontSize(10).TextColor(p.Text3).Wrap()
+				}
+				if len(ctxInfo.Includes) > 0 {
+					ui.Text(c, "头文件："+strings.Join(ctxInfo.Includes, "  ")).FontSize(9.8).TextColor(p.Text4).Wrap()
+				}
+			})
 		}
 		ui.Text(c, "点击画布上的代码块可编辑参数；从右侧输出端口拖到另一块左侧输入端口即可连线。").FontSize(10.5).TextColor(p.Text4).Wrap()
 	})

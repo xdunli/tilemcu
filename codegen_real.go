@@ -21,8 +21,10 @@ func GenerateProjectForTarget(p *Project) *GeneratedProject {
 	pack, targetKey, target, ok := ResolveSDKPackForChip(chip)
 	if !ok || pack == nil {
 		gp := GenerateProject(p)
-		msg := "当前芯片 " + p.Chip + " 未找到已安装的厂商 SDK 插件（sdks/ 目录）；仅生成通用可移植骨架，未包含厂商 HAL"
-		gp.Warnings = append([]string{msg}, gp.Warnings...)
+		if !p.PreserveSourceTree {
+			msg := "当前芯片 " + p.Chip + " 未找到已安装的厂商 SDK 插件（sdks/ 目录）；仅生成通用可移植骨架，未包含厂商 HAL"
+			gp.Warnings = append([]string{msg}, gp.Warnings...)
+		}
 		return gp
 	}
 	base := GenerateProject(p)
@@ -213,6 +215,27 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	layout.SDKName = pack.Name
 	layout.DeviceMacro = targetKey
 
+	// Folder-imported projects keep their own user C files as the application
+	// source of truth; bring them into the real-SDK build alongside generated
+	// Core files (skipping vendor HAL/startup files that the SDK pack provides).
+	origUserSources := []string{}
+	if p.PreserveSourceTree {
+		for _, src := range layout.Sources {
+			if !strings.HasPrefix(src, "../") {
+				continue
+			}
+			low := strings.ToLower(src)
+			if strings.Contains(low, "/drivers/") || strings.Contains(low, "/cmsis/") ||
+				strings.Contains(low, "/middlewares/") || strings.Contains(low, "/startup") ||
+				strings.Contains(low, "system_stm32") {
+				continue
+			}
+			if strings.HasSuffix(low, ".c") {
+				origUserSources = append(origUserSources, src)
+			}
+		}
+	}
+
 	halHeader := "stm32" + strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(pack.HalFamily), "stm32"), "xx") + "xx_hal.h"
 	if strings.EqualFold(pack.HalFamily, "stm32f1xx") {
 		halHeader = "stm32f1xx_hal.h"
@@ -336,6 +359,7 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		return coreSources[i] < coreSources[j]
 	})
 	sort.Strings(halSources)
+	coreSources = append(coreSources, origUserSources...)
 	allSources := append(append([]string{}, coreSources...), halSources...)
 	layout.Sources = allSources
 	gnuCoreSources := append(append([]string{}, coreSources...), "Core/Src/syscalls_gcc.c")
@@ -360,6 +384,11 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	includes := []string{
 		"Core/Inc", "drivers",
 		pack.HalInc, pack.HalInc + "/Legacy", pack.DeviceInc, pack.CMSISInc,
+	}
+	if p.PreserveSourceTree {
+		// Keep the original project's include directories resolvable from
+		// TileMCU/ (they point at ../Source etc. in the export root).
+		includes = append(includes, buildIncludePaths(p)...)
 	}
 	seenInc := map[string]bool{}
 	cleanIncludes := []string{}

@@ -25,65 +25,67 @@ type palette struct {
 }
 
 func darkPalette() palette {
+	// Restored from the old Tauri build (public/theme.css dark tokens).
 	return palette{
 		Dark:         true,
-		Bg:           ui.Hex("#0b0f14"),
-		Surface:      ui.Hex("#11161d"),
-		Surface2:     ui.Hex("#161d26"),
-		Surface3:     ui.Hex("#1c2531"),
-		Hover:        ui.Hex("#202b39"),
-		Text:         ui.Hex("#e8eef6"),
-		Text2:        ui.Hex("#bcc8d6"),
-		Text3:        ui.Hex("#8492a3"),
-		Text4:        ui.Hex("#5a6778"),
-		Border:       ui.Hex("#222d3a"),
-		BorderStrong: ui.Hex("#324052"),
-		Accent:       ui.Hex("#5b9dff"),
-		AccentHover:  ui.Hex("#7db3ff"),
-		AccentSoft:   ui.Hex("#5b9dff").Alpha(0.16),
-		CanvasBg:     ui.Hex("#090d12"),
-		CanvasGrid:   ui.Hex("#151d27"),
-		CanvasDot:    ui.Hex("#253141"),
-		CodeBg:       ui.Hex("#0c1118"),
-		Danger:       ui.Hex("#ff6b73"),
-		DangerSoft:   ui.Hex("#ff6b73").Alpha(0.14),
+		Bg:           ui.Hex("#070b12"),
+		Surface:      ui.Hex("#0b1220"),
+		Surface2:     ui.Hex("#0e1727"),
+		Surface3:     ui.Hex("#162034"),
+		Hover:        ui.Hex("#162034"),
+		Text:         ui.Hex("#e8f0ff"),
+		Text2:        ui.Hex("#b8c6db"),
+		Text3:        ui.Hex("#7f90a8"),
+		Text4:        ui.Hex("#55647a"),
+		Border:       ui.Hex("#1b2940"),
+		BorderStrong: ui.Hex("#2a3c57"),
+		Accent:       ui.Hex("#2ee6c5"),
+		AccentHover:  ui.Hex("#5ff0d6"),
+		AccentSoft:   ui.Hex("#2ee6c5").Alpha(0.14),
+		CanvasBg:     ui.Hex("#070b12"),
+		CanvasGrid:   ui.Hex("#162034"),
+		CanvasDot:    ui.Hex("#20304a"),
+		CodeBg:       ui.Hex("#0b1220"),
+		Danger:       ui.Hex("#ff5d7a"),
+		DangerSoft:   ui.Hex("#ff5d7a").Alpha(0.14),
 		Success:      ui.Hex("#3ddc97"),
 		SuccessSoft:  ui.Hex("#3ddc97").Alpha(0.14),
-		Warn:         ui.Hex("#f6b94d"),
-		WarnSoft:     ui.Hex("#f6b94d").Alpha(0.14),
-		Edge:         ui.Hex("#6f8db5"),
-		EdgeSelected: ui.Hex("#5b9dff"),
+		Warn:         ui.Hex("#f5a524"),
+		WarnSoft:     ui.Hex("#f5a524").Alpha(0.14),
+		Edge:         ui.Hex("#33445f"),
+		EdgeSelected: ui.Hex("#2ee6c5"),
 	}
 }
 
 func lightPalette() palette {
+	// Restored from the old Tauri build (public/theme.css light tokens).
 	return palette{
-		Bg:           ui.Hex("#f3f6fa"),
+		Bg:           ui.Hex("#eef2f8"),
 		Surface:      ui.Hex("#ffffff"),
-		Surface2:     ui.Hex("#f0f4f8"),
-		Surface3:     ui.Hex("#e6ecf3"),
-		Hover:        ui.Hex("#e7eef6"),
-		Text:         ui.Hex("#17212c"),
-		Text2:        ui.Hex("#3b4a5c"),
-		Text3:        ui.Hex("#667587"),
-		Text4:        ui.Hex("#93a0af"),
-		Border:       ui.Hex("#dce3eb"),
-		BorderStrong: ui.Hex("#c5d0dc"),
-		Accent:       ui.Hex("#2563eb"),
-		AccentHover:  ui.Hex("#1d4fd0"),
-		AccentSoft:   ui.Hex("#2563eb").Alpha(0.10),
-		CanvasBg:     ui.Hex("#eef3f8"),
-		CanvasGrid:   ui.Hex("#dde6f0"),
-		CanvasDot:    ui.Hex("#b9c7d8"),
+		Surface2:     ui.Hex("#f2f6fc"),
+		Surface3:     ui.Hex("#e2eaf6"),
+		Hover:        ui.Hex("#e2eaf6"),
+		Text:         ui.Hex("#0b1220"),
+		Text2:        ui.Hex("#334155"),
+		Text3:        ui.Hex("#5d6b80"),
+		Text4:        ui.Hex("#8a98ad"),
+		Border:       ui.Hex("#d6e0ee"),
+		BorderStrong: ui.Hex("#b9c8dd"),
+		Accent:       ui.Hex("#0d9488"),
+		AccentHover:  ui.Hex("#0f766e"),
+		AccentSoft:   ui.Hex("#0d9488").Alpha(0.10),
+		CanvasBg:     ui.Hex("#eef2f8"),
+		CanvasGrid:   ui.Hex("#d7e0ee"),
+		CanvasDot:    ui.Hex("#b6c5da"),
 		CodeBg:       ui.Hex("#f7f9fc"),
-		Danger:       ui.Hex("#d93a44"),
-		DangerSoft:   ui.Hex("#d93a44").Alpha(0.10),
-		Success:      ui.Hex("#16935f"),
-		SuccessSoft:  ui.Hex("#16935f").Alpha(0.10),
-		Warn:         ui.Hex("#b87412"),
-		WarnSoft:     ui.Hex("#b87412").Alpha(0.10),
-		Edge:         ui.Hex("#7f93ab"),
-		EdgeSelected: ui.Hex("#2563eb"),
+		Danger:       ui.Hex("#d33a4b"),
+		DangerSoft:   ui.Hex("#d33a4b").Alpha(0.10),
+		Success:      ui.Hex("#127f4e"),
+		SuccessSoft:  ui.Hex("#127f4e").Alpha(0.10),
+		Warn:         ui.Hex("#b45309"),
+		WarnSoft:     ui.Hex("#b45309").Alpha(0.10),
+		Edge:         ui.Hex("#9fb0c6"),
+		EdgeSelected: ui.Hex("#0d9488"),
 	}
 }
 
@@ -105,7 +107,11 @@ func (p palette) uiTheme() *ui.Theme {
 	t.AccentHover = p.AccentHover
 	t.AccentPressed = p.AccentHover
 	t.InactiveAccent = p.Accent
-	t.AccentText = ui.Hex("#ffffff")
+	if p.Dark {
+		t.AccentText = ui.Hex("#04110f")
+	} else {
+		t.AccentText = ui.Hex("#ffffff")
+	}
 	t.Danger = p.Danger
 	t.Warning = p.Warn
 	t.Success = p.Success
@@ -128,16 +134,23 @@ func (p palette) uiTheme() *ui.Theme {
 }
 
 func categoryColor(cat string, p palette) ui.Color {
+	// Old Tauri block category palette (dark / light tokens from theme.css).
+	oldBlock := func(darkHex, lightHex string) ui.Color {
+		if p.Dark {
+			return ui.Hex(darkHex)
+		}
+		return ui.Hex(lightHex)
+	}
 	if strings.HasPrefix(cat, "component:") {
 		switch strings.TrimPrefix(cat, "component:") {
 		case "通信模组":
-			return ui.Hex("#c084fc")
+			return oldBlock("#c084fc", "#7c3aed")
 		case "传感器":
-			return ui.Hex("#3ddc97")
+			return oldBlock("#3ddc97", "#127f4e")
 		case "执行器与显示":
-			return ui.Hex("#f6b94d")
+			return oldBlock("#f5a524", "#b45309")
 		case "存储与接口":
-			return ui.Hex("#38bdf8")
+			return oldBlock("#22d3ee", "#0e7490")
 		}
 		return p.Accent
 	}
@@ -146,29 +159,29 @@ func categoryColor(cat string, p palette) ui.Color {
 	}
 	switch cat {
 	case CatBasic, "控制流程":
-		return ui.Hex("#f6b94d")
+		return oldBlock("#a78bfa", "#7c3aed")
 	case CatPeripheral, "GPIO / 外设", "通信总线":
-		return ui.Hex("#3ddc97")
+		return oldBlock("#5aa2ff", "#2563eb")
 	case CatTool:
-		return ui.Hex("#38bdf8")
+		return oldBlock("#22d3ee", "#0e7490")
 	case CatConfig:
-		return ui.Hex("#f472b6")
+		return oldBlock("#f472b6", "#be185d")
 	case CatNative, "自定义代码":
-		return ui.Hex("#fb923c")
+		return oldBlock("#fb923c", "#c2410c")
 	case "无线模块":
-		return ui.Hex("#c084fc")
+		return oldBlock("#c084fc", "#7c3aed")
 	}
 	if cat == "lora" {
-		return ui.Hex("#c084fc")
+		return oldBlock("#c084fc", "#7c3aed")
 	}
 	if cat == "g24" {
-		return ui.Hex("#60a5fa")
+		return oldBlock("#5aa2ff", "#2563eb")
 	}
 	if cat == "rf433" {
-		return ui.Hex("#f59e0b")
+		return oldBlock("#f5a524", "#b45309")
 	}
 	if cat == "uwb" {
-		return ui.Hex("#34d399")
+		return oldBlock("#4ade80", "#15803d")
 	}
 	return p.Accent
 }

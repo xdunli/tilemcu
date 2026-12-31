@@ -17,6 +17,7 @@ type KeilConfig struct {
 	Vendor       string
 	Cpu          string
 	Toolchain    string
+	ToolsetName  string
 	CStandard    string
 	OptLevel     string
 	Defines      []string
@@ -30,6 +31,31 @@ type KeilConfig struct {
 // ParseKeilProjectConfig scans imported files for a .uvprojx/.uvproj project and
 // extracts compiler options (macro definitions, include paths, optimization,
 // C standard, toolchain version, scatter file) from its first target.
+// originalKeilProjectFile returns the preserved original Keil project file
+// path (if any), preferring top-level project files.
+func originalKeilProjectFile(files map[string]string) string {
+	best := ""
+	bestScore := -1 << 30
+	for rel, text := range files {
+		low := strings.ToLower(rel)
+		if !(strings.HasSuffix(low, ".uvprojx") || strings.HasSuffix(low, ".uvproj")) || strings.TrimSpace(text) == "" {
+			continue
+		}
+		score := -strings.Count(low, "/") * 2
+		if strings.Count(low, "/") == 0 {
+			score += 20
+		}
+		if strings.HasSuffix(low, ".uvproj") {
+			score += 5 // classic .uvproj is typical for C51/C251 projects
+		}
+		if score > bestScore || (score == bestScore && rel < best) {
+			bestScore = score
+			best = rel
+		}
+	}
+	return best
+}
+
 func ParseKeilProjectConfig(files map[string]string) KeilConfig {
 	paths := make([]string, 0, len(files))
 	for rel, text := range files {
@@ -116,6 +142,10 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 				if firstTargetName == "" {
 					firstTargetName = val
 				}
+			case hasSuffix("/Target/ToolsetName"):
+				if cfg.ToolsetName == "" {
+					cfg.ToolsetName = val
+				}
 			case hasSuffix("/TargetCommonOption/Device"):
 				if cfg.Device == "" {
 					cfg.Device = val
@@ -150,15 +180,20 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 					}
 					seen["uc99"] = true
 				}
-			case hasSuffix("/Cads/VariousControls/Define"):
-				if !seen["define"] {
+			case hasSuffix("/Cads/VariousControls/Define") || hasSuffix("/C51/VariousControls/Define") || hasSuffix("/Ax51/VariousControls/Define"):
+				if !seen["define"] && strings.TrimSpace(val) != "" {
 					cfg.Defines = splitKeilList(val)
 					seen["define"] = true
 				}
-			case hasSuffix("/Cads/VariousControls/IncludePath"):
-				if !seen["include"] {
+			case hasSuffix("/Cads/VariousControls/IncludePath") || hasSuffix("/C51/VariousControls/IncludePath") || hasSuffix("/TargetCommonOption/IncludePath"):
+				// Old .uvproj (MCS-51) stores the include paths under
+				// TargetCommonOption as well as C51/VariousControls; accept the
+				// first non-empty list from either schema.
+				if !seen["include"] && strings.TrimSpace(val) != "" {
 					cfg.IncludePaths = splitKeilIncludePaths(val, baseDir)
-					seen["include"] = true
+					if len(cfg.IncludePaths) > 0 {
+						seen["include"] = true
+					}
 				}
 			case hasSuffix("/LDads/ScatterFile"):
 				if !seen["scatter"] {
@@ -177,7 +212,11 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 	}
 	cfg.Found = true
 	// Toolchain detection: prefer explicit uAC6, otherwise pCCUsed text.
-	if seen["uac6"] {
+	// Toolchain detection: prefer explicit toolset / uAC6, otherwise pCCUsed.
+	upToolset := strings.ToUpper(cfg.ToolsetName)
+	if strings.Contains(upToolset, "MCS-51") || strings.Contains(upToolset, "C51") || strings.Contains(upToolset, "C251") || strings.Contains(upToolset, "C351") {
+		cfg.Toolchain = "c51"
+	} else if seen["uac6"] {
 		cfg.Toolchain = "armcc6"
 	} else {
 		up := strings.ToUpper(cfg.RawPCCUsed)
@@ -271,7 +310,10 @@ func splitKeilIncludePaths(val, baseDir string) []string {
 
 func normalizeKeilPath(baseDir, raw string, files map[string]string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || strings.ContainsAny(raw, "\"'()") {
+		// Keil startup entries can embed descriptions such as
+		// `"LIB\STARTUP.A51" ("Standard 8051 Startup Code")`; these are not
+		// project-relative source paths.
 		return ""
 	}
 	raw = strings.ReplaceAll(raw, "\\", "/")
@@ -300,6 +342,48 @@ func KeilDeviceToChip(device string) *ChipSpec {
 	if c := ChipByName(d); c != nil {
 		return c
 	}
+	normDevice := strings.ToLower(normalizeChipToken(device))
+	if normDevice == "" {
+		return nil
+	}
+	// STC AI8051U is sold under the STC8051U catalog name; some Keil device
+	// databases use "STC8051U-8Bit Series" with trailing series/package text.
+	if strings.Contains(normDevice, "ai8051u") {
+		if c := lookupChip("STC8051U"); c != nil {
+			return c
+		}
+	}
+	bestName := ""
+	bestLen := -1
+	consider := func(name string) *ChipSpec {
+		n := strings.ToLower(normalizeChipToken(name))
+		if n == "" {
+			return nil
+		}
+		if n == normDevice {
+			return lookupChip(name)
+		}
+		if strings.Contains(normDevice, n) || (len(normDevice) >= 5 && strings.Contains(n, normDevice)) {
+			if len(n) > bestLen || (len(n) == bestLen && (bestName == "" || name < bestName)) {
+				bestLen = len(n)
+				bestName = name
+			}
+		}
+		return nil
+	}
+	for _, c := range chipDB {
+		if hit := consider(c.Name); hit != nil {
+			return hit
+		}
+	}
+	for _, e := range catalogEntries {
+		if hit := consider(e.Name); hit != nil {
+			return hit
+		}
+	}
+	if bestName != "" {
+		return lookupChip(bestName)
+	}
 	best := (*ChipSpec)(nil)
 	for _, c := range chipDB {
 		n := strings.ToUpper(c.Name)
@@ -312,18 +396,18 @@ func KeilDeviceToChip(device string) *ChipSpec {
 	if best != nil {
 		return best
 	}
-	bestName := ""
+	fallbackName := ""
 	for i := range catalogEntries {
 		n := strings.ToUpper(catalogEntries[i].Name)
 		if !strings.HasPrefix(n, d) || len(n)-len(d) > 4 {
 			continue
 		}
-		if bestName == "" || len(n) < len(bestName) || (len(n) == len(bestName) && n < bestName) {
-			bestName = catalogEntries[i].Name
+		if fallbackName == "" || len(n) < len(fallbackName) || (len(n) == len(fallbackName) && n < fallbackName) {
+			fallbackName = catalogEntries[i].Name
 		}
 	}
-	if bestName != "" {
-		return lookupChip(bestName)
+	if fallbackName != "" {
+		return lookupChip(fallbackName)
 	}
 	return nil
 }

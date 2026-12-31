@@ -104,8 +104,8 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 900, 690)
 		panel.Children(func() {
-			dialogHeader(c, p, "terminal-box-line", "编译检查 · 本地编译器联动",
-				"不依赖 Keil 工程也能检查：TileMCU 会把当前工程生成到临时目录，调用本机 armclang / arm-none-eabi-gcc / gcc 做语法检查；每条错误通过源映射标记定位回对应的积木块，映射标记不会写入导出代码。",
+			dialogHeader(c, p, "terminal-box-line", "编译检查 · 生成文件并联动本地编译器",
+				"点击编译会先把当前工程完整生成到磁盘（上次导出目录，或 Documents/TileMCU/build/<工程名>），保留全部生成文件；再用本机 armclang / arm-none-eabi-gcc / gcc 做语法检查，并尽量把错误定位回对应的积木块。8051/C51（sfr/sbit）工程会保留原 Keil 工程并提示用 Keil C51 / 长缨-I 编译。",
 				func() { a.compileOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -144,8 +144,8 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 					res := a.compileResult
 					if a.compileRunning {
 						ui.Column(c).FillWidth().Padding(14).Gap(6).Radius(10).Background(p.AccentSoft).Border(1, p.Accent).Children(func() {
-							ui.Text(c, "正在编译检查…").FontSize(13).Bold().TextColor(p.Accent).SingleLine()
-							ui.Text(c, "正在生成临时工程并调用本地编译器，通常 1~3 秒完成。").FontSize(11).TextColor(p.Text3).Wrap()
+							ui.Text(c, "正在生成工程文件并调用本地编译器…").FontSize(13).Bold().TextColor(p.Accent).SingleLine()
+							ui.Text(c, "先把完整工程文件写入磁盘，再执行语法检查，通常 1~3 秒完成。").FontSize(11).TextColor(p.Text3).Wrap()
 						})
 						return
 					}
@@ -163,18 +163,19 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 					}
 					ui.Column(c).FillWidth().Padding(12, 14).Gap(4).Radius(10).Background(bannerBg).Border(1, bannerBorder).Children(func() {
 						title := "编译检查通过"
-						if !res.OK {
-							if res.Errors > 0 {
-								title = fmt.Sprintf("发现 %d 个错误、%d 个警告", res.Errors, res.Warnings)
-							} else {
-								title = "编译检查未通过"
-							}
-						} else if res.Warnings > 0 {
-							title = fmt.Sprintf("通过（%d 条警告）", res.Warnings)
-						}
 						iconName := "error-warning-line"
 						if res.OK {
 							iconName = "check-line"
+						} else if len(res.Skipped) > 0 && res.Errors == 0 {
+							title = "工程文件已生成（未执行主机语法检查）"
+							iconName = "folder-3-line"
+						} else if res.Errors > 0 {
+							title = fmt.Sprintf("发现 %d 个错误、%d 个警告", res.Errors, res.Warnings)
+						} else {
+							title = "编译检查未通过"
+						}
+						if res.OK && res.Warnings > 0 {
+							title = fmt.Sprintf("通过（%d 条警告）", res.Warnings)
 						}
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, remixIcon(iconName)).FontSize(18).TextColor(bannerFg).Shrink(0)
@@ -183,7 +184,20 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						if res.Message != "" {
 							ui.Text(c, res.Message).FontSize(11).TextColor(p.Text2).Wrap()
 						}
+						if strings.TrimSpace(res.OutputDir) != "" {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, remixIcon("folder-3-line")).FontSize(13).TextColor(p.Accent).Shrink(0)
+								ui.Text(c, "生成文件目录："+res.OutputDir).FontSize(10.4).TextColor(p.Text2).Grow(1).Selectable().Tooltip("工程文件已写入此目录，可打开查看或用 Keil / CMake / Makefile 继续构建")
+								cp := iconButtonSmall(c, "file-copy-line", "复制路径", "复制已生成的工程目录路径")
+								if cp.Clicked() {
+									a.copyTextValue("编译输出目录", res.OutputDir)
+								}
+							})
+						}
 						meta := fmt.Sprintf("编译器：%s（%s） · 检查 %d 个源文件 · 耗时 %dms", res.Compiler, res.Toolchain, res.CheckedFiles, res.DurationMS)
+						if len(res.Skipped) > 0 {
+							meta = fmt.Sprintf("未执行编译检查（%s） · 耗时 %dms", res.Toolchain, res.DurationMS)
+						}
 						ui.Text(c, meta).FontSize(10).TextColor(p.Text4).Wrap().Selectable()
 					})
 
@@ -277,7 +291,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "映射标记仅用于定位，不会出现在导出代码中；临时编译目录检查完会自动删除。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
+				ui.Text(c, "映射标记仅用于定位，不会出现在导出代码中；生成的工程文件会保留在输出目录，不会被删除。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
 				closeBtn := iconButton(c, "close-line", "关闭", "关闭编译检查窗口")
 				if closeBtn.Clicked() {
 					a.compileOpen = false

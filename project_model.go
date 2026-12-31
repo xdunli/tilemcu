@@ -22,7 +22,7 @@ type ProjectSettings struct {
 
 var (
 	validTargetPlatforms = []string{"keil", "cmake", "makefile"}
-	validToolchains      = []string{"armcc6", "armcc5", "gnu"}
+	validToolchains      = []string{"armcc6", "armcc5", "gnu", "c51"}
 	validCStandards      = []string{"c11", "c99", "gnu11"}
 	validOptLevels       = []string{"-O0", "-O1", "-O2", "-O3", "-Os"}
 	validFloatABIs       = []string{"soft", "softfp", "hard"}

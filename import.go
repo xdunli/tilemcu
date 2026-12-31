@@ -70,9 +70,7 @@ var skipParseDirs = map[string]bool{
 	"mdkproject": true, "mdk-arm": true, "toolchain": true, "assets": true, "docs": true,
 }
 
-var skipFuncPrefixes = []string{
-	"__", "HAL_", "LL_", "_", "System", "NVIC_", "SysTick_", "RCC_", "GPIO_", "USART_", "SPI_", "I2C_",
-}
+var skipFuncPrefixes = []string{}
 
 func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	root = strings.TrimSpace(root)
@@ -232,6 +230,7 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 
 	proj := NewProject(projectName, chip.Name)
 	proj.ImportedFrom = absRoot
+	proj.PreserveSourceTree = true
 	proj.ImportedFiles = importedFiles
 	proj.ImportedBin = importedBin
 	proj.ImportedEncoding = importedEncoding
@@ -264,6 +263,14 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	}
 
 	proj.BusinessCode = "/* 导入工程保留的业务代码区域：可继续在此编写全局变量、辅助函数等文件作用域代码。 */\n"
+	if mainFound && mainRoutine.SourceRef != "" {
+		parts := strings.SplitN(mainRoutine.SourceRef, ":", 2)
+		if src, ok := importedFiles[parts[0]]; ok {
+			if preamble := ExtractFileScopePreamble(src); strings.TrimSpace(preamble) != "" {
+				proj.BusinessCode = "/* 原 main 源文件（" + parts[0] + "）的文件作用域声明：头文件 / 宏 / 类型 / 全局变量 / 原型 */\n" + preamble + "\n"
+			}
+		}
+	}
 	// Module hints.
 	moduleList := []string{}
 	for _, m := range ListModules() {
@@ -408,7 +415,7 @@ func extractFuncsFromTexts(analysis map[string]string) []CFunc {
 			}
 			f.File = filepath.ToSlash(rel)
 			funcs = append(funcs, f)
-			if len(funcs) >= 240 {
+			if len(funcs) >= 5000 {
 				return funcs
 			}
 		}
@@ -521,10 +528,11 @@ func importFilePriority(rel string) int {
 	if base == "main.c" || base == "main.cpp" {
 		return 0
 	}
-	if strings.Contains(low, "user") || strings.HasPrefix(low, "src/") {
+	if strings.Contains(low, "firmware") || strings.Contains(low, "app") || strings.Contains(low, "user") ||
+		strings.Contains(low, "bsp") || strings.Contains(low, "hal_compat") || strings.HasPrefix(low, "src/") {
 		return 1
 	}
-	if strings.Contains(low, "radio") || strings.Contains(low, "driver") {
+	if strings.Contains(low, "radio") || strings.Contains(low, "driver") || strings.Contains(low, "pan312") {
 		return 2
 	}
 	return 3
@@ -557,17 +565,10 @@ func shouldSkipImportedFunction(f CFunc) bool {
 	if f.Name == "" || f.Name == "main" {
 		return false
 	}
-	for _, p := range skipFuncPrefixes {
-		if strings.HasPrefix(f.Name, p) {
-			return true
-		}
-	}
-	// Tiny compiler/runtime hooks.
-	switch f.Name {
-	case "SystemInit", "SystemCoreClockUpdate", "HardFault_Handler", "NMI_Handler", "PendSV_Handler", "SysTick_Handler", "SVC_Handler":
-		return false
-	}
-	// Ignore register/bit helpers that are clearly vendor library code.
+	// Keep every function defined in the project's own C files — including
+	// HAL callbacks (HAL_TIM_PeriodElapsedCallback / HAL_GPIO_EXTI_Callback),
+	// interrupt handlers and __-prefixed helpers. Vendor SDK files are already
+	// filtered earlier by shouldParseSourceForImport.
 	low := strings.ToLower(f.Name)
 	if strings.HasPrefix(low, "assert_") || strings.HasPrefix(low, "debug_") {
 		return true
@@ -845,7 +846,7 @@ func ExtractCFunctions(src string) []CFunc {
 					Body:      strings.ToValidUTF8(body, "?"),
 					Line:      line,
 				})
-				if len(funcs) >= 300 {
+				if len(funcs) >= 2000 {
 					return funcs
 				}
 			}

@@ -19,7 +19,12 @@ type Project struct {
 	ImportedFiles    map[string]string `json:"importedFiles,omitempty"`
 	ImportedBin      map[string]string `json:"importedBinaryBase64,omitempty"`
 	ImportedEncoding map[string]string `json:"importedEncoding,omitempty"`
-	ExtraSources     map[string]string `json:"extraSources,omitempty"`
+	// PreserveSourceTree marks a folder-imported project whose original source
+	// tree is kept and compiled as the source of truth. Imported functions then
+	// stay defined in their original .c files instead of being re-emitted into
+	// the generated blocks.c (which used to drop file-scope globals/macros).
+	PreserveSourceTree bool              `json:"preserveSourceTree,omitempty"`
+	ExtraSources       map[string]string `json:"extraSources,omitempty"`
 	ImportNotes      []string          `json:"importNotes,omitempty"`
 	Settings         ProjectSettings   `json:"settings"`
 	// ExportDir remembers the last export folder so the header "导出工程"

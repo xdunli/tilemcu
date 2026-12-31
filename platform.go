@@ -101,21 +101,123 @@ func platformLayoutFor(p *Project, existing []GeneratedFile) platformLayout {
 		return core[i] < core[j]
 	})
 	l.Sources = append(l.Sources, core...)
-	imported := projectedImported(p)
-	if !imported {
-		extras := []string{}
-		for rel := range p.ExtraSources {
-			if strings.HasSuffix(strings.ToLower(rel), ".c") {
-				clean, ok := safeRelPath(rel)
-				if ok {
+	// Extra source files added in the "源码" tab must be compiled too — for
+	// imported projects as well (path is relative to the TileMCU/ build root).
+	extras := []string{}
+	for rel := range p.ExtraSources {
+		if strings.HasSuffix(strings.ToLower(rel), ".c") {
+			clean, ok := safeRelPath(rel)
+			if ok {
+				if p.PreserveSourceTree {
+					extras = append(extras, "../"+clean)
+				} else {
 					extras = append(extras, clean)
 				}
 			}
 		}
-		sort.Strings(extras)
-		l.Sources = append(l.Sources, extras...)
+	}
+	sort.Strings(extras)
+	l.Sources = append(l.Sources, extras...)
+
+	// Folder-imported projects keep their original source tree as the source of
+	// truth: every original .c file (except main.c, replaced by generated main)
+	// is compiled as-is so file-scope globals/macros/includes are never lost.
+	if p.PreserveSourceTree {
+		orig := []string{}
+		seenSrc := map[string]bool{}
+		for _, s := range l.Sources {
+			seenSrc[s] = true
+		}
+		for rel := range p.ImportedFiles {
+			clean, ok := safeRelPath(rel)
+			if !ok || !strings.HasSuffix(strings.ToLower(clean), ".c") {
+				continue
+			}
+			base := strings.ToLower(filepath.Base(clean))
+			if base == "main.c" || strings.HasPrefix(clean, "TileMCU/") || strings.HasPrefix(clean, "extra/") {
+				continue
+			}
+			low := strings.ToLower(clean)
+			if strings.HasPrefix(low, "toolchain/") || strings.HasPrefix(low, "objects/") || strings.HasPrefix(low, "build/") {
+				continue
+			}
+			src := "../" + clean
+			if seenSrc[src] {
+				continue
+			}
+			seenSrc[src] = true
+			orig = append(orig, src)
+		}
+		sort.Strings(orig)
+		l.Sources = append(l.Sources, orig...)
 	}
 	return l
+}
+
+// buildIncludePaths returns include directories relative to the generated
+// TileMCU/ build root. For folder-imported projects the original project
+// include paths (e.g. Source/pan312x) are prefixed with ../ because the
+// preserved source tree lives at the export root.
+func buildIncludePaths(p *Project) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(v string) {
+		v = strings.TrimSpace(strings.TrimPrefix(strings.ReplaceAll(v, "\\", "/"), "./"))
+		if v == "" || seen[v] {
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	if p != nil {
+		for _, inc := range p.Settings.IncludePaths {
+			clean := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(inc), "\\", "/"), "./")
+			if p.PreserveSourceTree && !strings.HasPrefix(clean, "Core/") && !strings.HasPrefix(clean, "drivers") && !strings.HasPrefix(clean, "../") {
+				add("../" + clean)
+			} else {
+				add(clean)
+			}
+		}
+		if p.PreserveSourceTree {
+			// Also make header directories alongside original sources resolvable
+			// even when the Keil file did not list each one.
+			for rel := range p.ImportedFiles {
+				clean, ok := safeRelPath(rel)
+				if !ok || !strings.HasSuffix(strings.ToLower(clean), ".h") {
+					continue
+				}
+				dir := filepath.ToSlash(filepath.Dir(clean))
+				if dir == "." || dir == "" {
+					continue
+				}
+				if strings.HasPrefix(strings.ToLower(dir), "toolchain/") || strings.HasPrefix(clean, "TileMCU/") {
+					continue
+				}
+				add("../" + dir)
+			}
+		}
+		for rel := range p.ExtraSources {
+			if !strings.HasSuffix(strings.ToLower(rel), ".c") && !strings.HasSuffix(strings.ToLower(rel), ".h") {
+				continue
+			}
+			clean, ok := safeRelPath(rel)
+			if !ok {
+				continue
+			}
+			dir := filepath.ToSlash(filepath.Dir(clean))
+			if dir == "." || dir == "" {
+				continue
+			}
+			if p.PreserveSourceTree {
+				add("../" + dir)
+			} else {
+				add(dir)
+			}
+		}
+	}
+	add("Core/Inc")
+	add("drivers")
+	return out
 }
 
 func projectedImported(p *Project) bool {
@@ -313,8 +415,15 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 		add("Makefile", makefileFor(p, l, gnuStartup, gnuLinker))
 	}
 	if needKeil {
-		uv := keilUVProjX(p, l, keilStartup, keilScatter)
-		add("MDK-ARM/"+l.ProjectName+".uvprojx", uv)
+		// For a folder-imported non-Cortex-M Keil project (e.g. 8051/C51), the
+		// original .uvproj is preserved and is the real toolchain project.
+		// Generating an ARM MDK-ARM uvprojx for it would only produce a bogus
+		// ARM target that fails to compile.
+		origKeil := p.PreserveSourceTree && !l.IsCortexM && originalKeilProjectFile(p.ImportedFiles) != ""
+		if !origKeil {
+			uv := keilUVProjX(p, l, keilStartup, keilScatter)
+			add("MDK-ARM/"+l.ProjectName+".uvprojx", uv)
+		}
 	}
 	return out
 }
@@ -508,8 +617,9 @@ func makefileFor(p *Project, l platformLayout, startupGNU, linkerLD string) stri
 	for _, d := range s.Defines {
 		defines = append(defines, "-D"+d)
 	}
+	imports := buildIncludePaths(p)
 	includes := []string{}
-	for _, inc := range s.IncludePaths {
+	for _, inc := range imports {
 		includes = append(includes, "-I"+inc)
 	}
 	cc := "arm-none-eabi-gcc"
@@ -582,7 +692,7 @@ func cmakeListsFor(p *Project, l platformLayout, startupGNU, linkerLD string) st
 	for _, d := range s.Defines {
 		defs = append(defs, d)
 	}
-	incs := append([]string{}, s.IncludePaths...)
+	incs := buildIncludePaths(p)
 	flags := cFlagList(p, l)
 	extraLink := ""
 	if linkerLD != "" && strings.HasSuffix(strings.ToLower(linkerLD), ".ld") {
@@ -669,13 +779,12 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 		optim = 1
 	}
 	inc := []string{}
-	for _, path := range s.IncludePaths {
-		if strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "Core/") || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "drivers") {
-			inc = append(inc, keilCompilePath(path))
-		} else if filepath.IsAbs(path) {
-			inc = append(inc, path)
+	for _, path := range buildIncludePaths(p) {
+		clean := strings.ReplaceAll(path, "\\", "/")
+		if filepath.IsAbs(clean) {
+			inc = append(inc, clean)
 		} else {
-			inc = append(inc, keilCompilePath(path))
+			inc = append(inc, keilCompilePath(clean))
 		}
 	}
 	// Include extra directories (Core/Inc etc.) for headers discovered from cfg.include.

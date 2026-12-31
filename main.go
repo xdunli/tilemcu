@@ -66,7 +66,7 @@ func main() {
 			MinWidth:        1180,
 			MinHeight:       720,
 			StateKey:        "tilemcu-native-main",
-			BackgroundColor: "light-dark(#f4f7fb, #0b1118)",
+			BackgroundColor: "light-dark(#eef2f8, #070b12)",
 			Content:         ui.View(app.view),
 		})
 		if len(iconPNG) > 0 {

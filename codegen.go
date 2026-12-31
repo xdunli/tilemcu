@@ -1522,6 +1522,22 @@ func (g *genCtx) generate() string {
 			// more to emit for this routine.
 			continue
 		}
+		if g.proj.PreserveSourceTree && r.Imported {
+			// The original .c file is compiled as-is, so it already defines this
+			// function with all its file-scope globals/macros/includes. Only emit
+			// a public prototype so generated main.c / new blocks can call it.
+			sig := strings.TrimSpace(r.Signature)
+			if sig == "" {
+				sig = g.routineSignature(r)
+			}
+			if !strings.HasPrefix(sig, "static ") && !strings.HasPrefix(sig, "inline ") && functionNameFromSignature(sig) != "" {
+				if !strings.Contains(routineProtos.String(), sig+";") {
+					routineProtos.WriteString("/* 原始源码提供定义：" + strings.Split(r.SourceRef, ":")[0] + " */\n")
+					routineProtos.WriteString(sig + ";\n")
+				}
+			}
+			continue
+		}
 		sig := g.routineSignature(r)
 		routineProtos.WriteString(sig + ";\n")
 		body := g.emitRoutineBody(r)
@@ -1542,6 +1558,9 @@ func (g *genCtx) generate() string {
 	// Also register function blocks in main or mixed routines that were not
 	// reached by emitRoutineBody.
 	for _, r := range g.proj.Routines {
+		if g.proj.PreserveSourceTree && r.Imported {
+			continue
+		}
 		for _, b := range r.Blocks {
 			if b.Type == "code.function" {
 				g.registerFunction(r, b)

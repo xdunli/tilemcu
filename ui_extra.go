@@ -682,7 +682,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 						selectCell("目标平台 target", "每次只导出所选的一个目标：keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc)", &a.settingsDraft.Toolchain, validToolchains)
+						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc) / c51(C51)", &a.settingsDraft.Toolchain, validToolchains)
 						selectCell("C 标准", "c11 / c99 / gnu11", &a.settingsDraft.CStandard, validCStandards)
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
