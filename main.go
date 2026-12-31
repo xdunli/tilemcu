@@ -43,7 +43,7 @@ func init() {
 	}
 }
 
-const appTitle = "TileMCU · 测试用例上手指南（原生版）"
+const appTitle = "TileMCU · 使用指南"
 
 func main() {
 	if code := runHeadless(os.Args[1:]); code >= 0 {

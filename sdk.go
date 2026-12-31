@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -44,6 +44,15 @@ type SDKPack struct {
 
 //go:embed templates/bsp_stm32.c
 var bspSTM32Source string
+
+//go:embed templates/freertos/gcc/arm_cm3/port.c
+var freeRTOSGCCPortC string
+
+//go:embed templates/freertos/gcc/arm_cm3/portmacro.h
+var freeRTOSGCCPortmacroH string
+
+//go:embed templates/spl_f1
+var splF1Pack embed.FS
 
 var (
 	sdkPacksOnce sync.Once

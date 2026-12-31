@@ -18,6 +18,7 @@ type undoEntry struct {
 	data         string
 	files        map[string]string
 	bin          map[string]string
+	raw          map[string]string
 	enc          map[string]string
 	extra        map[string]string
 	importedFrom string
@@ -452,6 +453,7 @@ func (a *App) currentEntry() undoEntry {
 		data:         p.HistoryJSON(),
 		files:        p.ImportedFiles,
 		bin:          p.ImportedBin,
+		raw:          p.ImportedRaw,
 		enc:          p.ImportedEncoding,
 		extra:        p.ExtraSources,
 		importedFrom: p.ImportedFrom,
@@ -504,6 +506,7 @@ func (a *App) restoreEntry(e undoEntry) {
 	p.AIChatFlow = oldFlow
 	p.ImportedFiles = e.files
 	p.ImportedBin = e.bin
+	p.ImportedRaw = e.raw
 	p.ImportedEncoding = e.enc
 	p.ExtraSources = e.extra
 	p.ImportedFrom = e.importedFrom
@@ -1355,7 +1358,7 @@ func (a *App) startImport() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      a.win,
-			Title:       "选择要导入的工程文件夹（支持杂乱 C / Keil 工程或 TileMCU 工程）",
+			Title:       "选择要导入的工程文件夹（支持 Keil / C 工程或 TileMCU 工程）",
 			DefaultPath: dir,
 			Directory:   true,
 		})

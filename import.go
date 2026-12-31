@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -44,7 +47,7 @@ func hasNulByte(data []byte) bool {
 	return false
 }
 
-var maxImportedBytes = 16 * 1024 * 1024
+var maxImportedBytes = 48 * 1024 * 1024
 var maxImportedFiles = 3000
 
 var textExtensions = map[string]bool{
@@ -65,12 +68,57 @@ var skipImportDirs = map[string]bool{
 var skipParseDirs = map[string]bool{
 	"drivers": true, "hal": true, "cmsis": true, "stm32f10x_fwlib": true, "stm32f4xx_fwlib": true,
 	"stm32f0xx_fwlib": true, "stm32f3xx_fwlib": true, "usmart": true, "middlewares": true,
-	"sdk": true, "libraries": true, "library": true, "components": true, "freertos": true,
+	"sdk": true, "libraries": true, "library": true, "freertos": true,
 	"rt-thread": true, "rtthread": true, "zephyr": true, "esp-idf": true, "tools": true,
 	"mdkproject": true, "mdk-arm": true, "toolchain": true, "assets": true, "docs": true,
 }
 
 var skipFuncPrefixes = []string{}
+
+// normalizeImportedArchive strips ARMCC debug info and normalizes the ELF
+// symbol table ordering inside legacy Keil .lib archives so GNU ld accepts
+// their object members. Falls back to the original bytes when objcopy is not
+// available or the file is not an archive.
+func normalizeImportedArchive(raw []byte) []byte {
+	if !bytes.HasPrefix(raw, []byte("!<arch>\n")) {
+		return raw
+	}
+	objcopy, err := exec.LookPath("arm-none-eabi-objcopy")
+	if err != nil {
+		objcopy = ""
+		for _, cand := range []string{
+			`D:\arm-gnu-toolchain\bin\arm-none-eabi-objcopy.exe`,
+			`C:\Program Files (x86)\GNU Arm Embedded Toolchain\bin\arm-none-eabi-objcopy.exe`,
+		} {
+			if st, serr := os.Stat(cand); serr == nil && !st.IsDir() {
+				objcopy = cand
+				break
+			}
+		}
+	}
+	if objcopy == "" {
+		return raw
+	}
+	dir, err := os.MkdirTemp("", "tilemcu-lib-*")
+	if err != nil {
+		return raw
+	}
+	defer os.RemoveAll(dir)
+	inPath := filepath.Join(dir, "in.lib")
+	outPath := filepath.Join(dir, "out.lib")
+	if err := os.WriteFile(inPath, raw, 0o644); err != nil {
+		return raw
+	}
+	cmd := exec.Command(objcopy, "--strip-debug", inPath, outPath)
+	if err := cmd.Run(); err != nil {
+		return raw
+	}
+	outRaw, err := os.ReadFile(outPath)
+	if err != nil || len(outRaw) == 0 || !bytes.HasPrefix(outRaw, []byte("!<arch>\n")) {
+		return raw
+	}
+	return outRaw
+}
 
 func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	root = strings.TrimSpace(root)
@@ -107,11 +155,12 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	}
 
 	projectName := filepath.Base(absRoot)
-	report.Mode = "杂乱 C 工程识别"
+	report.Mode = "C / Keil 工程识别"
 	chip := DetectChipFromText(absRoot)
 	moduleHits := map[string]bool{}
 	importedFiles := map[string]string{}
 	importedBin := map[string]string{}
+	importedRaw := map[string]string{}
 	importedEncoding := map[string]string{}
 	analysis := map[string]string{}
 	totalBytes := 0
@@ -139,14 +188,19 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		ext := filepath.Ext(d.Name())
+		ext := strings.ToLower(filepath.Ext(d.Name()))
 		base := d.Name()
+		isLib := ext == ".lib" || ext == ".a"
 		isSpecial := strings.EqualFold(base, "Makefile") || strings.EqualFold(base, "CMakeLists.txt") || strings.EqualFold(base, "Kconfig") || strings.EqualFold(base, "prj.conf")
-		if !textExtensions[ext] && !isSpecial {
+		if !textExtensions[ext] && !isSpecial && !isLib {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || info.Size() > 768*1024 {
+		limit := int64(768 * 1024)
+		if isLib {
+			limit = 32 * 1024 * 1024
+		}
+		if err != nil || info.Size() > limit {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
@@ -157,6 +211,14 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 			return nil
 		}
 		if totalBytes+len(raw) > maxImportedBytes {
+			return nil
+		}
+		if isLib {
+			// Prebuilt static archives (e.g. vendor UWB ranging/SDK libraries)
+			// cannot be decoded as text; keep them byte-exact for linking.
+			totalBytes += len(raw)
+			filesKept++
+			importedBin[relSlash] = base64.StdEncoding.EncodeToString(normalizeImportedArchive(raw))
 			return nil
 		}
 		// Skip binary files even if extension looks like text.
@@ -180,6 +242,7 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 			// UTF-8 for editing and remember to encode back on export.
 			text = string(decoded)
 			importedFiles[relSlash] = text
+			importedRaw[relSlash] = base64.StdEncoding.EncodeToString(raw)
 			importedEncoding[relSlash] = "gbk"
 		} else {
 			importedBin[relSlash] = base64.StdEncoding.EncodeToString(raw)
@@ -204,7 +267,10 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 		return nil
 	})
 
-	keilCfg := ParseKeilProjectConfig(importedFiles)
+	keilCfg := ParseKeilProjectConfig(importedFiles, projectName)
+	if keilCfg.Found {
+		filesKept += captureExternalKeilDependencies(absRoot, &keilCfg, importedFiles, importedBin, importedRaw, importedEncoding)
+	}
 	cmakeCfg := CMakeConfig{}
 	if !keilCfg.Found {
 		cmakeCfg = ParseCMakeProjectConfig(importedFiles)
@@ -233,6 +299,7 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	proj.PreserveSourceTree = true
 	proj.ImportedFiles = importedFiles
 	proj.ImportedBin = importedBin
+	proj.ImportedRaw = importedRaw
 	proj.ImportedEncoding = importedEncoding
 	mainRoutine := proj.Main()
 	mainRoutine.Blocks = []*Block{}
@@ -303,6 +370,123 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 	report.Routines = len(proj.Routines)
 	report.Notes = append(report.Notes, proj.ImportNotes...)
 	return proj, report, nil
+}
+
+func isExternalKeilPath(rel string) bool {
+	rel = strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
+	return rel == ".." || strings.HasPrefix(rel, "../")
+}
+
+func keilDependencyInternalPath(rel string) (string, bool) {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))
+	if !strings.HasPrefix(clean, "../") && clean != ".." {
+		return "", false
+	}
+	for strings.HasPrefix(clean, "../") {
+		clean = strings.TrimPrefix(clean, "../")
+	}
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.Contains(clean, ":") {
+		return "", false
+	}
+	return "_keil_deps/" + clean, true
+}
+
+// captureExternalKeilDependencies brings shared driver folders referenced by a
+// Keil project (e.g. ../../Libraries and ../../Utilities) into the imported
+// project so the exported tree is self-contained and compilable.
+func captureExternalKeilDependencies(absRoot string, cfg *KeilConfig, importedFiles, importedBin, importedRaw, importedEncoding map[string]string) int {
+	if cfg == nil || !cfg.Found {
+		return 0
+	}
+	added := 0
+	const maxDepFiles = 600
+	readText := func(orig string) (string, string, string, bool) {
+		data, err := os.ReadFile(orig)
+		if err != nil || len(data) == 0 || len(data) > 2*1024*1024 || hasNulByte(data) {
+			return "", "", "", false
+		}
+		if utf8.Valid(data) {
+			return string(data), "", "", true
+		}
+		if decoded, derr := simplifiedchinese.GBK.NewDecoder().Bytes(data); derr == nil && utf8.Valid(decoded) && !hasNulByte(decoded) {
+			return string(decoded), "gbk", base64.StdEncoding.EncodeToString(data), true
+		}
+		return "", "", "", false
+	}
+	addFile := func(origRel, internal string) bool {
+		if _, ok := importedFiles[internal]; ok {
+			return true
+		}
+		if _, ok := importedBin[internal]; ok {
+			return true
+		}
+		if added >= maxDepFiles {
+			return false
+		}
+		text, enc, rawB64, ok := readText(filepath.Join(absRoot, filepath.FromSlash(origRel)))
+		if !ok {
+			return false
+		}
+		importedFiles[internal] = text
+		if enc == "gbk" {
+			importedEncoding[internal] = "gbk"
+			if rawB64 != "" {
+				importedRaw[internal] = rawB64
+			}
+		}
+		added++
+		return true
+	}
+	for i, src := range cfg.SourceFiles {
+		if !isExternalKeilPath(src) {
+			continue
+		}
+		internal, ok := keilDependencyInternalPath(src)
+		if !ok {
+			continue
+		}
+		if addFile(src, internal) {
+			cfg.SourceFiles[i] = internal
+		}
+	}
+	for i, inc := range cfg.IncludePaths {
+		if !isExternalKeilPath(inc) {
+			continue
+		}
+		dir := filepath.Join(absRoot, filepath.FromSlash(inc))
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		count := 0
+		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || added >= maxDepFiles {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			if ext != ".h" && ext != ".inc" && ext != ".c" {
+				return nil
+			}
+			relToRoot, rerr := filepath.Rel(absRoot, p)
+			if rerr != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(relToRoot)
+			internal, ok := keilDependencyInternalPath(relSlash)
+			if !ok {
+				return nil
+			}
+			if addFile(relSlash, internal) {
+				count++
+			}
+			return nil
+		})
+		internalDir, ok := keilDependencyInternalPath(inc)
+		if ok && count > 0 {
+			cfg.IncludePaths[i] = internalDir
+		}
+	}
+	return added
 }
 
 // ImportSourceFile imports a single .c/.h source file (file-level import) into
@@ -800,15 +984,10 @@ func ExtractCFunctions(src string) []CFunc {
 			}
 			continue
 		}
-		// Skip preprocessor lines at top level.
-		if c == '#' && (i == 0 || src[i-1] == '\n') {
-			lineStart := i
-			for i < n && src[i] != '\n' {
-				i++
-			}
-			if strings.TrimSpace(stripCComments(src[topStart:lineStart])) == "" {
-				topStart = i
-			}
+		// Skip preprocessor lines at top level (including indented directives).
+		if preprocLineAt(src, i) {
+			i = skipPreprocLine(src, i)
+			topStart = i
 			continue
 		}
 		if c == ';' {

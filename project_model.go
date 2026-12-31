@@ -18,6 +18,7 @@ type ProjectSettings struct {
 	LinkerScript   string   `json:"linkerScript,omitempty"`
 	StartupFile    string   `json:"startupFile,omitempty"`
 	Libraries      []string `json:"libraries,omitempty"`
+	SelectedSources []string `json:"selectedSources,omitempty"`
 }
 
 var (

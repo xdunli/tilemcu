@@ -39,9 +39,9 @@ func darkPalette() palette {
 		Text4:        ui.Hex("#55647a"),
 		Border:       ui.Hex("#1b2940"),
 		BorderStrong: ui.Hex("#2a3c57"),
-		Accent:       ui.Hex("#2ee6c5"),
-		AccentHover:  ui.Hex("#5ff0d6"),
-		AccentSoft:   ui.Hex("#2ee6c5").Alpha(0.14),
+		Accent:       ui.Hex("#127f4e"),
+		AccentHover:  ui.Hex("#17a368"),
+		AccentSoft:   ui.Hex("#127f4e").Alpha(0.22),
 		CanvasBg:     ui.Hex("#070b12"),
 		CanvasGrid:   ui.Hex("#162034"),
 		CanvasDot:    ui.Hex("#20304a"),
@@ -53,7 +53,7 @@ func darkPalette() palette {
 		Warn:         ui.Hex("#f5a524"),
 		WarnSoft:     ui.Hex("#f5a524").Alpha(0.14),
 		Edge:         ui.Hex("#33445f"),
-		EdgeSelected: ui.Hex("#2ee6c5"),
+		EdgeSelected: ui.Hex("#127f4e"),
 	}
 }
 
@@ -71,9 +71,9 @@ func lightPalette() palette {
 		Text4:        ui.Hex("#8a98ad"),
 		Border:       ui.Hex("#d6e0ee"),
 		BorderStrong: ui.Hex("#b9c8dd"),
-		Accent:       ui.Hex("#0d9488"),
-		AccentHover:  ui.Hex("#0f766e"),
-		AccentSoft:   ui.Hex("#0d9488").Alpha(0.10),
+		Accent:       ui.Hex("#127f4e"),
+		AccentHover:  ui.Hex("#0f6b41"),
+		AccentSoft:   ui.Hex("#127f4e").Alpha(0.12),
 		CanvasBg:     ui.Hex("#eef2f8"),
 		CanvasGrid:   ui.Hex("#d7e0ee"),
 		CanvasDot:    ui.Hex("#b6c5da"),
@@ -85,7 +85,7 @@ func lightPalette() palette {
 		Warn:         ui.Hex("#b45309"),
 		WarnSoft:     ui.Hex("#b45309").Alpha(0.10),
 		Edge:         ui.Hex("#9fb0c6"),
-		EdgeSelected: ui.Hex("#0d9488"),
+		EdgeSelected: ui.Hex("#127f4e"),
 	}
 }
 

@@ -1783,6 +1783,7 @@ func (g *genCtx) blocksHeader() string {
 	b.WriteString("/* 自动生成的函数与变量声明 - TileMCU */\n")
 	b.WriteString("#ifndef TILE_BLOCKS_H\n#define TILE_BLOCKS_H\n\n")
 	b.WriteString("#include <stdint.h>\n")
+	b.WriteString("#include <stdbool.h>\n")
 	b.WriteString("#include <string.h>\n")
 	b.WriteString("#include \"tile_hal.h\"\n")
 	b.WriteString("#include \"tile_app_config.h\"\n")
@@ -1949,7 +1950,7 @@ func (g *genCtx) readme() string {
 	}
 	var b strings.Builder
 	b.WriteString("# " + g.proj.Name + "\n\n")
-	b.WriteString("由 TileMCU 原生界面生成的嵌入式工程。\n\n")
+	b.WriteString("由 TileMCU 生成的嵌入式工程。\n\n")
 	b.WriteString("- 目标芯片：" + name + "\n")
 	if core != "" {
 		b.WriteString("- 内核：" + core + "\n")

@@ -128,13 +128,27 @@ func platformLayoutFor(p *Project, existing []GeneratedFile) platformLayout {
 		for _, s := range l.Sources {
 			seenSrc[s] = true
 		}
+		selected := map[string]bool{}
+		for _, s := range p.Settings.SelectedSources {
+			if clean, ok := safeRelPath(s); ok && strings.HasSuffix(strings.ToLower(clean), ".c") {
+				selected[clean] = true
+			}
+		}
+		// If the imported IDE project lists its compiled source files, build only
+		// those files; folders often contain alternative heap/port variants,
+		// other-chip system files or example sources that must not be linked.
+		useSelection := len(selected) > 0
+		entryMain := importedEntryMainFiles(p)
 		for rel := range p.ImportedFiles {
 			clean, ok := safeRelPath(rel)
 			if !ok || !strings.HasSuffix(strings.ToLower(clean), ".c") {
 				continue
 			}
+			if useSelection && !selected[clean] {
+				continue
+			}
 			base := strings.ToLower(filepath.Base(clean))
-			if base == "main.c" || strings.HasPrefix(clean, "TileMCU/") || strings.HasPrefix(clean, "extra/") {
+			if base == "main.c" || entryMain[clean] || strings.HasPrefix(clean, "TileMCU/") || strings.HasPrefix(clean, "extra/") {
 				continue
 			}
 			low := strings.ToLower(clean)
@@ -172,13 +186,16 @@ func buildIncludePaths(p *Project) []string {
 	if p != nil {
 		for _, inc := range p.Settings.IncludePaths {
 			clean := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(inc), "\\", "/"), "./")
-			if p.PreserveSourceTree && !strings.HasPrefix(clean, "Core/") && !strings.HasPrefix(clean, "drivers") && !strings.HasPrefix(clean, "../") {
+			if p.PreserveSourceTree && clean != ".." && !strings.HasPrefix(clean, "Core/") && !strings.HasPrefix(clean, "drivers") && !strings.HasPrefix(clean, "../") {
 				add("../" + clean)
 			} else {
 				add(clean)
 			}
 		}
 		if p.PreserveSourceTree {
+			// The imported project root itself may hold headers referenced by
+			// original sources (e.g. stm32f10x_conf.h / stm32_eval.h).
+			add("..")
 			// Also make header directories alongside original sources resolvable
 			// even when the Keil file did not list each one.
 			for rel := range p.ImportedFiles {

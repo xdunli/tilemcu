@@ -18,6 +18,7 @@ type Project struct {
 	ImportedFrom     string            `json:"importedFrom,omitempty"`
 	ImportedFiles    map[string]string `json:"importedFiles,omitempty"`
 	ImportedBin      map[string]string `json:"importedBinaryBase64,omitempty"`
+	ImportedRaw      map[string]string `json:"importedRawBase64,omitempty"`
 	ImportedEncoding map[string]string `json:"importedEncoding,omitempty"`
 	// PreserveSourceTree marks a folder-imported project whose original source
 	// tree is kept and compiled as the source of truth. Imported functions then
@@ -571,10 +572,11 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 // source maps are immutable after import and are shared by reference so that
 // undo snapshots stay small and fast.
 func (p *Project) DeepCopy() *Project {
-	files, bin, enc, extra, notes := p.ImportedFiles, p.ImportedBin, p.ImportedEncoding, p.ExtraSources, p.ImportNotes
+	files, bin, rawSrc, enc, extra, notes := p.ImportedFiles, p.ImportedBin, p.ImportedRaw, p.ImportedEncoding, p.ExtraSources, p.ImportNotes
 	shallow := *p
 	shallow.ImportedFiles = nil
 	shallow.ImportedBin = nil
+	shallow.ImportedRaw = nil
 	shallow.ImportedEncoding = nil
 	shallow.ExtraSources = nil
 	shallow.ImportNotes = nil
@@ -583,6 +585,7 @@ func (p *Project) DeepCopy() *Project {
 	_ = json.Unmarshal(raw, &cp)
 	cp.ImportedFiles = files
 	cp.ImportedBin = bin
+	cp.ImportedRaw = rawSrc
 	cp.ImportedEncoding = enc
 	cp.ExtraSources = extra
 	if notes != nil {
@@ -614,6 +617,7 @@ func (p *Project) HistoryJSON() string {
 	shallow := *p
 	shallow.ImportedFiles = nil
 	shallow.ImportedBin = nil
+	shallow.ImportedRaw = nil
 	shallow.ImportedEncoding = nil
 	shallow.ExtraSources = nil
 	// Undo snapshots cover editable content only; chat and the operation

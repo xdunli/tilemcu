@@ -339,10 +339,26 @@ func ExportProject(p *Project, dest string) (*ExportResult, error) {
 		for rel, content := range work.ImportedFiles {
 			data := []byte(content)
 			if work.ImportedEncoding[rel] == "gbk" {
-				if enc, err := simplifiedchinese.GBK.NewEncoder().Bytes(data); err == nil {
-					data = enc
-				} else {
-					res.Warnings = append(res.Warnings, "GBK 编码失败，已按 UTF-8 写出："+rel)
+				exact := false
+				// Unmodified legacy files are written back byte-for-byte so
+				// non-standard CP936 bytes survive the import/export round trip.
+				if rawB64 := work.ImportedRaw[rel]; rawB64 != "" {
+					if raw, derr := base64.StdEncoding.DecodeString(rawB64); derr == nil {
+						if decoded, derr2 := simplifiedchinese.GBK.NewDecoder().Bytes(raw); derr2 == nil && string(decoded) == content {
+							data = raw
+							exact = true
+						}
+					}
+				}
+				if !exact {
+					if enc, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(content)); err == nil {
+						data = enc
+					} else {
+						// Modified text may still contain decoder replacement
+						// runes from malformed original bytes; encode per rune
+						// and fall back to '?' for unrepresentable characters.
+						data = encodeGBKBestEffort(content)
+					}
 				}
 			}
 			writeOne(rel, data)
@@ -401,4 +417,24 @@ func ExportProject(p *Project, dest string) (*ExportResult, error) {
 	}
 
 	return res, nil
+}
+
+// encodeGBKBestEffort encodes text as GBK rune-by-rune, replacing runes that
+// have no GBK mapping with '?'.
+func encodeGBKBestEffort(text string) []byte {
+	var out []byte
+	enc := simplifiedchinese.GBK.NewEncoder()
+	for _, r := range text {
+		if r == '\uFFFD' {
+			out = append(out, '?')
+			continue
+		}
+		b, err := enc.Bytes([]byte(string(r)))
+		if err != nil || len(b) == 0 {
+			out = append(out, '?')
+			continue
+		}
+		out = append(out, b...)
+	}
+	return out
 }

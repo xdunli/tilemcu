@@ -40,6 +40,7 @@ func ProjectContentSnapshot(p *Project) string {
 	// Large imported maps are immutable and preserved separately across history.
 	shallow.ImportedFiles = nil
 	shallow.ImportedBin = nil
+	shallow.ImportedRaw = nil
 	shallow.ImportedEncoding = nil
 	shallow.ExtraSources = nil
 	shallow.ImportNotes = nil
@@ -227,13 +228,13 @@ func applyProjectSnapshot(p *Project, snap string) bool {
 	oldHistory := p.History
 	oldChat := p.AIChat
 	oldFlow := p.AIChatFlow
-	oldFiles, oldBin, oldEnc, oldExtra, oldNotes := p.ImportedFiles, p.ImportedBin, p.ImportedEncoding, p.ExtraSources, p.ImportNotes
+	oldFiles, oldBin, oldRaw, oldEnc, oldExtra, oldNotes := p.ImportedFiles, p.ImportedBin, p.ImportedRaw, p.ImportedEncoding, p.ExtraSources, p.ImportNotes
 	oldImportedFrom := p.ImportedFrom
 	*p = *tmp
 	p.History = oldHistory
 	p.AIChat = oldChat
 	p.AIChatFlow = oldFlow
-	p.ImportedFiles, p.ImportedBin, p.ImportedEncoding, p.ExtraSources, p.ImportNotes = oldFiles, oldBin, oldEnc, oldExtra, oldNotes
+	p.ImportedFiles, p.ImportedBin, p.ImportedRaw, p.ImportedEncoding, p.ExtraSources, p.ImportNotes = oldFiles, oldBin, oldRaw, oldEnc, oldExtra, oldNotes
 	p.ImportedFrom = oldImportedFrom
 	p.EnsureSettings()
 	return true

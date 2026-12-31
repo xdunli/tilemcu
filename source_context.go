@@ -29,6 +29,41 @@ func (c *CFileContext) SymbolCount() int {
 	return len(c.Includes) + len(c.Macros) + len(c.Typedefs) + len(c.Globals) + len(c.Prototypes)
 }
 
+// preprocLineAt reports whether src[i] is the '#' of a preprocessor directive
+// line, allowing leading spaces/tabs before '#'.
+func preprocLineAt(src string, i int) bool {
+	if i < 0 || i >= len(src) || src[i] != '#' {
+		return false
+	}
+	for j := i - 1; j >= 0; j-- {
+		switch src[j] {
+		case ' ', '\t', '\r':
+			continue
+		case '\n':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// skipPreprocLine advances past one preprocessor line, joining backslash-continued lines.
+func skipPreprocLine(src string, i int) int {
+	n := len(src)
+	for i < n {
+		if src[i] == '\\' && i+1 < n && src[i+1] == '\n' {
+			i += 2
+			continue
+		}
+		if src[i] == '\n' {
+			return i + 1
+		}
+		i++
+	}
+	return n
+}
+
 // StripCFunctionBodies removes top-level function definitions (including their
 // bodies) while preserving preprocessor lines, typedefs, globals and
 // prototypes. Braced non-function blocks (typedef struct, enum, initializer)
@@ -38,7 +73,8 @@ func StripCFunctionBodies(src string) string {
 	src = strings.ReplaceAll(src, "\r", "\n")
 	n := len(src)
 	var out strings.Builder
-	topStart := 0
+	topStart := 0  // start of text not yet copied to out
+	stmtStart := 0 // start after the previous top-level ';', '}' or preprocessor line
 	for i := 0; i < n; {
 		c := src[i]
 		if i+1 < n && c == '/' && src[i+1] == '/' {
@@ -73,32 +109,38 @@ func StripCFunctionBodies(src string) string {
 			}
 			continue
 		}
-		if c == '#' && (i == 0 || src[i-1] == '\n') {
-			lineStart := i
-			for i < n && src[i] != '\n' {
-				i++
-			}
-			if strings.TrimSpace(stripCComments(src[topStart:lineStart])) == "" {
-				topStart = i
-			}
+		// Preprocessor lines (including indented ones) are kept in the output
+		// but never belong to a function header.
+		if preprocLineAt(src, i) {
+			i = skipPreprocLine(src, i)
+			stmtStart = i
+			continue
+		}
+		if c == ';' || c == '}' {
+			i++
+			stmtStart = i
 			continue
 		}
 		if c == '{' {
-			headerRaw := src[topStart:i]
+			headerRaw := src[stmtStart:i]
 			_, _, isFn := parseFuncHeader(headerRaw)
 			closeIdx, found := findMatchingBrace(src, i)
 			if !found {
 				break
 			}
 			if isFn {
+				// Keep the exact header plus preprocessor/declarations before it,
+				// replacing the body with a prototype.
 				out.WriteString(src[topStart:i])
 				out.WriteString(";\n")
 				i = closeIdx + 1
 				topStart = i
+				stmtStart = i
 				continue
 			}
 			// Non-function braced block (typedef struct / enum / initializer):
-			// keep scanning until its closing brace so nested initializers work.
+			// keep scanning; the whole span stays in topStart.. and a following
+			// ';' closes the statement.
 			i = closeIdx + 1
 			continue
 		}

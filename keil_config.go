@@ -25,6 +25,7 @@ type KeilConfig struct {
 	ScatterFile  string
 	StartupFile  string
 	Libraries    []string
+	SourceFiles  []string
 	RawPCCUsed   string
 }
 
@@ -56,7 +57,7 @@ func originalKeilProjectFile(files map[string]string) string {
 	return best
 }
 
-func ParseKeilProjectConfig(files map[string]string) KeilConfig {
+func ParseKeilProjectConfig(files map[string]string, projectHints ...string) KeilConfig {
 	paths := make([]string, 0, len(files))
 	for rel, text := range files {
 		low := strings.ToLower(rel)
@@ -88,23 +89,27 @@ func ParseKeilProjectConfig(files map[string]string) KeilConfig {
 			best = rel
 		}
 	}
-	cfg := parseKeilUVProjx(files[best], files, best)
+	cfg := parseKeilUVProjx(files[best], files, best, projectHints...)
 	if cfg.Found {
 		cfg.File = best
 	}
 	return cfg
 }
 
-func parseKeilUVProjx(text string, files map[string]string, relFile string) KeilConfig {
+type keilTargetState struct {
+	cfg      KeilConfig
+	seen     map[string]bool
+	excluded map[string]bool
+	lastFile string
+}
+
+func parseKeilUVProjx(text string, files map[string]string, relFile string, projectHints ...string) KeilConfig {
 	text = strings.TrimPrefix(text, "\ufeff")
-	cfg := KeilConfig{}
 	dec := xml.NewDecoder(strings.NewReader(text))
 	stack := []string{}
 	bufs := []*strings.Builder{{}}
-	seen := map[string]bool{}
-	firstTargetName := ""
+	states := []*keilTargetState{}
 	baseDir := path.Dir(relFile)
-	targetSeen := 0
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -114,6 +119,9 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 		case xml.StartElement:
 			stack = append(stack, t.Name.Local)
 			bufs = append(bufs, &strings.Builder{})
+			if strings.HasSuffix(strings.ToLower(strings.Join(stack, "/")), "/targets/target") {
+				states = append(states, &keilTargetState{seen: map[string]bool{}, excluded: map[string]bool{}})
+			}
 		case xml.CharData:
 			bufs[len(bufs)-1].Write(t)
 		case xml.EndElement:
@@ -125,99 +133,122 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
-			// Only inspect the first <Target> in the project.
-			if strings.HasSuffix(p, "/Target/TargetName") {
-				targetSeen++
-			}
-			if targetSeen > 1 {
-				continue
-			}
 			lowPath := strings.ToLower(p)
-			if !strings.HasPrefix(lowPath, "project/targets/target/") {
-				continue
-			}
-			hasSuffix := func(s string) bool { return strings.HasSuffix(p, s) }
-			switch {
-			case hasSuffix("/Target/TargetName"):
-				if firstTargetName == "" {
-					firstTargetName = val
-				}
-			case hasSuffix("/Target/ToolsetName"):
-				if cfg.ToolsetName == "" {
-					cfg.ToolsetName = val
-				}
-			case hasSuffix("/TargetCommonOption/Device"):
-				if cfg.Device == "" {
-					cfg.Device = val
-				}
-			case hasSuffix("/TargetCommonOption/Vendor"):
-				if cfg.Vendor == "" {
-					cfg.Vendor = val
-				}
-			case hasSuffix("/TargetCommonOption/Cpu"):
-				if cfg.Cpu == "" {
-					cfg.Cpu = val
-				}
-			case hasSuffix("/TargetCommonOption/StartupFile"):
-				if cfg.StartupFile == "" && val != "" {
-					cfg.StartupFile = val
-				}
-			case hasSuffix("/Target/pCCUsed"):
-				if cfg.RawPCCUsed == "" {
-					cfg.RawPCCUsed = val
-				}
-			case hasSuffix("/Cads/Optim"):
-				if !seen["optim"] {
-					cfg.OptLevel = keilOptimToFlag(val)
-					seen["optim"] = true
-				}
-			case hasSuffix("/Cads/uC99"):
-				if !seen["uc99"] {
-					if val == "1" {
-						cfg.CStandard = "c99"
-					} else {
-						cfg.CStandard = "c11"
+			if len(states) > 0 && strings.Contains(lowPath, "/targets/target/") {
+				st := states[len(states)-1]
+				cfg := &st.cfg
+				hasSuffix := func(s string) bool { return strings.HasSuffix(p, s) }
+				mark := func(k string) bool {
+					if st.seen[k] {
+						return false
 					}
-					seen["uc99"] = true
+					st.seen[k] = true
+					return true
 				}
-			case hasSuffix("/Cads/VariousControls/Define") || hasSuffix("/C51/VariousControls/Define") || hasSuffix("/Ax51/VariousControls/Define"):
-				if !seen["define"] && strings.TrimSpace(val) != "" {
-					cfg.Defines = splitKeilList(val)
-					seen["define"] = true
-				}
-			case hasSuffix("/Cads/VariousControls/IncludePath") || hasSuffix("/C51/VariousControls/IncludePath") || hasSuffix("/TargetCommonOption/IncludePath"):
-				// Old .uvproj (MCS-51) stores the include paths under
-				// TargetCommonOption as well as C51/VariousControls; accept the
-				// first non-empty list from either schema.
-				if !seen["include"] && strings.TrimSpace(val) != "" {
-					cfg.IncludePaths = splitKeilIncludePaths(val, baseDir)
-					if len(cfg.IncludePaths) > 0 {
-						seen["include"] = true
+				switch {
+				case hasSuffix("/Target/TargetName"):
+					cfg.TargetName = val
+				case hasSuffix("/Target/ToolsetName"):
+					if cfg.ToolsetName == "" {
+						cfg.ToolsetName = val
+					}
+				case hasSuffix("/TargetCommonOption/Device"):
+					if cfg.Device == "" {
+						cfg.Device = val
+					}
+				case hasSuffix("/TargetCommonOption/Vendor"):
+					if cfg.Vendor == "" {
+						cfg.Vendor = val
+					}
+				case hasSuffix("/TargetCommonOption/Cpu"):
+					if cfg.Cpu == "" {
+						cfg.Cpu = val
+					}
+				case hasSuffix("/TargetCommonOption/StartupFile"):
+					if cfg.StartupFile == "" && val != "" {
+						cfg.StartupFile = val
+					}
+				case hasSuffix("/Target/pCCUsed"):
+					if cfg.RawPCCUsed == "" {
+						cfg.RawPCCUsed = val
+					}
+				case hasSuffix("/Cads/Optim"):
+					if mark("optim") {
+						cfg.OptLevel = keilOptimToFlag(val)
+					}
+				case hasSuffix("/Cads/uC99"):
+					if mark("uc99") {
+						if val == "1" {
+							cfg.CStandard = "c99"
+						} else {
+							cfg.CStandard = "c11"
+						}
+					}
+				case hasSuffix("/Cads/VariousControls/Define") || hasSuffix("/Carm/VariousControls/Define") || hasSuffix("/C51/VariousControls/Define") || hasSuffix("/Ax51/VariousControls/Define"):
+					if !st.seen["define"] && strings.TrimSpace(val) != "" {
+						cfg.Defines = splitKeilList(val)
+						st.seen["define"] = true
+					}
+				case hasSuffix("/Cads/VariousControls/IncludePath") || hasSuffix("/Carm/VariousControls/IncludePath") || hasSuffix("/C51/VariousControls/IncludePath") || hasSuffix("/TargetCommonOption/IncludePath"):
+					if !st.seen["include"] && strings.TrimSpace(val) != "" {
+						cfg.IncludePaths = splitKeilIncludePaths(val, baseDir)
+						if len(cfg.IncludePaths) > 0 {
+							st.seen["include"] = true
+						}
+					}
+				case hasSuffix("/LDads/ScatterFile"):
+					if mark("scatter") {
+						cfg.ScatterFile = val
+					}
+				case hasSuffix("/File/FilePath"):
+					if val != "" {
+						cfg.SourceFiles = append(cfg.SourceFiles, val)
+						st.lastFile = val
+					}
+				case hasSuffix("/FileOption/CommonProperty/IncludeInBuild"):
+					// Keil groups often list alternative-board drivers but mark
+					// them excluded from the build; honor that selection.
+					if st.lastFile != "" && strings.TrimSpace(val) == "0" {
+						st.excluded[st.lastFile] = true
 					}
 				}
-			case hasSuffix("/LDads/ScatterFile"):
-				if !seen["scatter"] {
-					cfg.ScatterFile = val
-					seen["scatter"] = true
+				if strings.HasSuffix(lowPath, "/uac6") {
+					st.seen["uac6set"] = true
+					st.seen["uac6"] = val == "1"
 				}
-			}
-			if strings.HasSuffix(lowPath, "/uac6") && val == "1" {
-				seen["uac6"] = true
 			}
 		}
 	}
-	cfg.TargetName = firstTargetName
+	if len(states) == 0 {
+		return KeilConfig{}
+	}
+	chosen := chooseKeilTarget(states, relFile, projectHints...)
+	cfg := chosen.cfg
+	seen := chosen.seen
+	if len(chosen.excluded) > 0 && len(cfg.SourceFiles) > 0 {
+		kept := make([]string, 0, len(cfg.SourceFiles))
+		for _, f := range cfg.SourceFiles {
+			if chosen.excluded[f] {
+				continue
+			}
+			kept = append(kept, f)
+		}
+		cfg.SourceFiles = kept
+	}
 	if cfg.Device == "" && cfg.IncludePaths == nil && cfg.RawPCCUsed == "" {
 		return KeilConfig{}
 	}
 	cfg.Found = true
-	// Toolchain detection: prefer explicit uAC6, otherwise pCCUsed text.
 	// Toolchain detection: prefer explicit toolset / uAC6, otherwise pCCUsed.
 	upToolset := strings.ToUpper(cfg.ToolsetName)
 	if strings.Contains(upToolset, "MCS-51") || strings.Contains(upToolset, "C51") || strings.Contains(upToolset, "C251") || strings.Contains(upToolset, "C351") {
 		cfg.Toolchain = "c51"
-	} else if seen["uac6"] {
-		cfg.Toolchain = "armcc6"
+	} else if seen["uac6set"] {
+		if seen["uac6"] {
+			cfg.Toolchain = "armcc6"
+		} else {
+			cfg.Toolchain = "armcc5"
+		}
 	} else {
 		up := strings.ToUpper(cfg.RawPCCUsed)
 		switch {
@@ -243,6 +274,21 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 	if cfg.StartupFile != "" {
 		cfg.StartupFile = normalizeKeilPath(baseDir, cfg.StartupFile, files)
 	}
+	// Normalize the selected target's source file list; these paths determine
+	// which user sources are compiled instead of every .c file in the folder.
+	if len(cfg.SourceFiles) > 0 {
+		seenSrc := map[string]bool{}
+		cleanSrc := make([]string, 0, len(cfg.SourceFiles))
+		for _, f := range cfg.SourceFiles {
+			p := normalizeKeilPath(baseDir, f, files)
+			if p == "" || !strings.HasSuffix(strings.ToLower(p), ".c") || seenSrc[p] {
+				continue
+			}
+			seenSrc[p] = true
+			cleanSrc = append(cleanSrc, p)
+		}
+		cfg.SourceFiles = cleanSrc
+	}
 	// Infer firmware library hint from defines.
 	hasHAL, hasSPL := false, false
 	for _, d := range cfg.Defines {
@@ -262,6 +308,49 @@ func parseKeilUVProjx(text string, files map[string]string, relFile string) Keil
 	}
 	cfg.Libraries = cleanStringList(append(cfg.Libraries, "cmsis"))
 	return cfg
+}
+
+// chooseKeilTarget picks the target matching the imported project folder or
+// uvprojx name. Multi-target Keil packs (e.g. the Ai-Thinker BU01 SDK) list
+// several evaluation-board targets first and put the real application target
+// later; blindly taking the first target imports the wrong MCU.
+func chooseKeilTarget(states []*keilTargetState, relFile string, projectHints ...string) *keilTargetState {
+	if len(states) == 1 {
+		return states[0]
+	}
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+	hints := []string{}
+	addHint := func(s string) {
+		if n := norm(s); n != "" {
+			hints = append(hints, n)
+		}
+	}
+	for _, h := range projectHints {
+		addHint(h)
+	}
+	dir := path.Dir(relFile)
+	base := strings.TrimSuffix(path.Base(relFile), path.Ext(relFile))
+	addHint(base)
+	for i := 0; i < 3 && dir != "." && dir != "/" && dir != ""; i++ {
+		addHint(path.Base(dir))
+		dir = path.Dir(dir)
+	}
+	for _, h := range hints {
+		for _, st := range states {
+			if norm(st.cfg.TargetName) == h {
+				return st
+			}
+		}
+	}
+	return states[0]
 }
 
 func splitKeilList(val string) []string {
@@ -329,7 +418,13 @@ func normalizeKeilPath(baseDir, raw string, files map[string]string) string {
 	if _, ok := files[clean]; ok {
 		return clean
 	}
-	return clean
+	// Not imported yet (usually a shared Libraries/Utilities folder next to
+	// the project root): keep the project-relative resolved path so callers can
+	// locate and capture the dependency.
+	if cand != "." && !strings.HasPrefix(cand, "../") {
+		return cand
+	}
+	return cand
 }
 
 // KeilDeviceToChip maps a Keil <Device> model (usually without package suffix)
@@ -632,6 +727,9 @@ func ApplyKeilConfigToProject(p *Project, cfg KeilConfig) {
 	}
 	if len(cfg.Libraries) > 0 {
 		s.Libraries = cleanStringList(cfg.Libraries)
+	}
+	if len(cfg.SourceFiles) > 0 {
+		s.SelectedSources = cleanStringList(cfg.SourceFiles)
 	}
 	p.Settings = s
 	p.NormalizeSettings()

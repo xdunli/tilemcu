@@ -182,7 +182,7 @@ func (a *App) header(c *ui.Context, p palette) {
 		var brandIcon ui.Element
 		if brandLogo != nil {
 			brandIcon = ui.Image(c, brandLogo).Width(32).Height(32).
-				Tooltip("TileMCU · M 电路走线品牌 Logo（SVG 矢量高清）· 右键查看快捷菜单")
+				Tooltip("TileMCU · 右键查看快捷菜单")
 		} else {
 			brandIcon = ui.Box(c).Width(32).Height(32).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
@@ -191,7 +191,7 @@ func (a *App) header(c *ui.Context, p palette) {
 		brandIcon = brandIcon.ContextMenu(brandMenu)
 		titleCol := ui.Column(c).Gap(0).Shrink(0).ContextMenu(brandMenu).Children(func() {
 			ui.Text(c, "TileMCU").FontSize(14).Bold().TextColor(p.Text).SingleLine()
-			ui.Text(c, "原生可视化开发 · 上手指南").FontSize(9.5).TextColor(p.Text3).SingleLine()
+			ui.Text(c, "图形化 MCU 开发 · 上手指南").FontSize(9.5).TextColor(p.Text3).SingleLine()
 		})
 		_ = titleCol
 
@@ -1008,7 +1008,7 @@ func (a *App) routinesTab(c *ui.Context, p palette) {
 			}
 			if a.proj.ImportedFrom != "" {
 				ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
-					ui.Text(c, "已导入杂乱工程").FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+					ui.Text(c, "已导入工程").FontSize(11).Bold().TextColor(p.Text2).SingleLine()
 					ui.Text(c, "每个识别出的 C 函数都会成为这里的子程序画布，可单独查看调用链、改参数、连线；原始源码完整保留在「源码」页。").FontSize(10.5).TextColor(p.Text3).Wrap()
 				})
 			}
@@ -1035,7 +1035,7 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 	if len(paths) == 0 {
 		ui.Column(c).Grow(1).FillWidth().Padding(10, 12).Gap(8).Children(func() {
 			ui.Text(c, "还没有源码文件").FontSize(12.5).Bold().TextColor(p.Text2)
-			ui.Text(c, "• 导入杂乱 C / Keil 工程：原工程全部源码会自动保存在这里，可逐文件查看与编辑。\n• 点击上方「添加文件」把已有 .c / .h 加入工程。\n• 点击「新建 .c」添加自己的业务模块，导出时自动写回 extra/ 目录。\n• 中间「业务代码」页可编写 main.c 用户代码区的工程级代码。").FontSize(11.5).TextColor(p.Text3).Wrap()
+			ui.Text(c, "• 导入 Keil / C 工程：原工程全部源码会自动保存在这里，可逐文件查看与编辑。\n• 点击上方「添加文件」把已有 .c / .h 加入工程。\n• 点击「新建 .c」添加自己的业务模块，导出时自动写回 extra/ 目录。\n• 中间「业务代码」页可编写 main.c 用户代码区的工程级代码。").FontSize(11.5).TextColor(p.Text3).Wrap()
 		})
 		return
 	}

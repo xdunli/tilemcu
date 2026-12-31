@@ -17,6 +17,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__GNUC__)
+#define BSP_WEAK __attribute__((weak))
+#elif defined(__CC_ARM) || defined(__ARMCC_VERSION)
+#define BSP_WEAK __weak
+#else
+#define BSP_WEAK
+#endif
+
 static void bsp_sb_add(char *dst, size_t cap, size_t *pos, const char *s)
 {
     if (!dst || !pos || !s || cap == 0) return;
@@ -176,7 +184,7 @@ void bsp_trace(const char *msg)
     (void)msg;
 }
 
-void HAL_MspInit(void)
+BSP_WEAK void HAL_MspInit(void)
 {
 #if defined(BSP_FAMILY_F1)
     __HAL_RCC_AFIO_CLK_ENABLE();
@@ -187,7 +195,7 @@ void HAL_MspInit(void)
     HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
 }
 
-void SysTick_Handler(void)
+BSP_WEAK void SysTick_Handler(void)
 {
     HAL_IncTick();
 }
@@ -301,7 +309,7 @@ void bsp_exti_attach(const char *pin, const char *edge, void (*handler)(void))
     HAL_NVIC_EnableIRQ(irqn);
 }
 
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+BSP_WEAK void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     int i;
     for (i = 0; i < 16; ++i) {
@@ -311,12 +319,12 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     }
 }
 
-void EXTI0_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_0); }
-void EXTI1_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_1); }
-void EXTI2_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_2); }
-void EXTI3_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_3); }
-void EXTI4_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_4); }
-void EXTI9_5_IRQHandler(void)
+BSP_WEAK void EXTI0_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_0); }
+BSP_WEAK void EXTI1_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_1); }
+BSP_WEAK void EXTI2_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_2); }
+BSP_WEAK void EXTI3_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_3); }
+BSP_WEAK void EXTI4_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_4); }
+BSP_WEAK void EXTI9_5_IRQHandler(void)
 {
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_5);
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_6);
@@ -324,7 +332,7 @@ void EXTI9_5_IRQHandler(void)
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_8);
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_9);
 }
-void EXTI15_10_IRQHandler(void)
+BSP_WEAK void EXTI15_10_IRQHandler(void)
 {
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_10);
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_11);
@@ -538,7 +546,7 @@ static void bsp_uart_dispatch_urc(bsp_uart_ctx_t *ctx)
     ctx->urc_len = 0;
 }
 
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+BSP_WEAK void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     int i;
     for (i = 0; i < g_uart_count; ++i) {
@@ -564,7 +572,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
 }
 
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+BSP_WEAK void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     int i;
     for (i = 0; i < g_uart_count; ++i) {
@@ -578,7 +586,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 }
 
 #ifdef USART1
-void USART1_IRQHandler(void)
+BSP_WEAK void USART1_IRQHandler(void)
 {
     int i;
     for (i = 0; i < g_uart_count; ++i) {
@@ -590,7 +598,7 @@ void USART1_IRQHandler(void)
 }
 #endif
 #ifdef USART2
-void USART2_IRQHandler(void)
+BSP_WEAK void USART2_IRQHandler(void)
 {
     int i;
     for (i = 0; i < g_uart_count; ++i) {
@@ -602,7 +610,7 @@ void USART2_IRQHandler(void)
 }
 #endif
 #ifdef USART3
-void USART3_IRQHandler(void)
+BSP_WEAK void USART3_IRQHandler(void)
 {
     int i;
     for (i = 0; i < g_uart_count; ++i) {
@@ -1095,7 +1103,7 @@ void bsp_pwm_output(const char *timer, const char *channel, const char *pin, int
 /* ------------------------------------------------------------------------- */
 /* Clock / pinmux / NVIC / DMA                                               */
 /* ------------------------------------------------------------------------- */
-void SystemClock_Config(void)
+BSP_WEAK void SystemClock_Config(void)
 {
     RCC_OscInitTypeDef osc;
     RCC_ClkInitTypeDef clk;

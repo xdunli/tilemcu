@@ -45,7 +45,7 @@
         </g>
       </svg>
       <div>正在加载 TileMCU 浏览器版…</div>
-      <div style="font-size:12px;opacity:.75">首次加载需要下载约 30 MB WebAssembly，请稍候</div>
+      <div style="font-size:12px;opacity:.75">首次加载需要下载运行资源，请稍候</div>
       <pre id="error"></pre>
     </div>
     <script src="wasm_exec.js"></script>
@@ -80,7 +80,7 @@
               setTimeout(() => boot.remove(), 320);
               clearInterval(timer);
             } else if (Date.now() - started > 20000 && !errBox.textContent) {
-              showError('TileMCU 启动超时：请打开浏览器控制台查看 WebGL/WebAssembly 错误，并确认浏览器支持 WebGL 2。');
+              showError('TileMCU 启动超时，请刷新页面重试，或重新打开应用。');
               clearInterval(timer);
             }
           }, 120);

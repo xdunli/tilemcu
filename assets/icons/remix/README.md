@@ -1,13 +1,8 @@
-# Remix Icon (UI icon subset)
+# Remix Icon（界面图标子集）
 
-Source: <https://remixicon.com/> — npm package `remixicon@4.9.1`
-(<https://registry.npmjs.org/remixicon/-/remixicon-4.9.1.tgz>).
+来源：<https://remixicon.com/>，npm 包 `remixicon@4.9.1`
+（<https://registry.npmjs.org/remixicon/-/remixicon-4.9.1.tgz>）。
 
-Only the line-style SVG icons referenced by TileMCU's native `mygo/ui` interface
-are copied here and embedded into the executable with `//go:embed`; they are
-parsed once with `ui.ParseSVG` and rendered natively as vector masks. No icon
-font, webview or runtime network access is involved. The application/brand
-logo (`assets/icon.svg`) is unchanged and does not come from this pack.
+本目录收录 TileMCU 界面使用的线性 SVG 图标子集；品牌 Logo 使用项目自有资源，不来自此图标包。
 
-The pack is distributed under the Remix Icon License v1.0; see `LICENSE` in
-this directory. Do not remove this notice or the license when redistributing.
+图标包遵循 Remix Icon License v1.0，授权条款见本目录 `LICENSE`。再分发时请保留本说明与授权文件。
