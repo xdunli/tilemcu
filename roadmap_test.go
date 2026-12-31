@@ -546,6 +546,7 @@ func TestArmCompilersIfAvailable(t *testing.T) {
 	if !hasLocalSDKPack("stm32f1-hal") {
 		t.Skip("local stm32f1-hal SDK pack is not installed")
 	}
+	t.Setenv("TILEMCU_FIRMWARE_DIR", t.TempDir())
 	demo := NewDemoProject()
 	for _, key := range []string{"armclang", "arm-none-eabi-gcc"} {
 		if findCompiler(key) == nil {

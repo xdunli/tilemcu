@@ -639,11 +639,34 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 				ui.Box(c).Grow(1)
 				lines := strings.Count(a.sourceEdit, "\n") + 1
 				ui.Text(c, fmt.Sprintf("%d 行 · %d 字符", lines, len([]rune(a.sourceEdit)))).FontSize(10.5).TextColor(p.Text3).SingleLine()
+				if !isBin && !a.sourceReadOnly {
+					prevIcon := "code-line"
+					prevLabel := "高亮预览"
+					if a.sourcePreview {
+						prevIcon = "edit-line"
+						prevLabel = "编辑"
+					}
+					toggle := iconButtonCompact(c, prevIcon, prevLabel, "切换语法高亮预览 / 代码编辑")
+					if toggle.Clicked() {
+						a.sourcePreview = !a.sourcePreview
+						if !a.sourcePreview {
+							a.sourceStart = true
+						}
+					}
+				}
 			})
 			if isBin || a.sourceReadOnly {
 				ui.Box(c).Grow(1).FillWidth().Background(p.CodeBg).Clip().Children(func() {
 					ui.ScrollBoth(c).Fill().Children(func() {
 						ui.Text(c, a.sourceEdit).Font(monoFont).FontSize(12.2).TextColor(p.Text3).Padding(12).Wrap()
+					})
+				})
+			} else if a.sourcePreview {
+				ui.Box(c).Grow(1).FillWidth().Background(p.CodeBg).Clip().Children(func() {
+					ui.ScrollBoth(c).Fill().Children(func() {
+						ui.Column(c).Padding(12).Gap(0).Children(func() {
+							codePreviewView(c, p, a.sourceEdit, path, 5000)
+						})
 					})
 				})
 			} else {

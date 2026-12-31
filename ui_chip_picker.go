@@ -146,9 +146,7 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 		sideButton("stack-line", "全部芯片", CatalogChipCount(), a.chipPickerKind == chipPickerKindAll, func() {
 			selectKind(chipPickerKindAll, "")
 		})
-		sideButton("sparkling-line", "精选芯片", len(chipDB), a.chipPickerKind == chipPickerKindCurated, func() {
-			selectKind(chipPickerKindCurated, "")
-		})
+		// Curated chips are merged into 常用 (shown until usage history grows).
 		ui.Box(c).Width(1).FillWidth().Height(1).Background(p.Border)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 4, 0).Children(func() {

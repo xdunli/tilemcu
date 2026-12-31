@@ -37,7 +37,15 @@ type CompileDiagnostic struct {
 	Mapped      bool
 }
 
-// CompileResult is the outcome of one local compilation check.
+// FirmwareArtifact is one final flashable build output (elf/bin/hex/map).
+type FirmwareArtifact struct {
+	Name  string
+	Path  string
+	Kind  string
+	Bytes int64
+}
+
+// CompileResult is the outcome of one local compilation / firmware build.
 type CompileResult struct {
 	OK           bool
 	Toolchain    string
@@ -52,8 +60,9 @@ type CompileResult struct {
 	TargetChip   string
 	ProjectTool  string
 	CheckedFiles int
-	OutputDir    string
+	OutputDir    string // firmware output directory (never the user's export dir)
 	Skipped      []string
+	Firmware     []FirmwareArtifact
 }
 
 func fileExists(path string) bool {
@@ -344,11 +353,11 @@ func projectNeedsC51Toolchain(proj *Project, buildRoot string) bool {
 	return false
 }
 
-// CompileProject exports the complete project to a persistent output directory
-// (the remembered export folder when set, otherwise Documents/TileMCU/build/<name>)
-// and then runs a local compiler syntax/compile check there. The generated files
-// stay on disk so the user can inspect, open and build them.
-func CompileProject(p *Project, preferred string) *CompileResult {
+// compileProjectSyntaxOnly runs a syntax/diagnostic check in an isolated temp
+// copy. It never writes to (or overwrites) the user's export directory. It is
+// used when an explicit host syntax checker is chosen or when the target
+// architecture has no supported firmware compiler yet.
+func compileProjectSyntaxOnly(p *Project, preferred string) *CompileResult {
 	start := time.Now()
 	res := &CompileResult{}
 	if p == nil {
@@ -375,15 +384,24 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 		res.Compiler = comp.Path
 	}
 
-	// Always export real files: compile no longer lives in a throw-away temp dir.
-	outDir := compileOutputDir(proj)
-	expRes, expErr := ExportProject(proj, outDir)
-	if expErr != nil {
-		res.Message = "生成工程文件失败：" + expErr.Error()
+	// Syntax checks happen in a throw-away temp directory so testing never
+	// touches the user's exported project or any source files on disk.
+	outDir, tmpErr := os.MkdirTemp("", "tilemcu-syntax-*")
+	if tmpErr != nil {
+		res.Message = "创建临时检查目录失败：" + tmpErr.Error()
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
-	res.OutputDir = outDir
+	defer os.RemoveAll(outDir)
+	// For portable projects use the makefile target so the temp copy has all
+	// generated sources and headers available to the compiler.
+	proj.Settings.TargetPlatform = "makefile"
+	expRes, expErr := ExportProject(proj, outDir)
+	if expErr != nil {
+		res.Message = "准备临时检查工程失败：" + expErr.Error()
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
 	imported := projectedImported(proj)
 	buildRoot := outDir
 	if imported {
@@ -391,13 +409,12 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	}
 	exportedCount := len(expRes.Files)
 	if exportedCount == 0 {
-		// expRes.Files includes preserved original files too; count generated C/build files.
 		exportedCount = len(proj.ImportedFiles) + len(proj.ExtraSources)
 	}
 
 	if comp == nil {
 		res.Skipped = append(res.Skipped, "compiler")
-		res.Message = fmt.Sprintf("已生成完整工程文件到 %s（%d 个文件）。未找到可用的本地编译器（尝试过 armclang、arm-none-eabi-gcc、gcc），请安装 Keil MDK / Arm GNU Toolchain / GCC，或把编译器加入 PATH / 设置 TILEMCU_ARMCLANG、TILEMCU_ARM_GCC 环境变量。", outDir, exportedCount)
+		res.Message = fmt.Sprintf("未生成固件：未找到可用的本地编译器（尝试过 armclang、arm-none-eabi-gcc、gcc）。本次仅在临时目录检查，未改动导出目录和源码（临时工程 %d 个文件已自动清理）。", exportedCount)
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
@@ -407,7 +424,7 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	// Keil project instead of reporting hundreds of bogus syntax errors.
 	if comp.Family == "hostgcc" && !chipIsCortexM(core) && (proj.Settings.Toolchain == "c51" || projectNeedsC51Toolchain(proj, buildRoot)) {
 		res.Skipped = append(res.Skipped, "c51-compiler")
-		res.Message = fmt.Sprintf("已生成完整工程文件到 %s（%d 个文件）。当前是 Keil C51/C351（8051）工程，主机 GCC 不支持 sfr/sbit 语法；请用 Keil C51 / 长缨-I 打开导出目录中保留的原工程（%s）编译。", outDir, exportedCount, originalKeilProjectFile(proj.ImportedFiles))
+		res.Message = fmt.Sprintf("未生成固件：当前是 Keil C51/C351（8051）工程，主机 GCC 不支持 sfr/sbit 语法；请用 Keil C51 / 长缨-I 打开原工程（%s）编译。本次仅在临时目录检查，未改动导出目录和源码。", originalKeilProjectFile(proj.ImportedFiles))
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
@@ -435,7 +452,7 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 		sources = append(sources, clean)
 	}
 	if len(sources) == 0 {
-		res.Message = fmt.Sprintf("已生成完整工程文件到 %s（%d 个文件），但没有找到可检查的 C 源文件", outDir, exportedCount)
+		res.Message = "未生成固件：没有找到可检查的 C 源文件；检查在临时目录完成，未改动导出目录和源码"
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
@@ -566,11 +583,11 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 		res.OK = res.Errors == 0
 	}
 	if res.OK && res.Warnings == 0 {
-		res.Message = fmt.Sprintf("编译检查通过，没有错误或警告；生成文件已写入 %s", outDir)
+		res.Message = "语法检查通过，没有错误或警告；检查在临时目录完成，未改动导出目录和源码。"
 	} else if res.OK {
-		res.Message = fmt.Sprintf("编译检查通过，有 %d 条警告；生成文件已写入 %s", res.Warnings, outDir)
+		res.Message = fmt.Sprintf("语法检查通过，有 %d 条警告；检查在临时目录完成，未改动导出目录和源码。", res.Warnings)
 	} else if res.Message == "" {
-		res.Message = fmt.Sprintf("编译检查发现 %d 个错误；生成文件已写入 %s", res.Errors, outDir)
+		res.Message = fmt.Sprintf("语法检查发现 %d 个错误；检查在临时目录完成，未改动导出目录和源码。", res.Errors)
 	}
 	return res
 }

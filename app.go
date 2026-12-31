@@ -148,6 +148,7 @@ type App struct {
 	paletteExpanded  string
 	showImportedHint bool
 	genFile          string
+	treeCollapsed    map[string]bool
 
 	paramBufs map[string]*string
 	labelEdit string
@@ -155,6 +156,7 @@ type App struct {
 	routineNameEdit string
 	projectNameEdit string
 	businessEdit    string
+	businessPreview bool
 
 	undo              []undoEntry
 	redo              []undoEntry
@@ -220,6 +222,7 @@ type App struct {
 	sourceBinary   bool
 	sourceDirty    bool
 	sourceStart    bool
+	sourcePreview  bool
 
 	guideOpen bool
 	busyText  string
@@ -1859,6 +1862,7 @@ func (a *App) openSourceFile(path string) {
 		a.sourceReadOnly = false
 		a.sourceBinary = false
 		a.sourceOpen = true
+		a.sourcePreview = true
 		a.sourceStart = true
 		a.sourceDirty = false
 		return
@@ -1869,6 +1873,7 @@ func (a *App) openSourceFile(path string) {
 		a.sourceReadOnly = false
 		a.sourceBinary = false
 		a.sourceOpen = true
+		a.sourcePreview = true
 		a.sourceStart = true
 		a.sourceDirty = false
 		return
@@ -1897,6 +1902,7 @@ func (a *App) saveSourceFile() {
 	}
 	a.editSessionActive = false
 	a.sourceDirty = false
+	a.sourcePreview = true
 	a.status = "已保存源码文件：" + a.sourcePath
 	a.toast("已保存：" + a.sourcePath)
 }

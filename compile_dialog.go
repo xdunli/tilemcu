@@ -32,7 +32,7 @@ func (a *App) runCompile() {
 	a.compileResult = nil
 	projCopy := a.proj.DeepCopy()
 	preferred := a.compileCompiler
-	a.status = "正在调用本地编译器做语法检查…"
+	a.status = "正在编译固件（临时沙箱，不会改动导出目录）…"
 	go func() {
 		res := CompileProject(projCopy, preferred)
 		if a.win == nil {
@@ -47,12 +47,14 @@ func (a *App) runCompile() {
 			if res == nil {
 				return
 			}
-			if res.OK {
-				a.status = fmt.Sprintf("编译检查通过（%s，%d 条警告，%dms）", res.Toolchain, res.Warnings, res.DurationMS)
+			if res.OK && len(res.Firmware) > 0 {
+				a.status = fmt.Sprintf("固件编译成功（%s，%d 条警告，%dms）", res.Toolchain, res.Warnings, res.DurationMS)
+			} else if res.OK {
+				a.status = fmt.Sprintf("语法检查通过（%s，%d 条警告，%dms）", res.Toolchain, res.Warnings, res.DurationMS)
 			} else if res.Errors > 0 {
-				a.status = fmt.Sprintf("编译检查发现 %d 个错误、%d 个警告，可在弹窗里点击定位到对应积木块", res.Errors, res.Warnings)
+				a.status = fmt.Sprintf("编译失败：%d 个错误、%d 个警告，可在弹窗里点击定位到对应积木块", res.Errors, res.Warnings)
 			} else if res.Message != "" {
-				a.status = "编译检查：" + res.Message
+				a.status = res.Message
 			}
 		})
 	}()
@@ -104,8 +106,8 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 900, 690)
 		panel.Children(func() {
-			dialogHeader(c, p, "terminal-box-line", "编译检查 · 生成文件并联动本地编译器",
-				"点击编译会先把当前工程完整生成到磁盘（上次导出目录，或 Documents/TileMCU/build/<工程名>），保留全部生成文件；再用本机 armclang / arm-none-eabi-gcc / gcc 做语法检查，并尽量把错误定位回对应的积木块。8051/C51（sfr/sbit）工程会保留原 Keil 工程并提示用 Keil C51 / 长缨-I 编译。",
+			dialogHeader(c, p, "terminal-box-line", "编译固件 · 输出可烧录产物",
+				"点击编译会在临时沙箱里构建工程，用 arm-none-eabi-gcc + make 编译链接并生成最终固件（.elf/.bin/.hex），保存到 Documents/TileMCU/firmware/<工程名> 供烧录。全过程不会写入或覆盖导出目录和你的源码文件；8051/C51 需使用 Keil C51 / 长缨-I。选择 gcc/armclang 或尚无固件工具链的芯片时只做临时语法检查并定位错误到积木块。",
 				func() { a.compileOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -129,7 +131,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 							ui.Text(c, "本机可用编译器："+strings.Join(names, "、")).FontSize(10.5).TextColor(p.Text3).SingleLine()
 						}
 					})
-					runBtn := primaryIconButton(c, "refresh-line", "重新检查", "重新生成临时工程并调用本地编译器检查")
+					runBtn := primaryIconButton(c, "refresh-line", "重新编译", "在临时沙箱重新编译固件（不会改动导出目录和源码）")
 					if a.compileRunning {
 						runBtn = runBtn.Disabled(true)
 					}
@@ -144,8 +146,8 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 					res := a.compileResult
 					if a.compileRunning {
 						ui.Column(c).FillWidth().Padding(14).Gap(6).Radius(10).Background(p.AccentSoft).Border(1, p.Accent).Children(func() {
-							ui.Text(c, "正在生成工程文件并调用本地编译器…").FontSize(13).Bold().TextColor(p.Accent).SingleLine()
-							ui.Text(c, "先把完整工程文件写入磁盘，再执行语法检查，通常 1~3 秒完成。").FontSize(11).TextColor(p.Text3).Wrap()
+							ui.Text(c, "正在临时沙箱中编译并生成固件…").FontSize(13).Bold().TextColor(p.Accent).SingleLine()
+							ui.Text(c, "源码、导出目录不会被改动；arm-none-eabi-gcc 链接完成后输出 .elf / .bin / .hex，通常需要几秒到十几秒。").FontSize(11).TextColor(p.Text3).Wrap()
 						})
 						return
 					}
@@ -162,20 +164,26 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						bannerBg, bannerBorder, bannerFg = p.WarnSoft, p.Warn, p.Warn
 					}
 					ui.Column(c).FillWidth().Padding(12, 14).Gap(4).Radius(10).Background(bannerBg).Border(1, bannerBorder).Children(func() {
-						title := "编译检查通过"
+						title := "编译检查未通过"
 						iconName := "error-warning-line"
-						if res.OK {
+						if res.OK && len(res.Firmware) > 0 {
+							title = "固件编译成功 · 可直接烧录"
+							iconName = "hard-drive-2-line"
+						} else if res.OK {
+							title = "语法检查通过（未生成固件）"
 							iconName = "check-line"
 						} else if len(res.Skipped) > 0 && res.Errors == 0 {
-							title = "工程文件已生成（未执行主机语法检查）"
-							iconName = "folder-3-line"
+							title = "未生成固件（缺少对应工具链）"
+							iconName = "information-line"
 						} else if res.Errors > 0 {
-							title = fmt.Sprintf("发现 %d 个错误、%d 个警告", res.Errors, res.Warnings)
-						} else {
-							title = "编译检查未通过"
+							title = fmt.Sprintf("编译失败：发现 %d 个错误、%d 个警告", res.Errors, res.Warnings)
 						}
 						if res.OK && res.Warnings > 0 {
-							title = fmt.Sprintf("通过（%d 条警告）", res.Warnings)
+							if len(res.Firmware) > 0 {
+								title = fmt.Sprintf("固件编译成功（%d 条警告）· 可直接烧录", res.Warnings)
+							} else {
+								title = fmt.Sprintf("语法检查通过（%d 条警告）", res.Warnings)
+							}
 						}
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, remixIcon(iconName)).FontSize(18).TextColor(bannerFg).Shrink(0)
@@ -187,16 +195,37 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						if strings.TrimSpace(res.OutputDir) != "" {
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, remixIcon("folder-3-line")).FontSize(13).TextColor(p.Accent).Shrink(0)
-								ui.Text(c, "生成文件目录："+res.OutputDir).FontSize(10.4).TextColor(p.Text2).Grow(1).Selectable().Tooltip("工程文件已写入此目录，可打开查看或用 Keil / CMake / Makefile 继续构建")
-								cp := iconButtonSmall(c, "file-copy-line", "复制路径", "复制已生成的工程目录路径")
+								ui.Text(c, "固件输出目录："+res.OutputDir).FontSize(10.4).TextColor(p.Text2).Grow(1).Selectable().Tooltip("最终固件 .elf/.bin/.hex 保存在此目录，可直接烧录；不会覆盖导出目录和源码")
+								cp := iconButtonSmall(c, "file-copy-line", "复制路径", "复制固件输出目录路径")
 								if cp.Clicked() {
-									a.copyTextValue("编译输出目录", res.OutputDir)
+									a.copyTextValue("固件输出目录", res.OutputDir)
+								}
+							})
+						}
+						if len(res.Firmware) > 0 {
+							ui.Column(c).FillWidth().Gap(4).Children(func() {
+								ui.Text(c, fmt.Sprintf("固件产物（%d 个，可直接烧录；使用 .bin 或 .hex，.elf 可用于调试）", len(res.Firmware))).FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+								for _, art := range res.Firmware {
+									art := art
+									ui.Row(c).FillWidth().Height(30).Gap(8).AlignItems(ui.Center).Padding(2, 6).Radius(6).Background(p.Surface2).Border(1, p.Border).Children(func() {
+										ui.Icon(c, remixIcon("hard-drive-2-line")).FontSize(13).TextColor(p.Accent).Shrink(0)
+										ui.Text(c, art.Name).Font(monoFont).FontSize(11).TextColor(p.Text).SingleLine()
+										badge(c, p, strings.ToUpper(art.Kind), p.Accent, p.AccentSoft)
+										ui.Text(c, formatFileSize(art.Bytes)).FontSize(10).TextColor(p.Text3).SingleLine()
+										ui.Box(c).Grow(1)
+										cp := iconButtonSmall(c, "file-copy-line", "复制路径", "复制固件文件路径，便于烧录工具使用")
+										if cp.Clicked() {
+											a.copyTextValue("固件路径", art.Path)
+										}
+									})
 								}
 							})
 						}
 						meta := fmt.Sprintf("编译器：%s（%s） · 检查 %d 个源文件 · 耗时 %dms", res.Compiler, res.Toolchain, res.CheckedFiles, res.DurationMS)
-						if len(res.Skipped) > 0 {
-							meta = fmt.Sprintf("未执行编译检查（%s） · 耗时 %dms", res.Toolchain, res.DurationMS)
+						if len(res.Skipped) > 0 && len(res.Firmware) == 0 {
+							meta = fmt.Sprintf("未执行固件编译（%s） · 耗时 %dms", res.Toolchain, res.DurationMS)
+						} else if len(res.Firmware) == 0 {
+							meta = fmt.Sprintf("临时语法检查（%s） · 检查 %d 个源文件 · 耗时 %dms", res.Toolchain, res.CheckedFiles, res.DurationMS)
 						}
 						ui.Text(c, meta).FontSize(10).TextColor(p.Text4).Wrap().Selectable()
 					})
@@ -264,7 +293,11 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						}
 					} else if res.OK {
 						ui.Column(c).FillWidth().Padding(14).Gap(4).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
-							ui.Text(c, "没有错误或警告。生成代码可直接用于导出 Keil / CMake / Makefile 工程。").FontSize(11.5).TextColor(p.Text2).Wrap()
+							if len(res.Firmware) > 0 {
+								ui.Text(c, "固件已生成，可以烧录；导出目录和源码未被修改。").FontSize(11.5).TextColor(p.Text2).Wrap()
+							} else {
+								ui.Text(c, "没有错误或警告。本次仅完成临时语法检查，未生成固件，也未改动导出目录和源码。").FontSize(11.5).TextColor(p.Text2).Wrap()
+							}
 						})
 					}
 
@@ -291,8 +324,8 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "映射标记仅用于定位，不会出现在导出代码中；生成的工程文件会保留在输出目录，不会被删除。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
-				closeBtn := iconButton(c, "close-line", "关闭", "关闭编译检查窗口")
+				ui.Text(c, "编译在临时沙箱完成，不会覆盖导出目录或现有源码；仅最终固件输出到固件目录。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭编译固件窗口")
 				if closeBtn.Clicked() {
 					a.compileOpen = false
 				}

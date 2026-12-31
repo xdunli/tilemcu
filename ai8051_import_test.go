@@ -104,11 +104,14 @@ func TestImportRealAI8051UProject(t *testing.T) {
 		t.Errorf("blocks.c unexpectedly large (%d bytes); imported bodies should not be duplicated", len(blocksSrc))
 	}
 	p.ExportDir = dest
-	cr := CompileProject(p, "auto")
-	if cr.OutputDir != dest {
-		t.Errorf("compile output dir = %q, want %q", cr.OutputDir, dest)
+	if err := os.WriteFile(filepath.Join(dest, "sentinel.txt"), []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if cr.Errors != 0 || len(cr.Skipped) == 0 || !strings.Contains(cr.Message, dest) {
+	cr := CompileProject(p, "auto")
+	if cr.OutputDir != "" {
+		t.Errorf("C51 compile must not report an export output dir, got %q", cr.OutputDir)
+	}
+	if cr.Errors != 0 || len(cr.Skipped) == 0 || !strings.Contains(cr.Message, "未改动") {
 		t.Errorf("unexpected compile result: %+v", cr)
 	}
 	c51 := false
@@ -120,8 +123,11 @@ func TestImportRealAI8051UProject(t *testing.T) {
 	if !c51 {
 		t.Errorf("C51 project should skip host gcc: skipped=%v", cr.Skipped)
 	}
-	// Compile must leave real files on disk, not a deleted temp dir.
-	if _, err := os.Stat(filepath.Join(dest, "TileMCU", "Core", "Src", "main.c")); err != nil {
-		t.Errorf("compile did not keep exported files: %v", err)
+	// Compile must not overwrite or delete files in the user's export dir.
+	if b, err := os.ReadFile(filepath.Join(dest, "sentinel.txt")); err != nil || string(b) != "keep-me" {
+		t.Errorf("compile touched export dir sentinel: %v %q", err, b)
+	}
+	if after, err := os.ReadFile(filepath.Join(dest, "TileMCU", "Core", "Src", "main.c")); err != nil || string(after) != string(mainSrc) {
+		t.Errorf("compile modified exported main.c: %v", err)
 	}
 }
