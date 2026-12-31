@@ -21,6 +21,9 @@ func BlockDefSchema(d *BlockDef) map[string]any {
 		switch p.Kind {
 		case "number":
 			prop["type"] = "number"
+		case "checkbox":
+			prop["type"] = "boolean"
+			prop["default"] = parseBoolParam(p.Default)
 		case "select":
 			prop["type"] = "string"
 			opts := p.Options
