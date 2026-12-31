@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TileMCU
+Name[zh_CN]=TileMCU
+Comment=Graphical MCU development environment
+Comment[zh_CN]=图形化单片机开发环境
+Exec=tilemcu %F
+Icon=tilemcu
+Terminal=false
+Categories=Development;Electronics;
+StartupNotify=true

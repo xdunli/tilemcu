@@ -21,7 +21,7 @@ func isolateTileMCUConfig(t *testing.T) string {
 func TestAIConfigBuiltinAndCustomIsolation(t *testing.T) {
 	dir := isolateTileMCUConfig(t)
 	builtin := builtinAIConfig()
-	if builtin.Endpoint == "" || builtin.Model == "" || builtin.APIKey == "" {
+	if builtin.Endpoint == "" || builtin.Model == "" {
 		t.Fatalf("built-in AI config is incomplete")
 	}
 	if builtin.Model != "Xing4.1-Preview" {
@@ -94,9 +94,11 @@ func TestAIConfigBuiltinAndCustomIsolation(t *testing.T) {
 	}
 
 	// The built-in key cannot be persisted onto disk under a custom config.
-	bad := AIConfig{Endpoint: custom.Endpoint, Model: "other", APIKey: builtin.APIKey}
-	if err := SaveAIConfig(bad); err == nil {
-		t.Fatalf("SaveAIConfig should reject reusing the built-in key for a custom config")
+	if builtin.APIKey != "" {
+		bad := AIConfig{Endpoint: custom.Endpoint, Model: "other", APIKey: builtin.APIKey}
+		if err := SaveAIConfig(bad); err == nil {
+			t.Fatalf("SaveAIConfig should reject reusing the built-in key for a custom config")
+		}
 	}
 
 	// Saving a config identical to built-in clears the override file.
@@ -145,7 +147,7 @@ func TestAppSaveAISettingsIsolation(t *testing.T) {
 		t.Fatalf("draft should keep the user's own key for redisplay (password field)")
 	}
 	for _, text := range []string{a.status, a.pendingToast} {
-		if strings.Contains(text, "my-own-user-key") || strings.Contains(text, builtin.APIKey) {
+		if (strings.Contains(text, "my-own-user-key") || (builtin.APIKey != "" && strings.Contains(text, builtin.APIKey))) {
 			t.Fatalf("status/toast leaked an API key")
 		}
 	}
@@ -160,7 +162,7 @@ func TestAppSaveAISettingsIsolation(t *testing.T) {
 		t.Fatalf("draft should be empty after restoring built-in")
 	}
 	for _, text := range []string{a.status, a.pendingToast} {
-		if strings.Contains(text, builtin.APIKey) {
+		if builtin.APIKey != "" && strings.Contains(text, builtin.APIKey) {
 			t.Fatalf("status/toast leaked the built-in key")
 		}
 	}

@@ -2,7 +2,8 @@ param(
     [switch]$Run,
     [switch]$Headless,
     [int]$Port = 17890,
-    [switch]$SkipWeb
+    [switch]$SkipWeb,
+    [string]$Version = "0.0.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,7 +51,12 @@ Stop-RunningTileMCU
 
 # -H=windowsgui keeps the app a pure GUI process (no console window, proper
 # taskbar/window icon), -s -w trims debug tables from the release binary.
-go build -ldflags "-H=windowsgui -s -w" -o tilemcu.exe .
+$desktopLdflags = "-H=windowsgui -s -w"
+if ($Version) {
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式应为 主版本.次版本.修订号，例如 0.0.1" }
+    $desktopLdflags += " -X main.appVersion=$Version"
+}
+go build -ldflags $desktopLdflags -o tilemcu.exe .
 if ($LASTEXITCODE -ne 0) {
     Write-Host "构建失败：若 tilemcu.exe 正在运行，请先关闭后再构建。"
     exit $LASTEXITCODE

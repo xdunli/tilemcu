@@ -1,0 +1,220 @@
+name: Release
+
+# A tag is the only thing that publishes: push v1.2.3 and every platform package
+# is built and attached to the GitHub Release. workflow_dispatch
+# lets a maintainer re-run or publish an existing tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'existing tag to publish (for example v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Validate release tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release tag must look like v1.2.3 (received: $tag)" >&2
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "refs/tags/${tag}^{commit}" >/dev/null; then
+            echo "tag ${tag} does not exist in this repository" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "publishing ${tag} (version ${version})"
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          if (-not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Build Windows NSIS installers (x64 + arm64)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+
+          $env:GOARCH = 'amd64'
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.appVersion=$env:VERSION" -o tilemcu.exe .
+          if ($LASTEXITCODE -ne 0) { throw 'windows/amd64 build failed' }
+          .\build-installer.ps1 -Version $env:VERSION -SkipBuild -Arch amd64 `
+            -OutputName "TileMCU-Setup-$env:VERSION-win-x64.exe" -OutputDir release-assets
+
+          $env:GOARCH = 'arm64'
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.appVersion=$env:VERSION" -o tilemcu.exe .
+          if ($LASTEXITCODE -ne 0) { throw 'windows/arm64 build failed' }
+          .\build-installer.ps1 -Version $env:VERSION -SkipBuild -Arch arm64 `
+            -OutputName "TileMCU-Setup-$env:VERSION-win-arm64.exe" -OutputDir release-assets
+
+          Get-ChildItem release-assets | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build macOS DMGs (Apple Silicon + Intel)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash installer/build-macos.sh release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmgs
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux packages (tar.gz + deb, x64 + arm64)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash installer/build-linux.sh release-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, windows, macos, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Collect assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY }}
+          RELEASE_NOTES_API_BASE: ${{ vars.RELEASE_NOTES_API_BASE }}
+          RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
+        run: |
+          set -euo pipefail
+          node tools/release-notes.mjs "$TAG" "$VERSION" > release-notes.md
+          cat release-notes.md
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "TileMCU ${TAG}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --title "TileMCU ${TAG}" --notes-file release-notes.md --verify-tag
+          fi
+          gh release upload "$TAG" release-assets/* --clobber

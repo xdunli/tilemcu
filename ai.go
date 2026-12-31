@@ -23,7 +23,7 @@ const (
 	DefaultAIModel    = "Xing4.1-Preview"
 )
 
-//go:embed ai.local.json
+// aiLocalDefaults stays empty when no local AI service override is bundled.
 var aiLocalDefaults []byte
 
 // AIConfig stores customizable OpenAI-compatible chat-completions settings.

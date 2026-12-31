@@ -565,20 +565,6 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 			}
 			// Multi-vendor wireless module library, every model expands to its own blocks.
 			modCats := []string{"lora", "lora_uart", "lorawan", "wifi", "nbiot", "cat1", "gsm", "ble", "gnss", "g24", "rf433", "uwb"}
-			modHints := map[string]string{
-				"lora":      "SPI 接口（SX127x / SX126x / LLCC68 / RFM9x / E22 / DRF 等）：初始化后直接接「LoRa 参数配置 → 进入接收 / 发送 → 收到消息回调」，全部通过 SPI 寄存器与命令控制。",
-				"lora_uart": "UART / AT 接口 LoRa 模组：通过串口 AT 指令配置频率、扩频因子、功率，支持收发、休眠与回调。",
-				"lorawan":   "LoRaWAN 模组（Ra-08 / E220 / LM401 等）：参数配置 → OTAA/ABP 入网 → 上行发送 / 下行接收。",
-				"wifi":      "乐鑫 / 安信可 ESP 系列 WiFi AT 模组：串口初始化 → AT 指令 / 连接热点 / TCP / MQTT / URC 监听。",
-				"nbiot":     "移远 / 中移 / 芯讯通 / 有方 NB-IoT 模组：串口初始化 → AT 指令 / 注网 / TCP / MQTT / URC。",
-				"cat1":      "4G Cat.1 模组：移远 / 合宙 / 中移 / 芯讯通，串口 AT 控制。",
-				"gsm":       "GSM / GPRS 模组：SIMCom / 移远 / 合宙。",
-				"ble":       "蓝牙串口 / BLE AT 模组：HC / JDY / DX 系列。",
-				"gnss":      "GNSS 定位模组：u-blox / 中科微 / 移远 / BN 系列，NMEA 接收与配置。",
-				"g24":       "2.4G SPI 模组（nRF24L01 / XL2400 / LT8920 / CC2500 / A7105 等）：SPI 寄存器配置与收发。",
-				"rf433":     "RF433 无线串口模组：AT 指令与透传收发。",
-				"uwb":       "UWB 模组：AT 测距与收发。",
-			}
 			visibleModules := ListModules()
 			for _, cat := range modCats {
 				mods := make([]ModuleSpec, 0)
@@ -620,8 +606,8 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					}
 				}
 			}
-ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
-			
+			ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
+
 		})
 		col = col.ContextMenu(func(m *ui.Menu) {
 			if menuItem(m, "search-line", "聚焦搜索框并清空关键词").Disabled(a.paletteSearch == "").Chosen() {

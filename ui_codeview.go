@@ -3,6 +3,7 @@ package main
 import (
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -770,18 +771,10 @@ func codePreviewView(c *ui.Context, p palette, content, path string, maxLines in
 	if maxLines <= 0 {
 		maxLines = 1200
 	}
-	lines := strings.Split(content, "\n")
-	truncated := false
-	if len(lines) > maxLines {
-		lines = lines[:maxLines]
-		truncated = true
-	}
-	lang := codeLangForPath(path)
-	st := &codeHighlightState{}
-	for i, line := range lines {
+	lines, truncated := highlightedPreviewLines(content, path, maxLines)
+	for i, tl := range lines {
 		lineNo := i + 1
-		disp := strings.ReplaceAll(line, "\t", "    ")
-		toks := highlightCodeLine(disp, lang, st)
+		toks := tl.tokens
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmtLineNo(lineNo)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine()
 			ui.Row(c).Gap(0).AlignItems(ui.Center).Children(func() {
@@ -793,8 +786,7 @@ func codePreviewView(c *ui.Context, p palette, content, path string, maxLines in
 					if tk.Text == "" {
 						continue
 					}
-					rendered := strings.ReplaceAll(tk.Text, " ", "\u00a0")
-					ui.Text(c, rendered).Font(monoFont).FontSize(12.2).TextColor(syntaxColor(p, tk.Kind)).SingleLine()
+					ui.Text(c, tk.Text).Font(monoFont).FontSize(12.2).TextColor(syntaxColor(p, tk.Kind)).SingleLine()
 				}
 			})
 		})
@@ -828,4 +820,56 @@ func itoaSimple(n int) string {
 
 func fmtPreviewTruncated(max int) string {
 	return "… 仅预览前 " + itoaSimple(max) + " 行，完整文件请导出工程或打开源码查看。"
+}
+
+type codePreviewTokenLine struct {
+	tokens []codeToken
+}
+
+type codePreviewCacheEntry struct {
+	valid     bool
+	path      string
+	content   string
+	maxLines  int
+	lines     []codePreviewTokenLine
+	truncated bool
+}
+
+var codePreviewCacheMu sync.Mutex
+var codePreviewCache codePreviewCacheEntry
+
+func highlightedPreviewLines(content, path string, maxLines int) ([]codePreviewTokenLine, bool) {
+	codePreviewCacheMu.Lock()
+	if codePreviewCache.valid && codePreviewCache.path == path && codePreviewCache.maxLines == maxLines && codePreviewCache.content == content {
+		lines, truncated := codePreviewCache.lines, codePreviewCache.truncated
+		codePreviewCacheMu.Unlock()
+		return lines, truncated
+	}
+	codePreviewCacheMu.Unlock()
+
+	rawLines := strings.Split(content, "\n")
+	truncated := false
+	if len(rawLines) > maxLines {
+		rawLines = rawLines[:maxLines]
+		truncated = true
+	}
+	lang := codeLangForPath(path)
+	st := &codeHighlightState{}
+	lines := make([]codePreviewTokenLine, 0, len(rawLines))
+	for _, line := range rawLines {
+		disp := strings.ReplaceAll(line, "\t", "    ")
+		toks := highlightCodeLine(disp, lang, st)
+		out := make([]codeToken, 0, len(toks))
+		for _, tk := range toks {
+			if tk.Text == "" {
+				continue
+			}
+			out = append(out, codeToken{Text: strings.ReplaceAll(tk.Text, " ", "\u00a0"), Kind: tk.Kind})
+		}
+		lines = append(lines, codePreviewTokenLine{tokens: out})
+	}
+	codePreviewCacheMu.Lock()
+	codePreviewCache = codePreviewCacheEntry{valid: true, path: path, content: content, maxLines: maxLines, lines: lines, truncated: truncated}
+	codePreviewCacheMu.Unlock()
+	return lines, truncated
 }
