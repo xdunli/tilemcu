@@ -135,27 +135,28 @@ func ModuleSeriesText(cat string) string {
 // ModuleCapabilitySummary describes the operation set generated for a module
 // category. Every operation is also emitted as a model-specific block.
 func ModuleCapabilitySummary(cat string) string {
+	sleep := "低功耗睡眠 / 深度睡眠 / 唤醒 / "
 	switch cat {
 	case "lora":
-		return "SPI 初始化 / LoRa 参数配置（频率、带宽、扩频因子、编码率、功率、同步字、CRC、前导码）/ 进入接收 / 发送 / 接收 / 休眠待机 / RSSI·SNR / 收到消息回调 / 中断事件回调 / LoRaWAN 参数配置 / OTAA·ABP 入网 / 上行发送 / 下行接收"
+		return sleep + "SPI 初始化 / LoRa 参数配置（频率、带宽、扩频因子、编码率、功率、同步字、CRC、前导码）/ 进入接收 / 发送 / 接收 / 休眠待机 / RSSI·SNR / 收到消息回调 / 中断事件回调 / LoRaWAN 参数配置 / OTAA·ABP 入网 / 上行发送 / 下行接收"
 	case "lora_uart":
-		return "UART 初始化 / AT 配置 LoRa 参数 / 发送 / 接收 / AT 指令 / 休眠待机 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 配置 LoRa 参数 / 发送 / 接收 / AT 指令 / 休眠待机 / 收到消息回调 / 中断事件回调"
 	case "lorawan":
-		return "UART 初始化 / LoRaWAN 参数配置 / OTAA·ABP 入网 / 上行发送 / 下行接收 / AT 指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / LoRaWAN 参数配置 / OTAA·ABP 入网 / 上行发送 / 下行接收 / AT 指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
 	case "wifi":
-		return "UART 初始化 / AT 指令 / 连接热点 / TCP 连接 / TCP 发送 / MQTT 发布 / 串口发送 / 串口接收 / URC 监听 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 指令 / 连接热点 / TCP 连接 / TCP 发送 / MQTT 发布 / 串口发送 / 串口接收 / URC 监听 / 中断事件回调"
 	case "nbiot", "cat1", "gsm":
-		return "UART 初始化 / AT 指令 / 注网 / TCP 连接 / TCP 发送 / MQTT 发布 / 串口发送 / 串口接收 / URC 监听 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 指令 / 注网 / TCP 连接 / TCP 发送 / MQTT 发布 / 串口发送 / 串口接收 / URC 监听 / 中断事件回调"
 	case "ble":
-		return "UART 初始化 / AT 指令 / 串口发送 / 串口接收 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 指令 / 串口发送 / 串口接收 / 收到消息回调 / 中断事件回调"
 	case "gnss":
-		return "UART 初始化 / NMEA 接收 / AT 指令 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / NMEA 接收 / AT 指令 / 收到消息回调 / 中断事件回调"
 	case "g24":
-		return "SPI 初始化 / 寄存器配置指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+		return sleep + "SPI 初始化 / 寄存器配置指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
 	case "rf433":
-		return "UART 初始化 / AT 指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
 	case "uwb":
-		return "UART 初始化 / AT 指令 / 测距 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+		return sleep + "UART 初始化 / AT 指令 / 测距 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
 	}
-	return "初始化 / 发送 / 接收 / 指令 / 回调"
+	return sleep + "初始化 / 发送 / 接收 / 指令 / 回调"
 }

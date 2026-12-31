@@ -838,6 +838,14 @@ func collectPinUses(p *Project) []PinUse {
 					role = c.Name + " · " + c.Interface
 				}
 				add(r, b, "pin", role, "component")
+			case "component.sleep", "component.deep_sleep", "component.wake":
+				role := "元器件低功耗控制引脚"
+				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
+					role = c.Name + " · 低功耗"
+				}
+				add(r, b, "pin", role, "component")
+			case "power.lowpower":
+				add(r, b, "wake_pin", "MCU 低功耗唤醒引脚", "gpio")
 			}
 		}
 	}

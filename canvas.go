@@ -817,7 +817,7 @@ func blockFooter(b *Block) string {
 			}
 			return m.Interface + " " + b.Params["uart"] + " · " + m.Frequency
 		}
-	case "module.send", "module.recv", "module.command", "uwb.range":
+	case "module.send", "module.recv", "module.command", "module.sleep", "module.deep_sleep", "module.wake", "uwb.range":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			return m.Name + " · " + m.CategoryName
 		}
@@ -829,7 +829,7 @@ func blockFooter(b *Block) string {
 		}
 	case "uart.rx_isr", "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc":
 		return "UART " + b.Params["instance"]
-	case "component.init", "component.read", "component.write", "component.on_irq":
+	case "component.init", "component.read", "component.write", "component.on_irq", "component.sleep", "component.deep_sleep", "component.wake":
 		if c := ComponentByID(b.Params["component"]); c != nil {
 			return c.Interface + " · " + c.ID
 		}

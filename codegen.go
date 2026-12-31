@@ -1034,6 +1034,34 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			out.WriteString(fmt.Sprintf("%s%s_Command(%s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["command"])))
 		}
+	case "module.sleep":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Category == "lora" {
+				out.WriteString(fmt.Sprintf("%s%s_LoRaSleep(1); /* 低功耗睡眠 SLEEP */\n", pad, ModulePrefix(*m)))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_Sleep(); /* 低功耗睡眠 */\n", pad, ModulePrefix(*m)))
+			}
+		}
+	case "module.deep_sleep":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			ms := cIntValue(b.Params["duration_ms"], 60000)
+			if ms < 0 {
+				ms = 0
+			}
+			if m.Category == "lora" {
+				out.WriteString(fmt.Sprintf("%s%s_LoRaDeepSleep(%d); /* 深度睡眠 */\n", pad, ModulePrefix(*m), ms))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_DeepSleep(%d); /* 深度睡眠 */\n", pad, ModulePrefix(*m), ms))
+			}
+		}
+	case "module.wake":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Category == "lora" {
+				out.WriteString(fmt.Sprintf("%s%s_LoRaWake(); /* 唤醒 */\n", pad, ModulePrefix(*m)))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_Wake(); /* 唤醒 */\n", pad, ModulePrefix(*m)))
+			}
+		}
 	case "uwb.range":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			v := g.addVar(b.Params["variable"])
@@ -1292,6 +1320,15 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			line := 1
 			text := strings.TrimSpace(b.Params["value"])
 			ch := strings.TrimSpace(b.Params["channel"])
+			if ch == "clear" {
+				out.WriteString(pad + "oled_clear();\n" + pad + "oled_flush();\n")
+				break
+			}
+			if ch == "brightness" {
+				model := strings.TrimSpace(b.Params["model"])
+				out.WriteString(fmt.Sprintf("%stile_component_write_model(%d, %s, \"brightness\", %s);\n", pad, componentDriverID(cid), cStringLit(model), cStringLit(text)))
+				break
+			}
 			if strings.HasPrefix(ch, "line:") {
 				if n := cIntValue(strings.TrimPrefix(ch, "line:"), 1); n > 0 {
 					line = n
@@ -1331,6 +1368,88 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			out.WriteString(fmt.Sprintf("%stile_component_on_event(%d, %d, %s); /* %s */\n", pad, componentDriverID(cid), ev, isrName, b.Params["event"]))
 		}
 		g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
+	case "component.sleep", "component.deep_sleep", "component.wake":
+		action := 0
+		switch b.Type {
+		case "component.deep_sleep":
+			action = 1
+		case "component.wake":
+			action = 2
+		}
+		ms := 0
+		if action == 0 {
+			ms = cIntValue(b.Params["duration_ms"], 1000)
+		} else if action == 1 {
+			ms = cIntValue(b.Params["duration_ms"], 60000)
+		}
+		if ms < 0 {
+			ms = 0
+		}
+		cid := ComponentIDFromChoice(b.Params["component"])
+		if c := ComponentByID(cid); c == nil {
+			g.warn("元器件低功耗块引用了未知器件")
+			out.WriteString(pad + "/* 未知元器件低功耗操作 */\n")
+		} else {
+			pin := strings.TrimSpace(b.Params["pin"])
+			if pin == "" {
+				pin = c.DefaultPin
+			}
+			bus := strings.TrimSpace(b.Params["bus"])
+			if bus == "" {
+				bus = firstNonEmpty(c.DefaultBus, "GPIO")
+			}
+			addr := strings.TrimSpace(b.Params["address"])
+			if addr == "" {
+				addr = firstNonEmpty(c.DefaultAddr, "-")
+			}
+			label := map[int]string{0: "低功耗睡眠", 1: "深度睡眠", 2: "唤醒"}[action]
+			if model := strings.TrimSpace(b.Params["model"]); model != "" {
+				out.WriteString(fmt.Sprintf("%stile_component_power_model(%d, %s, %d, %s, %s, %s, %d); /* %s %s */\n", pad,
+					componentDriverID(c.ID), cStringLit(model), action, cStringLit(pin), cStringLit(bus), cStringLit(addr), ms, label, model))
+			} else {
+				out.WriteString(fmt.Sprintf("%stile_component_power(%d, %d, %s, %s, %s, %d); /* %s */\n", pad,
+					componentDriverID(c.ID), action, cStringLit(pin), cStringLit(bus), cStringLit(addr), ms, label))
+			}
+		}
+	case "power.lowpower":
+		mode := 1
+		switch b.Params["mode"] {
+		case "浅睡眠 SLEEP（任意中断）":
+			mode = 0
+		case "待机 STANDBY（最低功耗）":
+			mode = 2
+		case "仅 WFI 等待中断":
+			mode = 3
+		}
+		wake := 0
+		switch b.Params["wake_source"] {
+		case "RTC 定时唤醒":
+			wake = 1
+		case "串口中断唤醒":
+			wake = 2
+		case "任意中断":
+			wake = 3
+		}
+		edge := 0
+		switch b.Params["wake_edge"] {
+		case "下降沿":
+			edge = 1
+		case "双边沿":
+			edge = 2
+		}
+		ms := cIntValue(b.Params["duration_ms"], 5000)
+		if ms < 0 {
+			ms = 0
+		}
+		restore := 0
+		if b.Params["restore_clock"] != "否" {
+			restore = 1
+		}
+		pin := strings.TrimSpace(b.Params["wake_pin"])
+		if pin == "" {
+			pin = "PA0"
+		}
+		out.WriteString(fmt.Sprintf("%stile_mcu_low_power_enter(%d, %d, %d, %s, %du, %d); /* %s · %s */\n", pad, mode, wake, edge, cStringLit(pin), ms, restore, b.Params["mode"], b.Params["wake_source"]))
 	case "dma.init":
 		length := cIntValue(b.Params["length"], 64)
 		if length < 0 {
@@ -1895,6 +2014,7 @@ const tileHalHeader = `/* TileMCU 平台抽象层（Portable HAL）
 void tile_platform_init(void);
 void tile_trace(const char *msg);
 void tile_delay_ms(unsigned ms);
+unsigned tile_millis(void);
 
 void tile_gpio_init(const char *pin, const char *mode);
 void tile_gpio_write(const char *pin, int level);
@@ -1945,6 +2065,11 @@ void tile_component_init_model(int driver_id, const char *model, const char *pin
 int  tile_component_read_model(int driver_id, const char *model, const char *channel);
 void tile_component_write_model(int driver_id, const char *model, const char *channel, const char *value);
 void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler);
+void tile_component_power(int driver_id, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms);
+void tile_component_power_model(int driver_id, const char *model, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms);
+
+/* MCU 低功耗与唤醒：mode 0=SLEEP 1=STOP 2=STANDBY 3=WFI；wake 0=GPIO 1=RTC 2=UART 3=ANY；edge 0=上升沿 1=下降沿 2=双边沿 */
+void tile_mcu_low_power_enter(int mode, int wake_source, int edge, const char *wake_pin, unsigned duration_ms, int restore_clock);
 
 #endif /* TILE_HAL_H */
 `
@@ -1989,9 +2114,16 @@ void tile_platform_init(void)
     tile_trace("platform init (host simulation)");
 }
 
+static unsigned long g_tile_ms = 0;
+
 void tile_delay_ms(unsigned ms)
 {
-    (void)ms;
+    g_tile_ms += ms;
+}
+
+unsigned tile_millis(void)
+{
+    return (unsigned)g_tile_ms;
 }
 
 void tile_gpio_init(const char *pin, const char *mode)
@@ -2191,6 +2323,40 @@ static const char *g_comp_pin = "PA0";
 static const char *g_comp_bus = "GPIO";
 static const char *g_comp_model = "";
 static int g_comp_addr = 0;
+static int g_comp_threshold = 2048;
+static int g_comp_cal_low = 0;
+static int g_comp_cal_high = 4095;
+static int g_comp_ntc_beta = 3950;
+static int g_comp_power_on = 1;
+static unsigned g_ir_slot_count = 0;
+static unsigned g_ir_slot_last_ms = 0;
+static unsigned g_water_flow_pulses = 0;
+static unsigned g_water_flow_last_ms = 0;
+static int g_input_encoder_count = 0;
+static int g_vibration_count = 0;
+static int g_ir_obstacle_threshold = 1800;
+static int g_lm393_threshold = 2048;
+static unsigned g_sevenseg_value = 0;
+static int g_sevenseg_bright = 7;
+
+static int tile_ntc_temp_x100(int adc)
+{
+    static const int adc_tbl[13] = {3712, 3465, 3146, 2725, 2270, 2048, 1825, 1423, 1084, 814, 609, 455, 260};
+    static const int temp_tbl[13] = {-2000, -1000, 0, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 10000};
+    int i;
+    if (adc >= adc_tbl[0]) return temp_tbl[0];
+    if (adc <= adc_tbl[12]) return temp_tbl[12];
+    for (i = 0; i < 12; ++i) {
+        if (adc <= adc_tbl[i] && adc >= adc_tbl[i + 1]) {
+            int span = adc_tbl[i] - adc_tbl[i + 1];
+            if (span <= 0) span = 1;
+            return temp_tbl[i] + (temp_tbl[i + 1] - temp_tbl[i]) * (adc_tbl[i] - adc) / span;
+        }
+    }
+    return 2500;
+}
+
+static int tile_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 static int tile_comp_parse_addr(const char *address)
 {
@@ -2200,6 +2366,7 @@ static int tile_comp_parse_addr(const char *address)
 
 void tile_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address)
 {
+    int i;
     g_comp_model = model ? model : "";
     if (pin && pin[0]) g_comp_pin = pin;
     if (bus && bus[0]) g_comp_bus = bus;
@@ -2225,6 +2392,8 @@ void tile_component_init_model(int driver_id, const char *model, const char *pin
     case TILE_COMP_ID_IO_EXPAND:
     case TILE_COMP_ID_IMU:
     case TILE_COMP_ID_BIOMED:
+    case TILE_COMP_ID_COLOR:
+    case TILE_COMP_ID_ENV_MULTI:
         tile_i2c_init(g_comp_bus, 100000, "PB6", "PB7"); break;
     case TILE_COMP_ID_THERMOCOUPLE:
     case TILE_COMP_ID_SPI_FLASH:
@@ -2240,12 +2409,28 @@ void tile_component_init_model(int driver_id, const char *model, const char *pin
     case TILE_COMP_ID_ENV_ADC:
     case TILE_COMP_ID_POWER_ADC:
     case TILE_COMP_ID_DUST_ADC:
+    case TILE_COMP_ID_PHOTO_LM393:
+    case TILE_COMP_ID_NTC:
+    case TILE_COMP_ID_IR_OBSTACLE:
+    case TILE_COMP_ID_PH:
+    case TILE_COMP_ID_TDS:
+    case TILE_COMP_ID_TURBIDITY:
+    case TILE_COMP_ID_LIQUID_LEVEL:
+    case TILE_COMP_ID_RAIN:
+    case TILE_COMP_ID_FLAME:
+    case TILE_COMP_ID_SOUND:
+    case TILE_COMP_ID_ORP:
+    case TILE_COMP_ID_DISSOLVED_OXYGEN:
         tile_gpio_init(g_comp_pin, TILE_GPIO_ANALOG); break;
     case TILE_COMP_ID_PIR:
     case TILE_COMP_ID_HALL:
     case TILE_COMP_ID_TOUCH:
     case TILE_COMP_ID_INPUT_HID:
     case TILE_COMP_ID_IR:
+    case TILE_COMP_ID_IR_SLOT:
+    case TILE_COMP_ID_WATER_FLOW:
+    case TILE_COMP_ID_VIBRATION:
+    case TILE_COMP_ID_TILT:
         tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
     case TILE_COMP_ID_RELAY:
     case TILE_COMP_ID_LED:
@@ -2254,7 +2439,18 @@ void tile_component_init_model(int driver_id, const char *model, const char *pin
     case TILE_COMP_ID_SERVO:
     case TILE_COMP_ID_STEPPER:
     case TILE_COMP_ID_ULTRASONIC:
+    case TILE_COMP_ID_PWM_LED:
         tile_gpio_init(g_comp_pin, TILE_GPIO_OUT_PP); tile_gpio_write(g_comp_pin, 0); break;
+    case TILE_COMP_ID_SEVENSEG:
+        if (strstr(g_comp_model, "MAX")) {
+            tile_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin);
+        } else if (strstr(g_comp_model, "TM") || strstr(g_comp_model, "TM1637") || strstr(g_comp_model, "TM1650")) {
+            tile_i2c_init(g_comp_bus, 100000, "PB6", "PB7");
+        } else {
+            for (i = 0; i < 8; ++i) { char pbuf[8]; snprintf(pbuf, sizeof(pbuf), "PB%d", i); tile_gpio_init(pbuf, TILE_GPIO_OUT_PP); tile_gpio_write(pbuf, 0); }
+            for (i = 0; i < 4; ++i) { char pbuf[8]; snprintf(pbuf, sizeof(pbuf), "PB%d", 12 + i); tile_gpio_init(pbuf, TILE_GPIO_OUT_PP); tile_gpio_write(pbuf, 1); }
+        }
+        break;
     default:
         tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
     }
@@ -2278,6 +2474,7 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
             raw = (raw << 1) | (tile_gpio_read(g_comp_pin) ? 1 : 0);
         }
         if (strstr(ch, "humidity")) return (raw >> 24) & 0xFF;
+        if (strstr(ch, "heat_index")) return ((raw >> 8) & 0xFF) + (((raw >> 16) & 0xFF) * 10) / 26 + (((raw >> 24) & 0xFF) / 10);
         return ((raw >> 8) & 0xFF) + (((raw >> 16) & 0xFF) * 10) / 26;
     case TILE_COMP_ID_DS18B20:
         /* 1-Wire 复位 + 跳过 ROM(0xCC) + 启动转换(0x44) */
@@ -2294,7 +2491,6 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
         return ((raw & 0xFF) * 80 / 255) - 20;
     }
     case TILE_COMP_ID_THERMOCOUPLE:
-    case TILE_COMP_ID_SPI_FLASH:
     case TILE_COMP_ID_DAC_ADC: {
         uint8_t hi = tile_spi_transfer(g_comp_bus, 0x00);
         uint8_t lo = tile_spi_transfer(g_comp_bus, 0x00);
@@ -2304,6 +2500,8 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
     }
     case TILE_COMP_ID_ENV_PRESSURE:
         raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA);
+        if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
+        if (strstr(ch, "altitude")) return 44330 - (raw & 0xFF) * 10;
         return strstr(ch, "pressure") ? (100000 + (raw & 0xFF) * 100) : (((raw & 0xFF) * 80 / 255) - 20) * 100;
     case TILE_COMP_ID_CO2_I2C:
         raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x61, 0x08);
@@ -2316,15 +2514,28 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
         if (resp[0] == 0xFF && resp[1] == 0x86) return ((int)resp[2] << 8) | resp[3];
         return 0;
     }
-    case TILE_COMP_ID_MQ_GAS:
+    case TILE_COMP_ID_MQ_GAS: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int ppm = (adc > 4095 ? 4095 : adc) * 5000 / 4095;
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
+        if (strstr(ch, "alarm")) return adc >= g_comp_threshold;
+        return ppm;
+    }
     case TILE_COMP_ID_LIGHT_ADC:
     case TILE_COMP_ID_SOIL:
     case TILE_COMP_ID_ENV_ADC:
     case TILE_COMP_ID_POWER_ADC:
     case TILE_COMP_ID_DUST_ADC: {
         int adc = tile_adc_read(g_comp_bus, 0);
-        if (driver_id == TILE_COMP_ID_MQ_GAS) return (adc > 4095 ? 4095 : adc) * 5000 / 4095;
-        if (driver_id == TILE_COMP_ID_SOIL && strstr(ch, "humidity")) return 100 - (adc > 4095 ? 4095 : adc) * 100 / 4095;
+        if (driver_id == TILE_COMP_ID_SOIL) {
+            if (strstr(ch, "humidity") || strstr(ch, "moisture")) return 100 - (adc > 4095 ? 4095 : adc) * 100 / 4095;
+            if (strstr(ch, "temp")) return 20 + (adc & 0x3F) / 4;
+            if (strstr(ch, "ec") || strstr(ch, "conductivity")) return adc * 4;
+            if (strstr(ch, "ph")) return 400 + adc * 500 / 4095;
+            if (strstr(ch, "npk")) return adc * 100 / 4095;
+            return adc;
+        }
         return adc;
     }
     case TILE_COMP_ID_PIR:
@@ -2332,19 +2543,42 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
     case TILE_COMP_ID_HALL:
     case TILE_COMP_ID_INPUT_HID:
     case TILE_COMP_ID_IR:
+        if (driver_id == TILE_COMP_ID_INPUT_HID) {
+            if (strstr(ch, "dir")) return g_input_encoder_count >= 0 ? 1 : -1;
+            if (strstr(ch, "button")) return tile_gpio_read(g_comp_pin) == 0 ? 0 : 1;
+            if (strstr(ch, "count") || strstr(ch, "value")) return g_input_encoder_count;
+        }
         return tile_gpio_read(g_comp_pin);
-    case TILE_COMP_ID_ULTRASONIC:
+    case TILE_COMP_ID_ULTRASONIC: {
         tile_gpio_write(g_comp_pin, 0); tile_delay_ms(1);
         tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
         tile_gpio_write(g_comp_pin, 0);
         for (i = 0; i < 30000; ++i) { if (tile_gpio_read(g_comp_pin)) raw++; }
+        if (strstr(ch, "pulse")) return raw;
+        if (strstr(ch, "mm")) return (raw / 58 + 1) * 10;
         return raw / 58 + 1;
+    }
     case TILE_COMP_ID_TOF:
         raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x00);
-        return (raw & 0xFF) * 10;
-    case TILE_COMP_ID_IMU:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, strstr(ch, "gyro") ? 0x43 : 0x3B);
+        return strstr(ch, "signal") ? (raw & 0xFF) : (raw & 0xFF) * 10;
+    case TILE_COMP_ID_IMU: {
+        int base = strstr(ch, "gyro") ? 0x43 : 0x3B;
+        if (strstr(ch, "temp")) return 36 + (tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x41) & 0xFF) / 340;
+        if (strstr(ch, "accel_x")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3B);
+        if (strstr(ch, "accel_y")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3D);
+        if (strstr(ch, "accel_z")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3F);
+        if (strstr(ch, "gyro_x")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x43);
+        if (strstr(ch, "gyro_y")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x45);
+        if (strstr(ch, "gyro_z")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x47);
+        if (strstr(ch, "pitch") || strstr(ch, "roll")) {
+            int ax = (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3B);
+            int ay = (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3D);
+            int basev = strstr(ch, "pitch") ? ax : ay;
+            return basev * 90 / 16384;
+        }
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, base);
         return (int)(int16_t)raw;
+    }
     case TILE_COMP_ID_POWER_I2C:
         raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x40, strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02));
         return raw;
@@ -2364,6 +2598,161 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
         tile_uart_recv(g_comp_bus, resp, 32);
         return ((int)resp[4] << 8) | resp[5];
     }
+    case TILE_COMP_ID_PHOTO_LM393: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "lux")) return adc * 1000 / 4095;
+        if (strstr(ch, "light")) return adc * 100 / 4095;
+        if (strstr(ch, "alarm") || strstr(ch, "state")) return adc >= g_lm393_threshold ? 1 : 0;
+        return adc;
+    }
+    case TILE_COMP_ID_NTC: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        adc = tile_clamp(adc, 1, 4094);
+        if (strstr(ch, "temp")) return tile_ntc_temp_x100(adc) / 100;
+        if (strstr(ch, "resistance")) return adc * 10000 / (4095 - adc);
+        if (strstr(ch, "alarm")) return tile_ntc_temp_x100(adc) / 100 >= g_comp_threshold;
+        return adc;
+    }
+    case TILE_COMP_ID_IR_OBSTACLE: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "distance")) return (4095 - adc) * 100 / 4095;
+        if (strstr(ch, "state") || strstr(ch, "alarm")) return adc >= g_ir_obstacle_threshold ? 1 : 0;
+        return adc >= g_ir_obstacle_threshold ? 1 : 0;
+    }
+    case TILE_COMP_ID_IR_SLOT: {
+        int st = tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
+        unsigned now = tile_millis();
+        if (st) g_ir_slot_count++;
+        if (strstr(ch, "count")) return (int)g_ir_slot_count;
+        if (strstr(ch, "rpm") || strstr(ch, "speed")) {
+            unsigned elapsed = now - g_ir_slot_last_ms;
+            if (elapsed == 0) elapsed = 1000;
+            g_ir_slot_last_ms = now;
+            int rpm = (int)(g_ir_slot_count * 60000UL / (40UL * elapsed));
+            g_ir_slot_count = 0;
+            return strstr(ch, "speed") ? rpm * 3 : rpm;
+        }
+        return st;
+    }
+    case TILE_COMP_ID_WATER_FLOW: {
+        unsigned now = tile_millis();
+        if (tile_gpio_read(g_comp_pin)) g_water_flow_pulses++;
+        if (strstr(ch, "pulses")) return (int)g_water_flow_pulses;
+        if (strstr(ch, "total")) return (int)(g_water_flow_pulses * 1000UL / 450UL);
+        unsigned elapsed = now - g_water_flow_last_ms;
+        if (elapsed == 0) elapsed = 1000;
+        g_water_flow_last_ms = now;
+        return (int)(g_water_flow_pulses * 60000UL / (450UL * elapsed));
+    }
+    case TILE_COMP_ID_PH: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int ph = 1400 - adc * 1400 / 4095;
+        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "state")) return (ph < 600 || ph > 850) ? 1 : 0;
+        return ph;
+    }
+    case TILE_COMP_ID_TDS: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int mv = adc * 5000 / 4095;
+        int tds = tile_clamp(mv * 1000 / 2300, 0, 5000);
+        if (strstr(ch, "voltage")) return mv;
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "ec")) return tds * 2;
+        if (strstr(ch, "temp")) return 25;
+        return tds;
+    }
+    case TILE_COMP_ID_TURBIDITY: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int mv = adc * 5000 / 4095;
+        if (strstr(ch, "voltage")) return mv;
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "ntu")) return tile_clamp((4500 - mv) * 3000 / 4500, 0, 3000);
+        return tile_clamp((4500 - mv) * 100 / 4500, 0, 100);
+    }
+    case TILE_COMP_ID_LIQUID_LEVEL: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int span = g_comp_cal_high - g_comp_cal_low;
+        if (span <= 0) span = 4095;
+        int percent = tile_clamp((adc - g_comp_cal_low) * 100 / span, 0, 100);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "percent")) return percent;
+        if (strstr(ch, "level")) return percent * 10;
+        if (strstr(ch, "leak")) return percent >= 85 ? 1 : 0;
+        if (strstr(ch, "distance")) return (100 - percent) * 10;
+        return tile_gpio_read(g_comp_pin);
+    }
+    case TILE_COMP_ID_RAIN: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        int percent = adc * 100 / 4095;
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
+        return percent;
+    }
+    case TILE_COMP_ID_FLAME: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
+        return 100 - adc * 100 / 4095;
+    }
+    case TILE_COMP_ID_SOUND: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
+        return adc * 100 / 4095;
+    }
+    case TILE_COMP_ID_VIBRATION: {
+        int st = tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
+        if (st) g_vibration_count++;
+        if (strstr(ch, "count")) return g_vibration_count;
+        return st;
+    }
+    case TILE_COMP_ID_TILT:
+        return tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
+    case TILE_COMP_ID_COLOR: {
+        int r = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x16) & 0xFF;
+        int g = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x18) & 0xFF;
+        int b = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x1A) & 0xFF;
+        if (strstr(ch, "rgb")) return (r << 16) | (g << 8) | b;
+        if (strstr(ch, "color_temp")) return 3000 + (r * 4000 / (b + 1));
+        if (strstr(ch, "proximity")) return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x18) & 0xFF;
+        return (r + g + b) * 100 / 765;
+    }
+    case TILE_COMP_ID_ENV_MULTI: {
+        int t = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA) & 0xFF;
+        if (strstr(ch, "humidity")) return t * 100 / 255;
+        if (strstr(ch, "pressure")) return 100000 + t * 100;
+        if (strstr(ch, "light")) return t * 10;
+        if (strstr(ch, "co2")) return 400 + t * 16;
+        if (strstr(ch, "tvoc")) return t * 4;
+        if (strstr(ch, "aqi")) return t * 100 / 255;
+        return ((t * 80 / 255) - 20) * 100;
+    }
+    case TILE_COMP_ID_DISSOLVED_OXYGEN: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
+        if (strstr(ch, "temp")) return 25;
+        return adc * 2000 / 4095;
+    }
+    case TILE_COMP_ID_ORP: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
+        if (strstr(ch, "raw")) return adc;
+        return adc * 4000 / 4095 - 2000;
+    }
+    case TILE_COMP_ID_RFID: {
+        if (strstr(ch, "uid")) return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x28, 0x00);
+        return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x28, 0x10);
+    }
+    case TILE_COMP_ID_SPI_FLASH:
+        if (strstr(ch, "status")) { tile_spi_transfer(g_comp_bus, 0x05); return tile_spi_transfer(g_comp_bus, 0x00) & 0xFF; }
+        tile_spi_transfer(g_comp_bus, 0x9F);
+        raw = (int)tile_spi_transfer(g_comp_bus, 0x00) << 16;
+        raw |= (int)tile_spi_transfer(g_comp_bus, 0x00) << 8;
+        raw |= (int)tile_spi_transfer(g_comp_bus, 0x00);
+        return raw;
     default:
         return tile_gpio_read(g_comp_pin);
     }
@@ -2385,15 +2774,64 @@ void tile_component_write_model(int driver_id, const char *model, const char *ch
         tile_gpio_write(g_comp_pin, iv ? 1 : 0);
         break;
     case TILE_COMP_ID_BUZZER:
-        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
+        if (strstr(ch, "beep")) {
+            tile_gpio_write(g_comp_pin, 1);
+            tile_delay_ms((unsigned)(iv > 0 ? iv : 100));
+            tile_gpio_write(g_comp_pin, 0);
+        } else {
+            tile_gpio_write(g_comp_pin, iv ? 1 : 0);
+        }
         break;
     case TILE_COMP_ID_SERVO:
-        if (iv < 0) iv = 0; if (iv > 180) iv = 180;
-        tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
+        if (strstr(ch, "release")) {
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
+        } else if (strstr(ch, "pulse")) {
+            int us = tile_clamp(iv, 500, 2500);
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, us * 100 / 20000);
+        } else {
+            if (iv < 0) iv = 0; if (iv > 180) iv = 180;
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
+        }
         break;
     case TILE_COMP_ID_MOTOR:
+        if (strstr(ch, "brake")) {
+            tile_gpio_write("PA1", 1); tile_gpio_write("PA2", 1);
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 100);
+        } else if (strstr(ch, "stop")) {
+            tile_gpio_write("PA1", 0); tile_gpio_write("PA2", 0);
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 0);
+        } else {
+            if (iv < 0) iv = 0; if (iv > 100) iv = 100;
+            int dir = strstr(ch, "reverse") ? -1 : 1;
+            tile_gpio_write("PA1", dir > 0 ? 1 : 0);
+            tile_gpio_write("PA2", dir > 0 ? 0 : 1);
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
+        }
+        break;
+    case TILE_COMP_ID_PWM_LED:
+        if (strstr(ch, "off") || strcmp(val, "0") == 0) iv = 0;
+        else if (strstr(ch, "on") || strcmp(val, "1") == 0) iv = 100;
         if (iv < 0) iv = 0; if (iv > 100) iv = 100;
-        tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
+        tile_pwm_output("TIM2", "CH1", g_comp_pin, 1000, iv);
+        break;
+    case TILE_COMP_ID_SEVENSEG:
+        if (strstr(ch, "hex")) g_sevenseg_value = (unsigned)strtoul(val, NULL, 16);
+        else if (strstr(ch, "number")) g_sevenseg_value = (unsigned)atoi(val);
+        else if (strstr(ch, "brightness")) g_sevenseg_bright = tile_clamp(iv, 0, 7);
+        else if (strstr(ch, "blank")) { g_sevenseg_value = 0; g_sevenseg_bright = 0; }
+        if (strstr(g_comp_model, "MAX")) {
+            tile_spi_transfer(g_comp_bus, 0x09); tile_spi_transfer(g_comp_bus, (uint8_t)(strstr(g_comp_model, "MAX") ? 0xFF : 0));
+            tile_spi_transfer(g_comp_bus, 0x01); tile_spi_transfer(g_comp_bus, (uint8_t)(g_sevenseg_value & 0x0F));
+            tile_spi_transfer(g_comp_bus, 0x02); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 4) & 0x0F));
+            tile_spi_transfer(g_comp_bus, 0x03); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 8) & 0x0F));
+            tile_spi_transfer(g_comp_bus, 0x04); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 12) & 0x0F));
+        } else if (strstr(g_comp_model, "TM")) {
+            int a = addr ? addr : 0x24;
+            tile_i2c_write_reg(g_comp_bus, a, 0x48, 0x01);
+            tile_i2c_write_reg(g_comp_bus, a, 0x68, g_sevenseg_bright ? 0x09 : 0x00);
+            tile_i2c_write_reg(g_comp_bus, a, 0x68, (int)(g_sevenseg_value % 10) | 0x08);
+        }
+        printf("[sevenseg] value=%04u brightness=%d model=%s\n", g_sevenseg_value & 0xFFFF, g_sevenseg_bright, g_comp_model);
         break;
     case TILE_COMP_ID_STEPPER:
         tile_pwm_output("TIM4", "CH1", g_comp_pin, 200, 50);
@@ -2403,8 +2841,19 @@ void tile_component_write_model(int driver_id, const char *model, const char *ch
     case TILE_COMP_ID_OLED:
     case TILE_COMP_ID_LCD_CHAR:
     case TILE_COMP_ID_TFT: {
-        size_t i;
-        for (i = 0; val[i] && i < 32; ++i) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x40, (unsigned char)val[i]);
+        if (strstr(ch, "clear")) {
+            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAE);
+        } else if (strstr(ch, "brightness")) {
+            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0x81);
+            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, tile_clamp(iv, 0, 255));
+        } else if (strstr(ch, "off")) {
+            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAE);
+        } else if (strstr(ch, "on")) {
+            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAF);
+        } else {
+            size_t i;
+            for (i = 0; val[i] && i < 32; ++i) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x40, (unsigned char)val[i]);
+        }
         break;
     }
     case TILE_COMP_ID_EEPROM:
@@ -2418,15 +2867,190 @@ void tile_component_write_model(int driver_id, const char *model, const char *ch
         break;
     case TILE_COMP_ID_SPI_FLASH:
     case TILE_COMP_ID_SDCARD:
-        tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
-        break;
     case TILE_COMP_ID_DAC_ADC:
-        tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        if (driver_id == TILE_COMP_ID_SPI_FLASH && strstr(ch, "erase")) {
+            tile_spi_transfer(g_comp_bus, 0x06);
+            tile_spi_transfer(g_comp_bus, 0x20);
+            tile_spi_transfer(g_comp_bus, (uint8_t)((iv >> 16) & 0xFF));
+            tile_spi_transfer(g_comp_bus, (uint8_t)((iv >> 8) & 0xFF));
+            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        } else if (driver_id == TILE_COMP_ID_SPI_FLASH && strstr(ch, "byte")) {
+            tile_spi_transfer(g_comp_bus, 0x06);
+            tile_spi_transfer(g_comp_bus, 0x02);
+            tile_spi_transfer(g_comp_bus, 0x00); tile_spi_transfer(g_comp_bus, 0x00); tile_spi_transfer(g_comp_bus, 0x00);
+            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        } else {
+            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        }
+        break;
+    case TILE_COMP_ID_PHOTO_LM393:
+        if (strstr(ch, "threshold")) g_lm393_threshold = tile_clamp(iv, 0, 4095);
+        else if (strstr(ch, "calibrate")) g_lm393_threshold = tile_adc_read(g_comp_bus, 0);
+        break;
+    case TILE_COMP_ID_NTC:
+        if (strstr(ch, "threshold")) g_comp_threshold = iv;
+        else if (strstr(ch, "calibrate")) g_comp_threshold = iv;
+        break;
+    case TILE_COMP_ID_IR_OBSTACLE:
+    case TILE_COMP_ID_RAIN:
+    case TILE_COMP_ID_FLAME:
+    case TILE_COMP_ID_SOUND:
+        if (strstr(ch, "threshold")) g_comp_threshold = tile_clamp(iv, 0, 4095);
+        else if (strstr(ch, "calibrate")) g_comp_threshold = tile_adc_read(g_comp_bus, 0) + 200;
+        break;
+    case TILE_COMP_ID_IR_SLOT:
+        if (strstr(ch, "reset") || strstr(ch, "calibrate")) { g_ir_slot_count = 0; g_ir_slot_last_ms = tile_millis(); }
+        break;
+    case TILE_COMP_ID_WATER_FLOW:
+        if (strstr(ch, "reset") || strstr(ch, "calibrate")) { g_water_flow_pulses = 0; g_water_flow_last_ms = tile_millis(); }
+        break;
+    case TILE_COMP_ID_VIBRATION:
+        g_vibration_count = 0;
+        break;
+    case TILE_COMP_ID_PH:
+    case TILE_COMP_ID_TDS:
+    case TILE_COMP_ID_TURBIDITY:
+    case TILE_COMP_ID_LIQUID_LEVEL:
+    case TILE_COMP_ID_SOIL:
+    case TILE_COMP_ID_DISSOLVED_OXYGEN:
+    case TILE_COMP_ID_ORP:
+        if (strstr(ch, "threshold")) g_comp_threshold = iv;
+        else if (strstr(ch, "calibrate")) { int adc = tile_adc_read(g_comp_bus, 0); if (iv >= 2) g_comp_cal_high = adc; else g_comp_cal_low = adc; }
+        break;
+    case TILE_COMP_ID_COLOR:
+        if (strstr(ch, "gain")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x29, 0x0F, tile_clamp(iv, 0, 3));
+        else if (strstr(ch, "calibrate")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x29, 0x00, 0xEB);
+        break;
+    case TILE_COMP_ID_RFID:
+        if (strstr(ch, "led")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x28, 0x02, iv ? 1 : 0);
+        else tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x28, 0x10, iv & 0xFF);
+        break;
+    case TILE_COMP_ID_IMU:
+        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x68, 0x6B, strstr(ch, "calibrate") ? 0x80 : 0x00);
+        break;
+    case TILE_COMP_ID_WEIGHT:
+        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x60, 0x01, strstr(ch, "tare") ? 1 : iv & 0xFF);
+        break;
+    case TILE_COMP_ID_INPUT_HID:
+        g_input_encoder_count = 0;
         break;
     default:
         tile_gpio_write(g_comp_pin, iv ? 1 : 0);
         break;
     }
+}
+
+void tile_component_power(int driver_id, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
+{
+    tile_component_power_model(driver_id, "generic", action, pin, bus, address, duration_ms);
+}
+
+void tile_component_power_model(int driver_id, const char *model, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
+{
+    const char *md = model ? model : g_comp_model;
+    if (pin && pin[0]) g_comp_pin = pin;
+    if (bus && bus[0]) g_comp_bus = bus;
+    g_comp_addr = tile_comp_parse_addr(address);
+    printf("[component] power %s driver=%d action=%d duration=%ums\n", md, driver_id, action, duration_ms);
+    if (action == 0 || action == 1) {
+        g_comp_power_on = 0;
+        switch (driver_id) {
+        case TILE_COMP_ID_OLED:
+        case TILE_COMP_ID_LCD_CHAR:
+        case TILE_COMP_ID_TFT:
+            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x3C, 0x00, 0xAE);
+            break;
+        case TILE_COMP_ID_SPI_FLASH:
+            tile_spi_transfer(g_comp_bus, 0xB9); /* W25Q 深掉电 Deep Power-Down */
+            break;
+        case TILE_COMP_ID_IMU:
+            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x68, 0x6B, 0x40); /* MPU6050 SLEEP */
+            break;
+        case TILE_COMP_ID_LIGHT_I2C:
+            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x23, 0x00, 0x00); /* BH1750 power down */
+            break;
+        case TILE_COMP_ID_TH_I2C:
+        case TILE_COMP_ID_ENV_PRESSURE:
+        case TILE_COMP_ID_CO2_I2C:
+        case TILE_COMP_ID_COLOR:
+        case TILE_COMP_ID_ENV_MULTI:
+            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x76, 0x00, 0x00);
+            break;
+        case TILE_COMP_ID_SEVENSEG:
+            g_sevenseg_value = 0; g_sevenseg_bright = 0;
+            break;
+        case TILE_COMP_ID_MOTOR:
+        case TILE_COMP_ID_SERVO:
+        case TILE_COMP_ID_STEPPER:
+        case TILE_COMP_ID_PWM_LED:
+            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
+            tile_gpio_write(g_comp_pin, 0);
+            break;
+        case TILE_COMP_ID_RELAY:
+        case TILE_COMP_ID_LED:
+        case TILE_COMP_ID_BUZZER:
+            tile_gpio_write(g_comp_pin, 0);
+            break;
+        case TILE_COMP_ID_VIBRATION:
+        case TILE_COMP_ID_TILT:
+        case TILE_COMP_ID_IR_SLOT:
+        case TILE_COMP_ID_WATER_FLOW:
+        case TILE_COMP_ID_PIR:
+        case TILE_COMP_ID_INPUT_HID:
+            tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLDOWN);
+            break;
+        default:
+            if (g_comp_pin && g_comp_pin[0]) tile_gpio_init(g_comp_pin, TILE_GPIO_ANALOG);
+            break;
+        }
+        if (duration_ms > 0) {
+            tile_delay_ms(duration_ms);
+            tile_component_power_model(driver_id, model, 2, pin, bus, address, 0);
+        }
+        return;
+    }
+    /* action == 2: 唤醒并恢复器件工作状态 */
+    tile_component_init_model(driver_id, model, pin, bus, address);
+    g_comp_power_on = 1;
+    switch (driver_id) {
+    case TILE_COMP_ID_OLED:
+    case TILE_COMP_ID_LCD_CHAR:
+    case TILE_COMP_ID_TFT:
+        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x3C, 0x00, 0xAF);
+        break;
+    case TILE_COMP_ID_SPI_FLASH:
+        tile_spi_transfer(g_comp_bus, 0xAB); /* W25Q Release Power-Down */
+        break;
+    case TILE_COMP_ID_IMU:
+        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x68, 0x6B, 0x00);
+        break;
+    case TILE_COMP_ID_LIGHT_I2C:
+        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x23, 0x00, 0x01);
+        break;
+    default:
+        break;
+    }
+}
+
+static volatile int g_tile_wake_flag = 0;
+static void tile_wake_isr(void) { g_tile_wake_flag = 1; }
+
+void tile_mcu_low_power_enter(int mode, int wake_source, int edge, const char *wake_pin, unsigned duration_ms, int restore_clock)
+{
+    static const char *mode_names[] = {"SLEEP", "STOP", "STANDBY", "WFI"};
+    static const char *wake_names[] = {"GPIO_EXTI", "RTC", "UART", "ANY"};
+    const char *edge_name = edge == 1 ? TILE_EDGE_FALLING : (edge == 2 ? TILE_EDGE_BOTH : TILE_EDGE_RISING);
+    printf("[lowpower] mode=%s wake=%s pin=%s duration=%ums restore_clock=%d\n",
+           mode_names[mode >= 0 && mode < 4 ? mode : 1], wake_names[wake_source >= 0 && wake_source < 4 ? wake_source : 3],
+           wake_pin ? wake_pin : "-", duration_ms, restore_clock);
+    if (wake_source == 0 && wake_pin && wake_pin[0]) {
+        tile_exti_attach(wake_pin, edge_name, tile_wake_isr);
+    } else if (wake_source == 2) {
+        tile_trace("serial RX interrupt armed as wake source");
+    }
+    g_tile_wake_flag = 0;
+    if (duration_ms > 0) tile_delay_ms(duration_ms);
+    g_tile_wake_flag = 0;
 }
 
 void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler)

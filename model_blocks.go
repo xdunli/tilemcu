@@ -223,6 +223,9 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("module.on_receive", "module.on_receive", "监听消息（接收回调）", "注册 IRQ 引脚中断，收到数据时执行回调子程序", nil)
 		add("module.on_irq", "module.on_irq", "中断事件回调", "注册模块 IRQ 中断事件回调子程序", nil)
 	}
+	add("module.sleep", "module.sleep", "低功耗睡眠", "进入轻睡眠/省电模式（按型号生成 AT 休眠指令或射频寄存器休眠）", nil)
+	add("module.deep_sleep", "module.deep_sleep", "深度睡眠", "进入深度睡眠/掉电省电模式（可配置时长）", map[string]string{"duration_ms": "60000"})
+	add("module.wake", "module.wake", "唤醒", "从睡眠/深度睡眠唤醒并恢复模组通信", nil)
 	return ops
 }
 
@@ -230,9 +233,9 @@ func moduleInitDef(m ModuleSpec) *BlockDef {
 	base := blockDefIndex["module.init"]
 	def := &BlockDef{
 		Type: "model." + strings.ToLower(m.Slug) + ".init", Name: m.Name + " 初始化",
-		Category: CatPeripheral,
+		Category:    CatPeripheral,
 		Description: fmt.Sprintf("%s 型号专属初始化：%s · %s · %s。%s", m.Name, m.Vendor, m.Chip, m.Interface, ModuleCapabilitySummary(m.Category)),
-		Inputs: clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
+		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: "{prefix}_Init(...);", OpType: "module.init", ModelKind: "module",
 		ModelName: m.Name, ModelVendor: m.Vendor, FamilyID: m.Category, FamilyName: m.CategoryName, FamilyIface: m.Interface,
 		ModelIndex: 1,
@@ -281,7 +284,7 @@ func moduleOpDef(m ModuleSpec, op modelOpSpec) *BlockDef {
 		Type: "model." + strings.ToLower(m.Slug) + "." + op.Key,
 		Name: m.Name + " " + op.Suffix, Category: CatPeripheral,
 		Description: fmt.Sprintf("%s 型号专属积木：%s。%s", m.Name, op.Description, m.Summary),
-		Inputs: clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
+		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: base.CodeTemplate, OpType: op.OpType, ModelKind: "module",
 		ModelName: m.Name, ModelVendor: m.Vendor, FamilyID: m.Category, FamilyName: m.CategoryName, FamilyIface: m.Interface,
 		ModelIndex: 2,
@@ -347,43 +350,83 @@ type compOpSpec struct {
 func componentReadOps(c ComponentSpec) []compOpSpec {
 	switch c.ID {
 	case "dht", "th_i2c":
-		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}}
-	case "ds18b20", "thermocouple", "ir_temp":
-		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}}
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_heat_index", "component.read", "读取体感温度", "heat_index", ""}}
+	case "ds18b20", "thermocouple", "ir_temp", "ntc":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_raw", "component.read", "读取原始 ADC/US", "raw", ""}}
 	case "env_pressure":
-		return []compOpSpec{{"read_pressure", "component.read", "读取气压", "pressure", ""}, {"read_temp", "component.read", "读取温度", "temperature", ""}}
+		return []compOpSpec{{"read_pressure", "component.read", "读取气压", "pressure", ""}, {"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_altitude", "component.read", "读取海拔", "altitude", ""}}
+	case "env_multi":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_pressure", "component.read", "读取气压", "pressure", ""}, {"read_light", "component.read", "读取光照", "light", ""}, {"read_co2", "component.read", "读取 CO2", "co2", ""}, {"read_tvoc", "component.read", "读取 TVOC", "tvoc", ""}, {"read_aqi", "component.read", "读取空气质量", "aqi", ""}}
 	case "co2_i2c":
 		return []compOpSpec{{"read_co2", "component.read", "读取 CO2", "co2", ""}, {"read_tvoc", "component.read", "读取 TVOC", "tvoc", ""}}
 	case "co2_uart":
 		return []compOpSpec{{"read_co2", "component.read", "读取 CO2", "co2", ""}}
 	case "mq_gas":
-		return []compOpSpec{{"read_ppm", "component.read", "读取气体浓度", "ppm", ""}}
+		return []compOpSpec{{"read_ppm", "component.read", "读取气体浓度", "ppm", ""}, {"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_alarm", "component.read", "读取报警状态", "alarm", ""}}
 	case "dust_uart":
-		return []compOpSpec{{"read_pm25", "component.read", "读取 PM2.5", "pm25", ""}, {"read_pm10", "component.read", "读取 PM10", "pm10", ""}}
+		return []compOpSpec{{"read_pm25", "component.read", "读取 PM2.5", "pm25", ""}, {"read_pm10", "component.read", "读取 PM10", "pm10", ""}, {"read_pm1", "component.read", "读取 PM1.0", "pm1", ""}}
 	case "dust_adc":
-		return []compOpSpec{{"read_dust", "component.read", "读取粉尘浓度", "value", ""}}
+		return []compOpSpec{{"read_dust", "component.read", "读取粉尘浓度", "value", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
 	case "light_i2c", "light_adc":
-		return []compOpSpec{{"read_lux", "component.read", "读取光照", "lux", ""}}
+		return []compOpSpec{{"read_lux", "component.read", "读取光照", "lux", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
+	case "photo_lm393":
+		return []compOpSpec{{"read_lux", "component.read", "读取光照强度", "lux", ""}, {"read_light", "component.read", "读取光照百分比", "light", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取 DO 数字输出", "state", ""}, {"read_alarm", "component.read", "读取越限报警", "alarm", ""}}
+	case "ir_obstacle":
+		return []compOpSpec{{"read_state", "component.read", "读取避障状态", "state", ""}, {"read_raw", "component.read", "读取反射强度 ADC", "raw", ""}, {"read_distance", "component.read", "读取接近距离", "distance", ""}, {"read_alarm", "component.read", "读取报警状态", "alarm", ""}}
+	case "ir_slot":
+		return []compOpSpec{{"read_state", "component.read", "读取遮挡状态", "state", ""}, {"read_count", "component.read", "读取脉冲计数", "count", ""}, {"read_rpm", "component.read", "读取转速 RPM", "rpm", ""}, {"read_speed", "component.read", "读取线速度", "speed", ""}}
 	case "pir":
 		return []compOpSpec{{"read_motion", "component.read", "读取人体感应", "motion", ""}}
-	case "ultrasonic", "tof":
-		return []compOpSpec{{"measure_distance", "component.read", "测量距离", "distance", ""}}
+	case "ultrasonic":
+		return []compOpSpec{{"measure_distance", "component.read", "测量距离 cm", "distance", ""}, {"measure_distance_mm", "component.read", "测量距离 mm", "distance_mm", ""}, {"read_pulse", "component.read", "读取回波脉宽 us", "pulse_us", ""}}
+	case "tof":
+		return []compOpSpec{{"measure_distance", "component.read", "测量距离", "distance", ""}, {"read_signal", "component.read", "读取信号强度", "signal", ""}}
 	case "imu":
-		return []compOpSpec{{"read_accel", "component.read", "读取加速度", "accel", ""}, {"read_gyro", "component.read", "读取角速度", "gyro", ""}}
+		return []compOpSpec{{"read_accel", "component.read", "读取三轴加速度", "accel", ""}, {"read_gyro", "component.read", "读取三轴角速度", "gyro", ""}, {"read_accel_x", "component.read", "读取 X 轴加速度", "accel_x", ""}, {"read_accel_y", "component.read", "读取 Y 轴加速度", "accel_y", ""}, {"read_accel_z", "component.read", "读取 Z 轴加速度", "accel_z", ""}, {"read_gyro_x", "component.read", "读取 X 轴角速度", "gyro_x", ""}, {"read_gyro_y", "component.read", "读取 Y 轴角速度", "gyro_y", ""}, {"read_gyro_z", "component.read", "读取 Z 轴角速度", "gyro_z", ""}, {"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_pitch", "component.read", "读取俯仰角 Pitch", "pitch", ""}, {"read_roll", "component.read", "读取横滚角 Roll", "roll", ""}}
 	case "touch":
 		return []compOpSpec{{"read_touch", "component.read", "读取触摸状态", "state", ""}}
 	case "input_hid":
-		return []compOpSpec{{"read_value", "component.read", "读取按键/编码值", "value", ""}}
+		return []compOpSpec{{"read_value", "component.read", "读取按键/编码值", "value", ""}, {"read_encoder_count", "component.read", "读取编码器计数", "encoder_count", ""}, {"read_encoder_dir", "component.read", "读取编码器方向", "encoder_dir", ""}, {"read_button", "component.read", "读取按键状态", "button", ""}}
 	case "ir":
 		return []compOpSpec{{"read_ir", "component.read", "读取红外编码", "code", ""}}
 	case "soil":
-		return []compOpSpec{{"read_humidity", "component.read", "读取土壤/水位", "humidity", ""}}
+		return []compOpSpec{{"read_humidity", "component.read", "读取土壤/水位", "humidity", ""}, {"read_moisture", "component.read", "读取土壤含水量", "moisture", ""}, {"read_temp", "component.read", "读取土壤温度", "temperature", ""}, {"read_ec", "component.read", "读取土壤 EC", "ec", ""}, {"read_ph", "component.read", "读取土壤 pH", "ph", ""}, {"read_npk", "component.read", "读取氮磷钾 NPK", "npk", ""}, {"read_conductivity", "component.read", "读取盐分电导率", "conductivity", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
+	case "ph":
+		return []compOpSpec{{"read_ph", "component.read", "读取 pH 值", "ph", ""}, {"read_voltage", "component.read", "读取电极电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取 pH 报警状态", "state", ""}}
+	case "tds":
+		return []compOpSpec{{"read_tds", "component.read", "读取 TDS ppm", "tds", ""}, {"read_ec", "component.read", "读取电导率 EC", "ec", ""}, {"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_temp", "component.read", "读取补偿温度", "temperature", ""}}
+	case "turbidity":
+		return []compOpSpec{{"read_turbidity", "component.read", "读取浊度百分比", "turbidity", ""}, {"read_ntu", "component.read", "读取 NTU", "ntu", ""}, {"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
+	case "liquid_level":
+		return []compOpSpec{{"read_level", "component.read", "读取液位高度", "level", ""}, {"read_percent", "component.read", "读取液位百分比", "percent", ""}, {"read_state", "component.read", "读取开关状态", "state", ""}, {"read_leak", "component.read", "读取漏水报警", "leak", ""}, {"read_distance", "component.read", "读取超声液位距离", "distance", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
+	case "water_flow":
+		return []compOpSpec{{"read_flow", "component.read", "读取瞬时流量", "flow", ""}, {"read_total", "component.read", "读取累计流量", "total", ""}, {"read_pulses", "component.read", "读取脉冲计数", "pulses", ""}}
+	case "rain":
+		return []compOpSpec{{"read_rain", "component.read", "读取雨量强度", "rain", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取 DO 数字状态", "state", ""}}
+	case "flame":
+		return []compOpSpec{{"read_flame", "component.read", "读取火焰强度", "flame", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取火焰报警", "state", ""}}
+	case "sound":
+		return []compOpSpec{{"read_sound", "component.read", "读取声音强度", "sound", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取声音触发", "state", ""}}
+	case "vibration":
+		return []compOpSpec{{"read_state", "component.read", "读取震动状态", "state", ""}, {"read_count", "component.read", "读取震动次数", "count", ""}}
+	case "tilt":
+		return []compOpSpec{{"read_state", "component.read", "读取倾斜状态", "state", ""}}
+	case "color":
+		return []compOpSpec{{"read_rgb", "component.read", "读取 RGB 颜色", "rgb", ""}, {"read_color_temp", "component.read", "读取色温", "color_temp", ""}, {"read_lux", "component.read", "读取光照", "lux", ""}, {"read_proximity", "component.read", "读取接近距离", "proximity", ""}}
+	case "dissolved_oxygen":
+		return []compOpSpec{{"read_do", "component.read", "读取溶解氧", "do", ""}, {"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_temp", "component.read", "读取温度", "temperature", ""}}
+	case "orp":
+		return []compOpSpec{{"read_orp", "component.read", "读取 ORP mV", "orp", ""}, {"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
 	case "power_i2c":
 		return []compOpSpec{{"read_voltage", "component.read", "读取电压", "voltage", ""}, {"read_current", "component.read", "读取电流", "current", ""}, {"read_power", "component.read", "读取功率", "power", ""}}
 	case "weight":
-		return []compOpSpec{{"read_weight", "component.read", "读取重量", "weight", ""}}
+		return []compOpSpec{{"read_weight", "component.read", "读取重量", "weight", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
 	case "biomed":
 		return []compOpSpec{{"read_hr", "component.read", "读取心率", "heart_rate", ""}, {"read_spo2", "component.read", "读取血氧", "spo2", ""}}
+	case "rfid":
+		return []compOpSpec{{"read_uid", "component.read", "读取卡片 UID", "uid", ""}, {"read_block", "component.read", "读取扇区数据", "block", ""}}
+	case "spi_flash":
+		return []compOpSpec{{"read_id", "component.read", "读取 JEDEC ID", "id", ""}, {"read_status", "component.read", "读取状态寄存器", "status", ""}}
 	}
 	if c.CanRead {
 		return []compOpSpec{{"read_value", "component.read", "读取数值", "value", ""}}
@@ -393,21 +436,53 @@ func componentReadOps(c ComponentSpec) []compOpSpec {
 
 func componentWriteOps(c ComponentSpec) []compOpSpec {
 	switch c.ID {
-	case "relay", "led", "buzzer":
+	case "relay", "led":
 		return []compOpSpec{{"write_switch", "component.write", "控制开关", "on_off", "1"}}
+	case "buzzer":
+		return []compOpSpec{{"write_switch", "component.write", "开关蜂鸣器", "on_off", "1"}, {"write_beep", "component.write", "鸣叫指定毫秒", "beep", "200"}}
 	case "servo":
-		return []compOpSpec{{"write_angle", "component.write", "设置角度", "angle", "90"}}
+		return []compOpSpec{{"write_angle", "component.write", "设置角度", "angle", "90"}, {"write_pulse", "component.write", "设置脉宽 us", "pulse_us", "1500"}, {"write_release", "component.write", "释放舵机力矩", "release", "1"}}
 	case "stepper":
-		return []compOpSpec{{"write_steps", "component.write", "设置步数", "steps", "200"}}
+		return []compOpSpec{{"write_steps", "component.write", "设置步数", "steps", "200"}, {"write_release", "component.write", "释放线圈", "release", "1"}}
 	case "motor":
-		return []compOpSpec{{"write_speed", "component.write", "设置速度", "speed", "50"}}
+		return []compOpSpec{{"write_speed", "component.write", "设置速度", "speed", "50"}, {"write_forward", "component.write", "正转", "forward", "50"}, {"write_reverse", "component.write", "反转", "reverse", "50"}, {"write_brake", "component.write", "刹车", "brake", "1"}, {"write_stop", "component.write", "停止", "stop", "1"}}
 	case "oled", "lcd_char", "tft":
-		return []compOpSpec{{"write_text", "component.write", "显示文本", "text", "Hello TileMCU"}}
+		return []compOpSpec{{"write_text", "component.write", "显示文本", "text", "Hello TileMCU"}, {"write_clear", "component.write", "清屏", "clear", "1"}, {"write_brightness", "component.write", "设置背光亮度", "brightness", "100"}}
+	case "sevenseg":
+		return []compOpSpec{{"write_number", "component.write", "显示数字", "number", "1234"}, {"write_hex", "component.write", "显示十六进制", "hex", "1A2B"}, {"write_brightness", "component.write", "设置亮度", "brightness", "7"}, {"write_blank", "component.write", "消隐 / 关闭", "blank", "1"}}
+	case "pwm_led":
+		return []compOpSpec{{"write_duty", "component.write", "设置占空比", "duty", "50"}, {"write_dimming", "component.write", "渐变调光", "dimming", "50"}, {"write_switch", "component.write", "开关", "on_off", "1"}}
+	case "ph", "tds", "liquid_level", "soil", "turbidity", "dissolved_oxygen", "orp":
+		return []compOpSpec{{"write_calibrate", "component.write", "校准传感器", "calibrate", "1"}, {"write_threshold", "component.write", "设置报警阈值", "threshold", "1"}}
+	case "photo_lm393", "ntc", "ir_obstacle", "rain", "flame", "sound":
+		return []compOpSpec{{"write_calibrate", "component.write", "阈值 / 基准校准", "calibrate", "1"}, {"write_threshold", "component.write", "设置报警阈值", "threshold", "2048"}}
+	case "ir_slot", "vibration", "water_flow":
+		return []compOpSpec{{"write_reset", "component.write", "复位计数", "reset", "1"}, {"write_calibrate", "component.write", "校准阈值 / 系数", "calibrate", "1"}}
+	case "color":
+		return []compOpSpec{{"write_gain", "component.write", "设置增益/积分", "gain", "1"}, {"write_calibrate", "component.write", "白平衡校准", "calibrate", "1"}}
+	case "rfid":
+		return []compOpSpec{{"write_block", "component.write", "写入扇区数据", "block", "0:1"}, {"write_led", "component.write", "控制读卡器指示灯", "led", "1"}}
+	case "spi_flash":
+		return []compOpSpec{{"write_erase", "component.write", "擦除扇区", "erase", "0"}, {"write_byte", "component.write", "写入字节", "byte", "0x55"}}
+	case "imu":
+		return []compOpSpec{{"write_range", "component.write", "配置量程", "range", "2"}, {"write_calibrate", "component.write", "零偏校准", "calibrate", "1"}}
+	case "weight":
+		return []compOpSpec{{"write_tare", "component.write", "去皮归零", "tare", "1"}, {"write_calibrate", "component.write", "砝码校准", "calibrate", "1000"}}
+	case "input_hid":
+		return []compOpSpec{{"write_reset", "component.write", "复位编码器计数", "reset", "1"}}
 	}
 	if c.CanWrite {
 		return []compOpSpec{{"write_value", "component.write", "写入控制", "value", "1"}}
 	}
 	return nil
+}
+
+func componentPowerOps() []compOpSpec {
+	return []compOpSpec{
+		{"power_sleep", "component.sleep", "低功耗睡眠", "", ""},
+		{"power_deep_sleep", "component.deep_sleep", "深度睡眠", "", ""},
+		{"power_wake", "component.wake", "唤醒", "", ""},
+	}
 }
 
 func componentSupportsIRQ(id string) bool {
@@ -427,7 +502,7 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 		Type: "part." + strings.ToLower(c.ID) + "." + modelSlug + "." + op.Key,
 		Name: model + " " + op.Suffix, Category: CatPeripheral,
 		Description: fmt.Sprintf("%s 型号专属积木：%s · %s · %s。%s", model, c.Name, c.Interface, c.Summary, op.Suffix),
-		Inputs: clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
+		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: base.CodeTemplate, OpType: op.OpType, ModelKind: "component", ModelName: model,
 		FamilyID: c.ID, FamilyName: c.Name, FamilyIface: c.Interface, ModelIndex: 2,
 	}
@@ -467,6 +542,13 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 			pd.Default = "数据就绪"
 		}
 		params = append(params, pd)
+	}
+	if op.OpType == "component.sleep" || op.OpType == "component.deep_sleep" || op.OpType == "component.wake" {
+		params = append(params,
+			pinParam("pin", "引脚（与初始化保持一致）", firstNonEmpty(c.DefaultPin, "PA0")),
+			ParamDef{Key: "bus", Label: "总线 / 实例（与初始化保持一致）", Kind: "text", Default: firstNonEmpty(c.DefaultBus, "GPIO"), Placeholder: "I2C1 / SPI1 / USART2 / TIM3 / ADC1 / GPIO"},
+			ParamDef{Key: "address", Label: "I2C 地址 / 通道（无则填 -）", Kind: "text", Default: firstNonEmpty(c.DefaultAddr, "-"), Placeholder: "0x3C / 0x3D / -"},
+		)
 	}
 	def.Params = params
 	return def
@@ -513,6 +595,7 @@ func buildModelBlocks() {
 			if componentSupportsIRQ(c.ID) {
 				specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
 			}
+			specs = append(specs, componentPowerOps()...)
 			if len(specs) == 0 {
 				specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
 			}

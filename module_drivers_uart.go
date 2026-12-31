@@ -53,6 +53,9 @@ func writeNRF24Driver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "    if (sscanf(cmd, \"PWR=%%u\", &v) == 1) { %s_WriteReg(0x06, (uint8_t)(v & 0x0F)); return; }\n", prefix)
 	fmt.Fprintf(b, "    if (sscanf(cmd, \"PW=%%u\", &v) == 1) { %s_g_payload = (uint8_t)(v > 32 ? 32 : v); %s_WriteReg(0x11, %s_g_payload); %s_WriteReg(0x12, %s_g_payload); return; }\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "    %s_SendText(cmd);\n}\n\n", prefix)
+	fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    tile_gpio_write(%s_g_ce, 0);\n    %s_WriteReg(0x00, 0x0C); /* PWR_UP=0, PRIM_RX=0：待机掉电 */\n}\n\n", prefix, prefix, prefix)
+	fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    tile_gpio_write(%s_g_ce, 0);\n    %s_WriteReg(0x00, 0x00); /* 完全掉电 */\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix, prefix)
+	fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_gpio_write(%s_g_ce, 0);\n    %s_WriteReg(0x00, 0x0E);\n    tile_delay_ms(2);\n    %s_RadioSetup();\n}\n\n", prefix, prefix, prefix, prefix)
 }
 
 func writeGNSSDriver(b *strings.Builder, m ModuleSpec, prefix string) {
@@ -71,6 +74,9 @@ func writeGNSSDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static int %s_AtCommand(const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)\n{\n    return tile_at_command(%s_g_uart, cmd, expect ? expect : \"OK\", timeout_ms, resp, resp_len);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix)
+	fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    tile_uart_send(%s_g_uart, \"$PMTK161,0*28\\r\\n\"); /* 进入待机 */\n    tile_delay_ms(20);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"$PMTK225,4,%%u*2F\\r\\n\", duration_ms > 0 ? duration_ms : 60000U);\n    tile_uart_send(%s_g_uart, cmd); /* 定时备份/深度睡眠 */\n    tile_delay_ms(20);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"$PMTK161,1*29\\r\\n\"); /* 退出待机 */\n    tile_uart_send(%s_g_uart, \"$PMTK101*32\\r\\n\");  /* 热启动 */\n    tile_delay_ms(50);\n}\n\n", prefix, prefix, prefix)
 }
 
 func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
@@ -91,6 +97,28 @@ func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static void %s_Command(const char *cmd)\n{\n    if (cmd) %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix)
+	switch m.Category {
+	case "wifi":
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0); /* ESP8266 深度睡眠，到时自动复位唤醒 */\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(50);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RST\", \"ready\", 3000, NULL, 0);\n    }\n    %s_AtCommand(\"AT+CWAKEUP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix, prefix)
+	case "ble":
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(30);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RESET\", \"OK\", 1500, NULL, 0);\n    }\n}\n\n", prefix, prefix, prefix)
+	case "nbiot", "cat1", "gsm":
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+CFUN=0\", \"OK\", 2000, NULL, 0); /* 最小功能 / 睡眠 */\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+QSCLK=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    if (!%s_AtCommand(\"AT+CFUN=4\", \"OK\", 2000, NULL, 0)) {\n        %s_AtCommand(cmd, \"OK\", 2000, NULL, 0); /* 蜂窝模组 PSM/深度睡眠 */\n    }\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(30);\n    %s_AtCommand(\"AT+CFUN=1\", \"OK\", 3000, NULL, 0);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
+	case "lora_uart", "lorawan":
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"AT+WAKE\\r\\n\");\n    tile_delay_ms(20);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
+	default:
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+DEEPSLEEP=%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"AT+WAKE\\r\\n\");\n    tile_delay_ms(20);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
+	}
 
 	switch m.Category {
 	case "wifi", "nbiot", "cat1", "gsm":

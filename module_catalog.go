@@ -56,7 +56,7 @@ func buildModules() []ModuleSpec {
 
 	// ======================= 安信可 Ai-Thinker LoRa（SPI） =======================
 	aiDir := `D:\Ai-Thinker-LoRa-Driver`
-		loraSummary := "Semtech LoRa SPI 收发模块，寄存器级 SPI 配置参数、收发与中断回调"
+	loraSummary := "Semtech LoRa SPI 收发模块，寄存器级 SPI 配置参数、收发与中断回调"
 	add("安信可", "Ai-Thinker", aiDir, "lora", "LoRa", "SPI", "SX1278", "sx127x", "410-525MHz", loraSummary, "SX1278,LoRa 433", "Ra-01", "Ra-02")
 	add("安信可", "Ai-Thinker", aiDir, "lora", "LoRa", "SPI", "SX1276", "sx127x", "803-930MHz", loraSummary, "SX1276,LoRa 868", "Ra-01H")
 	add("安信可", "Ai-Thinker", aiDir, "lora", "LoRa", "SPI", "SX1268", "sx126x", "410-525MHz", "SX1268 LoRa SPI 模块，SPI 命令配置参数、收发与中断回调", "SX1268", "Ra-01S", "Ra-01S-P")

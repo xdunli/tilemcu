@@ -13,6 +13,7 @@
 #include "bsp_hal.h"
 #include "bsp_model_ids.h"
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -210,6 +211,11 @@ void bsp_platform_init(void)
 void bsp_delay_ms(unsigned ms)
 {
     HAL_Delay(ms);
+}
+
+unsigned bsp_millis(void)
+{
+    return HAL_GetTick();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1247,6 +1253,59 @@ static const char *g_comp_pin = "PA0";
 static const char *g_comp_bus = "GPIO";
 static const char *g_comp_model = "";
 static int g_comp_addr = 0;
+static int g_comp_threshold = 2048;
+static int g_comp_cal_low = 0;
+static int g_comp_cal_high = 4095;
+static unsigned g_ir_slot_count = 0;
+static unsigned g_water_flow_pulses = 0;
+static unsigned g_water_flow_last_ms = 0;
+static int g_vibration_count = 0;
+static int g_ir_obstacle_threshold = 1800;
+static int g_lm393_threshold = 2048;
+static unsigned g_sevenseg_value = 0;
+static int g_sevenseg_bright = 7;
+
+static int bsp_ntc_temp_x100(int adc)
+{
+    static const int adc_tbl[13] = {3712, 3465, 3146, 2725, 2270, 2048, 1825, 1423, 1084, 814, 609, 455, 260};
+    static const int temp_tbl[13] = {-2000, -1000, 0, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 10000};
+    int i;
+    if (adc >= adc_tbl[0]) return temp_tbl[0];
+    if (adc <= adc_tbl[12]) return temp_tbl[12];
+    for (i = 0; i < 12; ++i) {
+        if (adc <= adc_tbl[i] && adc >= adc_tbl[i + 1]) {
+            int span = adc_tbl[i] - adc_tbl[i + 1];
+            if (span <= 0) span = 1;
+            return temp_tbl[i] + (temp_tbl[i + 1] - temp_tbl[i]) * (adc_tbl[i] - adc) / span;
+        }
+    }
+    return 2500;
+}
+
+static int bsp_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+static void bsp_sevenseg_scan(unsigned value, int brightness, int common_cathode)
+{
+    static const unsigned char seg_tbl[16] = {0x3F,0x06,0x5B,0x4F,0x66,0x6D,0x7D,0x07,0x7F,0x6F,0x77,0x7C,0x39,0x5E,0x79,0x71};
+    int pos, bit;
+    for (pos = 0; pos < 4; ++pos) {
+        unsigned digit = (value >> (4 * (3 - pos))) & 0x0F;
+        unsigned seg = seg_tbl[digit & 0x0F];
+        for (bit = 0; bit < 4; ++bit) {
+            char pbuf[8];
+            snprintf(pbuf, sizeof(pbuf), "PB%d", 12 + bit);
+            bsp_gpio_write(pbuf, (bit == pos) ? (common_cathode ? 0 : 1) : (common_cathode ? 1 : 0));
+        }
+        for (bit = 0; bit < 8; ++bit) {
+            char pbuf[8];
+            int on = (seg >> bit) & 1;
+            if (brightness <= 0) on = 0;
+            snprintf(pbuf, sizeof(pbuf), "PB%d", bit);
+            bsp_gpio_write(pbuf, common_cathode ? on : !on);
+        }
+        bsp_delay_ms(2);
+    }
+}
 
 static int bsp_comp_parse_addr(const char *address)
 {
@@ -1280,6 +1339,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_IO_EXPAND:
     case BSP_COMP_ID_IMU:
     case BSP_COMP_ID_BIOMED:
+    case BSP_COMP_ID_ENV_MULTI:
+    case BSP_COMP_ID_COLOR:
         bsp_i2c_init(g_comp_bus, 100000, "PB6", "PB7"); break;
     case BSP_COMP_ID_THERMOCOUPLE:
     case BSP_COMP_ID_SPI_FLASH:
@@ -1295,15 +1356,45 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_ENV_ADC:
     case BSP_COMP_ID_POWER_ADC:
     case BSP_COMP_ID_DUST_ADC:
-        bsp_gpio_init(g_comp_pin, BSP_GPIO_ANALOG); break;
+    case BSP_COMP_ID_PHOTO_LM393:
+    case BSP_COMP_ID_NTC:
+    case BSP_COMP_ID_IR_OBSTACLE:
+    case BSP_COMP_ID_PH:
+    case BSP_COMP_ID_TDS:
+    case BSP_COMP_ID_TURBIDITY:
+    case BSP_COMP_ID_LIQUID_LEVEL:
+    case BSP_COMP_ID_RAIN:
+    case BSP_COMP_ID_FLAME:
+    case BSP_COMP_ID_SOUND:
+    case BSP_COMP_ID_VIBRATION:
+    case BSP_COMP_ID_TILT:
+    case BSP_COMP_ID_DISSOLVED_OXYGEN:
+    case BSP_COMP_ID_ORP:
+        if (strstr(g_comp_bus, "UART") || strstr(g_comp_bus, "USART")) {
+            bsp_uart_init(g_comp_bus, 9600, "PA9", "PA10");
+        } else if (strstr(g_comp_bus, "SPI")) {
+            bsp_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin);
+        } else {
+            bsp_gpio_init(g_comp_pin, BSP_GPIO_ANALOG);
+        }
+        break;
     case BSP_COMP_ID_PIR:
     case BSP_COMP_ID_HALL:
     case BSP_COMP_ID_TOUCH:
     case BSP_COMP_ID_INPUT_HID:
     case BSP_COMP_ID_IR:
+    case BSP_COMP_ID_IR_SLOT:
+    case BSP_COMP_ID_WATER_FLOW:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP); break;
+    case BSP_COMP_ID_SEVENSEG: {
+        int bi;
+        for (bi = 0; bi < 8; ++bi) { char pb[8]; snprintf(pb, sizeof(pb), "PB%d", bi); bsp_gpio_init(pb, BSP_GPIO_OUT_PP); bsp_gpio_write(pb, 0); }
+        for (bi = 12; bi < 16; ++bi) { char pb[8]; snprintf(pb, sizeof(pb), "PB%d", bi); bsp_gpio_init(pb, BSP_GPIO_OUT_PP); bsp_gpio_write(pb, 1); }
+        break;
+    }
     case BSP_COMP_ID_RELAY:
     case BSP_COMP_ID_LED:
+    case BSP_COMP_ID_PWM_LED:
     case BSP_COMP_ID_BUZZER:
     case BSP_COMP_ID_MOTOR:
     case BSP_COMP_ID_SERVO:
@@ -1416,6 +1507,126 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         bsp_uart_recv(g_comp_bus, resp, 32);
         return ((int)resp[4] << 8) | resp[5];
     }
+    case BSP_COMP_ID_PHOTO_LM393: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "state")) return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+        if (strstr(ch, "alarm")) return (adc < g_comp_threshold) ? 1 : 0;
+        if (strstr(ch, "lux")) return adc * 100 / 4095;
+        if (strstr(ch, "light")) return 100 - bsp_clamp(adc * 100 / 4095, 0, 100);
+        return adc;
+    }
+    case BSP_COMP_ID_NTC: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        return bsp_ntc_temp_x100(adc);
+    }
+    case BSP_COMP_ID_IR_OBSTACLE: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "distance")) return (4095 - adc) / 40;
+        if (strstr(ch, "alarm")) return (adc < g_ir_obstacle_threshold) ? 1 : 0;
+        return (adc < g_ir_obstacle_threshold) ? 1 : 0;
+    }
+    case BSP_COMP_ID_IR_SLOT:
+        if (strstr(ch, "count")) return (int)g_ir_slot_count;
+        if (strstr(ch, "rpm")) return (int)g_ir_slot_count * 60000 / 20 / 1000;
+        if (strstr(ch, "speed")) return (int)g_ir_slot_count * 3;
+        return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+    case BSP_COMP_ID_ENV_MULTI: {
+        int reg = strstr(ch, "pressure") ? 0xF7 : (strstr(ch, "humidity") ? 0x5D : (strstr(ch, "light") ? 0x4E : (strstr(ch, "co2") ? 0x08 : (strstr(ch, "tvoc") ? 0x0A : 0xFA))));
+        raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : strstr(md, "SGP") ? 0x58 : (strstr(md, "SCD") ? 0x61 : (strstr(md, "BH1750") ? 0x23 : 0x76)), reg);
+        if (strstr(ch, "pressure")) return (raw & 0xFF) * 100 + 90000;
+        if (strstr(ch, "humidity")) return bsp_clamp((raw & 0xFF) * 100 / 255, 0, 100);
+        if (strstr(ch, "light")) return raw & 0xFFFF;
+        if (strstr(ch, "co2")) return (raw & 0xFF) * 20 + 400;
+        if (strstr(ch, "tvoc")) return (raw & 0xFF);
+        if (strstr(ch, "aqi")) return (raw & 0xFF) * 5;
+        return bsp_clamp(((raw & 0xFF) * 80 / 255) - 20, -20, 80) * 100;
+    }
+    case BSP_COMP_ID_PH: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "state")) return (adc > g_comp_threshold) ? 1 : 0;
+        return 700 + (4095 - adc) * 700 / 4095;
+    }
+    case BSP_COMP_ID_TDS: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "ec")) return adc * 2000 / 4095;
+        if (strstr(ch, "temperature")) return 2500;
+        return adc * 1000 / 4095;
+    }
+    case BSP_COMP_ID_TURBIDITY: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "ntu")) return bsp_clamp(3000 - adc * 3000 / 4095, 0, 3000);
+        return bsp_clamp(adc * 100 / 4095, 0, 100);
+    }
+    case BSP_COMP_ID_LIQUID_LEVEL: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "state")) return bsp_gpio_read(g_comp_pin);
+        if (strstr(ch, "leak")) return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+        if (strstr(ch, "distance")) return adc / 40;
+        if (strstr(ch, "percent")) return bsp_clamp(adc * 100 / 4095, 0, 100);
+        return bsp_clamp(adc * 100 / 4095, 0, 100);
+    }
+    case BSP_COMP_ID_RAIN: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "state")) return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+        if (strstr(ch, "raw")) return adc;
+        return bsp_clamp(adc * 100 / 4095, 0, 100);
+    }
+    case BSP_COMP_ID_FLAME: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "state")) return (adc > g_comp_threshold) ? 1 : 0;
+        if (strstr(ch, "raw")) return adc;
+        return adc * 100 / 4095;
+    }
+    case BSP_COMP_ID_SOUND: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "state")) return (adc > g_comp_threshold) ? 1 : 0;
+        if (strstr(ch, "raw")) return adc;
+        return adc * 100 / 4095;
+    }
+    case BSP_COMP_ID_DISSOLVED_OXYGEN: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "temperature")) return 2500;
+        return bsp_clamp(adc * 2000 / 4095, 0, 2000);
+    }
+    case BSP_COMP_ID_ORP: {
+        int adc = bsp_adc_read(g_comp_bus, 0);
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "raw")) return adc;
+        return (adc * 2000 / 4095) - 1000;
+    }
+    case BSP_COMP_ID_VIBRATION:
+    case BSP_COMP_ID_TILT:
+        if (strstr(ch, "count")) return g_vibration_count;
+        return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+    case BSP_COMP_ID_WATER_FLOW:
+        if (strstr(ch, "pulses")) return (int)g_water_flow_pulses;
+        if (strstr(ch, "total")) return (int)g_water_flow_pulses * 1000 / 450;
+        if (strstr(ch, "flow")) {
+            unsigned now = bsp_millis();
+            unsigned dt = now - g_water_flow_last_ms;
+            if (dt > 0) return (int)(g_water_flow_pulses * 60000U / 450U / dt);
+            return 0;
+        }
+        return (int)g_water_flow_pulses;
+    case BSP_COMP_ID_COLOR: {
+        int reg = strstr(ch, "temp") ? 0x06 : (strstr(ch, "lux") ? 0x04 : (strstr(ch, "proximity") ? 0x0C : 0x10));
+        raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x39, reg);
+        if (strstr(ch, "rgb")) return raw & 0xFFFFFF;
+        if (strstr(ch, "proximity")) return raw & 0xFF;
+        if (strstr(ch, "lux")) return (raw & 0xFFFF) * 10;
+        return (raw & 0xFF) * 100;
+    }
     default:
         return bsp_gpio_read(g_comp_pin);
     }
@@ -1436,19 +1647,6 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
         if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) iv = 1;
         if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
         bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
-        break;
-    case BSP_COMP_ID_BUZZER:
-        bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
-        break;
-    case BSP_COMP_ID_SERVO:
-        if (iv < 0) iv = 0;
-        if (iv > 180) iv = 180;
-        bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
-        break;
-    case BSP_COMP_ID_MOTOR:
-        if (iv < 0) iv = 0;
-        if (iv > 100) iv = 100;
-        bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
         break;
     case BSP_COMP_ID_STEPPER:
         bsp_pwm_output("TIM4", "CH1", g_comp_pin, 200, 50);
@@ -1476,8 +1674,80 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
     case BSP_COMP_ID_DAC_ADC:
         (void)bsp_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
         break;
+    case BSP_COMP_ID_SEVENSEG: {
+        int common_cathode = strstr(md, "共阴") || strstr(md, "CC") || strstr(md, "3641AS") || strstr(md, "3461AS");
+        if (strstr(ch, "hex")) {
+            g_sevenseg_value = (unsigned)strtoul(val, NULL, 16) & 0xFFFFU;
+            bsp_sevenseg_scan(g_sevenseg_value, g_sevenseg_bright, common_cathode);
+        } else if (strstr(ch, "brightness")) {
+            g_sevenseg_bright = bsp_clamp(iv, 0, 15);
+            bsp_sevenseg_scan(g_sevenseg_value, g_sevenseg_bright, common_cathode);
+        } else if (strstr(ch, "blank")) {
+            g_sevenseg_bright = 0;
+        } else {
+            g_sevenseg_value = (unsigned)strtoul(val, NULL, 10) & 0xFFFFU;
+            bsp_sevenseg_scan(g_sevenseg_value, g_sevenseg_bright, common_cathode);
+        }
+        break;
+    }
+    case BSP_COMP_ID_PWM_LED:
+        if (strstr(ch, "on_off")) {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, (strcmp(val, "on") == 0 || iv) ? 100 : 0);
+        } else {
+            if (iv < 0) iv = 0;
+            if (iv > 100) iv = 100;
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
+        }
+        break;
+    case BSP_COMP_ID_BUZZER:
+        if (strstr(ch, "beep")) {
+            bsp_gpio_write(g_comp_pin, 1);
+            bsp_delay_ms((unsigned)(iv > 0 ? iv : 100));
+            bsp_gpio_write(g_comp_pin, 0);
+        } else {
+            bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
+        }
+        break;
+    case BSP_COMP_ID_MOTOR:
+        if (strstr(ch, "brake")) {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 100);
+            bsp_pwm_output("TIM3", "CH2", g_comp_pin, 1000, 100);
+        } else if (strstr(ch, "reverse")) {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 0);
+            bsp_pwm_output("TIM3", "CH2", g_comp_pin, 1000, bsp_clamp(iv, 0, 100));
+        } else if (strstr(ch, "stop")) {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 0);
+            bsp_pwm_output("TIM3", "CH2", g_comp_pin, 1000, 0);
+        } else {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, bsp_clamp(iv, 0, 100));
+        }
+        break;
+    case BSP_COMP_ID_SERVO:
+        if (strstr(ch, "release")) {
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
+        } else if (strstr(ch, "pulse_us")) {
+            int us = iv;
+            if (us < 500) us = 500;
+            if (us > 2500) us = 2500;
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (us * 100) / 20000);
+        } else {
+            if (iv < 0) iv = 0;
+            if (iv > 180) iv = 180;
+            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
+        }
+        break;
+    case BSP_COMP_ID_PH:
     default:
-        bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
+        if (strstr(ch, "threshold")) {
+            g_comp_threshold = iv;
+            g_ir_obstacle_threshold = iv;
+            g_lm393_threshold = iv;
+        } else if (strstr(ch, "calibrate")) {
+            g_comp_cal_low = 0;
+            g_comp_cal_high = 4095;
+        } else {
+            bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
+        }
         break;
     }
 }
@@ -1488,4 +1758,121 @@ void bsp_component_on_event_model(int driver_id, const char *model, int event, b
     (void)driver_id;
     (void)model;
     bsp_exti_attach(g_comp_pin, edge, handler);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 元器件低功耗：睡眠 / 深度睡眠 / 唤醒                                      */
+/* ------------------------------------------------------------------------- */
+void bsp_component_power(int driver_id, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
+{
+    bsp_component_power_model(driver_id, "generic", action, pin, bus, address, duration_ms);
+}
+
+void bsp_component_power_model(int driver_id, const char *model, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
+{
+    const char *md = model ? model : g_comp_model;
+    const char *p = (pin && pin[0]) ? pin : g_comp_pin;
+    const char *b = (bus && bus[0]) ? bus : g_comp_bus;
+    int addr = (address && address[0]) ? bsp_comp_parse_addr(address) : g_comp_addr;
+    if (action == 2) {
+        /* 唤醒 */
+        switch (driver_id) {
+        case BSP_COMP_ID_OLED:
+            bsp_i2c_write_reg(b, addr ? addr : 0x3C, 0x00, 0xAF);
+            break;
+        case BSP_COMP_ID_SPI_FLASH:
+            (void)bsp_spi_transfer(b, 0xAB);
+            break;
+        case BSP_COMP_ID_IMU:
+            bsp_i2c_write_reg(b, addr ? addr : 0x68, 0x6B, 0x00);
+            break;
+        case BSP_COMP_ID_LIGHT_I2C:
+            bsp_i2c_write_reg(b, addr ? addr : 0x23, 0x01, 0x10);
+            break;
+        default:
+            if (strstr(md, "PWM") || driver_id == BSP_COMP_ID_PWM_LED) bsp_pwm_output("TIM3", "CH1", p, 1000, 50);
+            else if (driver_id == BSP_COMP_ID_MOTOR) bsp_pwm_output("TIM3", "CH1", p, 1000, 0);
+            else bsp_gpio_write(p, 1);
+            break;
+        }
+        if (duration_ms > 0) bsp_delay_ms(duration_ms);
+        return;
+    }
+    /* 睡眠 / 深度睡眠 */
+    switch (driver_id) {
+    case BSP_COMP_ID_OLED:
+        bsp_i2c_write_reg(b, addr ? addr : 0x3C, 0x00, 0xAE);
+        break;
+    case BSP_COMP_ID_SPI_FLASH:
+        (void)bsp_spi_transfer(b, 0xB9);
+        break;
+    case BSP_COMP_ID_IMU:
+        bsp_i2c_write_reg(b, addr ? addr : 0x68, 0x6B, 0x40);
+        break;
+    case BSP_COMP_ID_LIGHT_I2C:
+        bsp_i2c_write_reg(b, addr ? addr : 0x23, 0x00, 0x01);
+        break;
+    case BSP_COMP_ID_SERVO:
+        bsp_pwm_output("TIM3", "CH1", p, 50, 0);
+        break;
+    case BSP_COMP_ID_MOTOR:
+    case BSP_COMP_ID_PWM_LED:
+        bsp_pwm_output("TIM3", "CH1", p, 1000, 0);
+        break;
+    case BSP_COMP_ID_RELAY:
+    case BSP_COMP_ID_LED:
+    case BSP_COMP_ID_BUZZER:
+    case BSP_COMP_ID_STEPPER:
+        bsp_gpio_write(p, 0);
+        break;
+    default:
+        if (driver_id == BSP_COMP_ID_DHT || driver_id == BSP_COMP_ID_DS18B20) {
+            bsp_gpio_write(p, 1);
+        } else if (strstr(b, "I2C") || strstr(b, "SPI") || strstr(b, "UART") || strstr(b, "USART")) {
+            /* 通信型传感器/模块进入待机：总线空闲即可 */
+        } else {
+            bsp_gpio_init(p, BSP_GPIO_ANALOG);
+        }
+        break;
+    }
+    if (duration_ms > 0) bsp_delay_ms(duration_ms);
+}
+
+/* ------------------------------------------------------------------------- */
+/* MCU 低功耗：SLEEP / STOP / STANDBY / WFI，GPIO/RTC/UART 唤醒              */
+/* ------------------------------------------------------------------------- */
+static void bsp_low_power_exti_handler(void)
+{
+    /* EXTI 唤醒回调：仅用于把 MCU 从 WFI/SLEEP/STOP 中唤醒 */
+}
+
+void bsp_mcu_low_power_enter(int mode, int wake_source, int edge, const char *wake_pin, unsigned duration_ms, int restore_clock)
+{
+    if (wake_source == 0 && wake_pin && wake_pin[0]) {
+        const char *edges = (edge == 1) ? BSP_EDGE_FALLING : BSP_EDGE_RISING;
+        bsp_gpio_init(wake_pin, (edge == 1) ? BSP_GPIO_IN_PULLUP : BSP_GPIO_IN_PULLDOWN);
+        bsp_exti_attach(wake_pin, edges, bsp_low_power_exti_handler);
+    }
+    switch (mode) {
+    case 0:
+        HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
+        break;
+    case 1:
+        HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_STOPENTRY_WFI);
+        if (restore_clock) SystemClock_Config();
+        break;
+    case 2:
+        HAL_PWR_EnterSTANDBYMode();
+        break;
+    default:
+        __WFI();
+        if (restore_clock && mode != 0) SystemClock_Config();
+        break;
+    }
+    if (duration_ms > 0) bsp_delay_ms(duration_ms);
+}
+
+void bsp_mcu_wake(void)
+{
+    /* 在中断中调用即可退出 WFI/SLEEP；STOP 唤醒后主流程会恢复时钟 */
 }

@@ -100,6 +100,8 @@ func writeSX127xDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "        %s_WriteReg(0x01, 0x83);\n    } else {\n        %s_WriteReg(0x01, 0x85);\n    }\n}\n\n", prefix, prefix)
 
 	fmt.Fprintf(b, "static void %s_LoRaSleep(int sleep)\n{\n    %s_WriteReg(0x01, sleep ? 0x07 : 0x81);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_LoRaDeepSleep(int duration_ms)\n{\n    %s_WriteReg(0x01, 0x80); /* SLEEP + LoRa 模式，最低功耗 */\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_LoRaWake(void)\n{\n    %s_WriteReg(0x01, 0x81); /* STANDBY */\n    tile_delay_ms(2);\n}\n\n", prefix, prefix)
 
 	fmt.Fprintf(b, "static void %s_LoRaReadSignal(int *rssi_dbm, int *snr_db)\n{\n", prefix)
 	fmt.Fprintf(b, "    int snr = (int)((int8_t)%s_ReadReg(0x19)) / 4;\n    int raw = (int)%s_ReadReg(0x1A);\n    int val = raw;\n    if (raw < 128) val = -164 + raw; else val = raw - 128;\n", prefix, prefix)
@@ -170,6 +172,8 @@ func writeSX126xDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "    if (timeout_ms > 0) {\n        uint32_t ticks = ((uint32_t)timeout_ms * 64UL) / 15UL;\n        uint8_t rx[3] = {(uint8_t)(ticks >> 16), (uint8_t)(ticks >> 8), (uint8_t)ticks};\n        %s_SpiCmd(0x82, rx, 3);\n    } else {\n        uint8_t rx[3] = {0xFF, 0xFF, 0xFF};\n        %s_SpiCmd(0x82, rx, 3);\n    }\n}\n\n", prefix, prefix)
 
 	fmt.Fprintf(b, "static void %s_LoRaSleep(int sleep)\n{\n    uint8_t p = sleep ? 0x04 : 0x01;\n    %s_SpiCmd(0x84, &p, 1);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_LoRaDeepSleep(int duration_ms)\n{\n    uint8_t p = 0x00; /* 冷睡眠 */\n    %s_SpiCmd(0x84, &p, 1);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_LoRaWake(void)\n{\n    uint8_t standby = 0x01;\n    uint8_t lora = 0x01;\n    uint8_t clr[2] = {0xFF, 0xFF};\n    %s_SpiCmd(0x80, &standby, 1);\n    %s_SpiCmd(0x8A, &lora, 1);\n    %s_SpiCmd(0x02, clr, 2);\n    tile_delay_ms(2);\n}\n\n", prefix, prefix, prefix, prefix)
 
 	fmt.Fprintf(b, "static void %s_LoRaReadSignal(int *rssi_dbm, int *snr_db)\n{\n    uint8_t status[3] = {0, 0, 0};\n    %s_SpiCmdRead(0x14, status, 3);\n", prefix, prefix)
 	fmt.Fprintf(b, "    %s_g_rssi = -((int)status[0] / 2);\n    %s_g_snr = (int)((int8_t)status[1]) / 4;\n    if (rssi_dbm) *rssi_dbm = %s_g_rssi;\n    if (snr_db) *snr_db = %s_g_snr;\n}\n\n", prefix, prefix, prefix, prefix)

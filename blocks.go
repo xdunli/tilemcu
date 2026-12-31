@@ -343,6 +343,22 @@ func buildBlockDefs() []*BlockDef {
 			moduleParam("all"),
 			{Key: "command", Label: "指令内容", Kind: "text", Default: "AT"},
 		}})
+	add(&BlockDef{Type: "module.sleep", Name: "无线模组低功耗睡眠", Category: "无线模块",
+		Description: "让无线模组进入轻睡眠 / 调制解调器睡眠（WiFi、蓝牙、NB-IoT、Cat.1、GSM、LoRa、LoRaWAN、RF433、UWB、2.4G 均按型号生成对应休眠指令或寄存器操作），主循环继续运行。",
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{
+			moduleParam("all"),
+		}})
+	add(&BlockDef{Type: "module.deep_sleep", Name: "无线模组深度睡眠", Category: "无线模块",
+		Description: "让无线模组进入深度睡眠 / 省电模式（ESP8266 AT+GSLP、NB-IoT PSM/eDRX、蜂窝 CFUN=4、LoRa SLEEP、SX127x 休眠等），可按毫秒设置定时唤醒时长，主流程继续执行。",
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{
+			moduleParam("all"),
+			{Key: "duration_ms", Label: "深度睡眠时长 (ms，0=不限)", Kind: "number", Default: "60000"},
+		}})
+	add(&BlockDef{Type: "module.wake", Name: "无线模组唤醒", Category: "无线模块",
+		Description: "从睡眠 / 深度睡眠唤醒无线模组（发送唤醒 AT 指令、拉高使能、退出掉电模式或重新初始化射频），主流程继续执行。",
+		Inputs:      ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{
+			moduleParam("all"),
+		}})
 	add(&BlockDef{Type: "uwb.range", Name: "UWB 测距", Category: "无线模块", Description: "触发一次 UWB 测距并把距离（毫米）保存到变量。",
 		Inputs: ioIn, Outputs: ioOut, ModuleOnly: "uwb", Params: []ParamDef{
 			moduleParam("uwb"),
@@ -495,7 +511,7 @@ func buildBlockDefs() []*BlockDef {
 			Help: "下拉选择具体元器件；下方会列出该器件全部兼容型号，同驱动代码的不同型号完整列出不省略"}
 	}
 	add(&BlockDef{Type: "component.init", Name: "元器件初始化", Category: CatPeripheral,
-		Description: "初始化传感器 / 显示 / 执行器 / 存储 / 透传模组。覆盖 45+ 类常用器件与 AT 模组；每个器件在左侧面板、属性面板和提示中完整列出全部兼容型号。",
+		Description: "初始化传感器 / 显示 / 执行器 / 存储 / 透传模组。覆盖 70+ 类常用器件与 AT 模组；每个器件在左侧面板、属性面板和提示中完整列出全部兼容型号。",
 		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
 			componentParam(),
 			pinParam("pin", "引脚（单总线/GPIO/片选等）", "PA0"),
@@ -521,6 +537,33 @@ func buildBlockDefs() []*BlockDef {
 		Inputs:      ioIn, Outputs: []PortDef{{"out", "后续"}, {"isr", "事件触发时"}}, Params: []ParamDef{
 			componentParam(),
 			{Key: "event", Label: "触发事件", Kind: "select", Default: "数据就绪", Options: []string{"数据就绪", "阈值越界", "按键/触发", "上升沿", "下降沿", "低电平", "高电平", "任意事件"}},
+		}})
+	add(&BlockDef{Type: "component.sleep", Name: "元器件低功耗睡眠", Category: CatPeripheral,
+		Description: "让元器件进入低功耗睡眠 / 省电模式（I2C/SPI 寄存器休眠、显示关闭、PWM 关闭、模拟引脚高阻等），并可按毫秒设置保持时间。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+			{Key: "duration_ms", Label: "睡眠时长 (ms，0=保持到唤醒)", Kind: "number", Default: "1000"},
+		}})
+	add(&BlockDef{Type: "component.deep_sleep", Name: "元器件深度睡眠", Category: CatPeripheral,
+		Description: "让元器件进入深度睡眠 / 掉电模式（如 W25Q 深掉电 0xB9、OLED 关屏 0xAE、MPU6050 SLEEP、传感器 power-down），可按毫秒设置定时唤醒。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+			{Key: "duration_ms", Label: "深度睡眠时长 (ms，0=保持到唤醒)", Kind: "number", Default: "60000"},
+		}})
+	add(&BlockDef{Type: "component.wake", Name: "元器件唤醒", Category: CatPeripheral,
+		Description: "把元器件从睡眠 / 深度睡眠唤醒并恢复原来的配置（W25Q 释放掉电 0xAB、OLED 开屏 0xAF、MPU6050 唤醒、恢复 PWM / ADC / I2C 等）。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			componentParam(),
+		}})
+	add(&BlockDef{Type: "power.lowpower", Name: "MCU 低功耗睡眠 / 唤醒", Category: CatPeripheral,
+		Description: "配置唤醒源并让 MCU 进入低功耗：浅睡眠 SLEEP（任意中断）、深睡眠 STOP（保留 RAM，EXTI/RTC 唤醒）、待机 STANDBY（最低功耗，复位唤醒）或仅 WFI；支持 GPIO 外部中断、RTC 定时、串口中断与任意中断唤醒，唤醒后可恢复系统时钟。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "mode", Label: "低功耗模式", Kind: "select", Default: "深睡眠 STOP（保留 RAM）", Options: []string{"浅睡眠 SLEEP（任意中断）", "深睡眠 STOP（保留 RAM）", "待机 STANDBY（最低功耗）", "仅 WFI 等待中断"}},
+			{Key: "wake_source", Label: "唤醒源", Kind: "select", Default: "GPIO 外部中断", Options: []string{"GPIO 外部中断", "RTC 定时唤醒", "串口中断唤醒", "任意中断"}},
+			pinParam("wake_pin", "唤醒 GPIO 引脚", "PA0"),
+			{Key: "wake_edge", Label: "GPIO 触发边沿", Kind: "select", Default: "上升沿", Options: []string{"上升沿", "下降沿", "双边沿"}},
+			{Key: "duration_ms", Label: "定时睡眠时长 (ms，0=不自动唤醒)", Kind: "number", Default: "5000"},
+			{Key: "restore_clock", Label: "STOP 唤醒后恢复时钟", Kind: "select", Default: "是", Options: []string{"是", "否"}},
 		}})
 
 	// ---- 自定义代码 ----
@@ -622,9 +665,9 @@ func BlockLabel(b *Block, p *Project) string {
 		}
 	}
 	switch b.Type {
-	case "module.init", "module.send", "module.recv", "module.command", "uwb.range":
+	case "module.init", "module.send", "module.recv", "module.command", "module.sleep", "module.deep_sleep", "module.wake", "uwb.range":
 		if m := ModuleByName(b.Params["module"]); m != nil {
-			action := map[string]string{"module.init": "初始化", "module.send": "发送", "module.recv": "接收", "module.command": "指令", "uwb.range": "测距"}[b.Type]
+			action := map[string]string{"module.init": "初始化", "module.send": "发送", "module.recv": "接收", "module.command": "指令", "module.sleep": "低功耗睡眠", "module.deep_sleep": "深度睡眠", "module.wake": "唤醒", "uwb.range": "测距"}[b.Type]
 			return m.Name + " " + action
 		}
 	case "lora.config":
@@ -672,7 +715,7 @@ func BlockLabel(b *Block, p *Project) string {
 		return "OLED 清屏"
 	case "oled.show":
 		return "OLED 显示 " + truncateText(b.Params["text"], 14)
-	case "component.init", "component.read", "component.write", "component.on_irq":
+	case "component.init", "component.read", "component.write", "component.on_irq", "component.sleep", "component.deep_sleep", "component.wake":
 		if c := ComponentByID(b.Params["component"]); c != nil {
 			switch b.Type {
 			case "component.init":
@@ -683,8 +726,16 @@ func BlockLabel(b *Block, p *Project) string {
 				return c.Name + " 写 " + truncateText(b.Params["value"], 12)
 			case "component.on_irq":
 				return c.Name + " 中断·" + b.Params["event"]
+			case "component.sleep":
+				return c.Name + " 低功耗睡眠"
+			case "component.deep_sleep":
+				return c.Name + " 深度睡眠"
+			case "component.wake":
+				return c.Name + " 唤醒"
 			}
 		}
+	case "power.lowpower":
+		return b.Params["mode"] + " · " + b.Params["wake_source"]
 	case "call.routine":
 		if p != nil {
 			if r := p.RoutineByID(b.Params["routine"]); r != nil {
@@ -846,6 +897,15 @@ func BlockSummary(b *Block, p *Project) string {
 		return "注册收到消息回调子程序"
 	case "module.on_irq":
 		return "事件：" + b.Params["event"]
+	case "module.sleep":
+		return "轻睡眠 / 省电模式，可按型号生成休眠 AT 指令或寄存器操作"
+	case "module.deep_sleep":
+		if strings.TrimSpace(b.Params["duration_ms"]) != "" && b.Params["duration_ms"] != "0" {
+			return "深度睡眠 " + b.Params["duration_ms"] + "ms 后唤醒"
+		}
+		return "深度睡眠，保持到调用唤醒"
+	case "module.wake":
+		return "退出睡眠并恢复模组通信"
 	case "uart.rx_isr":
 		return b.Params["mode"] + " · 回调读取 data/len"
 	case "at.command":
@@ -873,6 +933,14 @@ func BlockSummary(b *Block, p *Project) string {
 		return b.Params["channel"] + " ← " + truncateText(b.Params["value"], 18)
 	case "component.on_irq":
 		return "事件：" + b.Params["event"]
+	case "component.sleep":
+		return "低功耗睡眠 " + b.Params["duration_ms"] + "ms"
+	case "component.deep_sleep":
+		return "深度睡眠 " + b.Params["duration_ms"] + "ms"
+	case "component.wake":
+		return "退出睡眠并恢复器件配置"
+	case "power.lowpower":
+		return b.Params["mode"] + " · " + b.Params["wake_source"] + " · " + b.Params["wake_pin"] + " · " + b.Params["duration_ms"] + "ms"
 	case "code.custom", "code.raw":
 		line := strings.TrimSpace(strings.Split(b.Params["code"], "\n")[0])
 		if line == "" {
