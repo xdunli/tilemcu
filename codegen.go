@@ -74,6 +74,9 @@ type genCtx struct {
 	macroMap         map[string]string
 	globalCode       []string
 	definedElsewhere map[string]bool
+	arrays           map[string][]string
+	arrayOrder       []string
+	usesOLED         bool
 }
 
 func GenerateProject(p *Project) *GeneratedProject {
@@ -84,6 +87,7 @@ func GenerateProject(p *Project) *GeneratedProject {
 		proj:             proj,
 		warnSet:          map[string]bool{},
 		varSet:           map[string]bool{},
+		arrays:           map[string][]string{},
 		bufferSet:        map[string]bool{},
 		usedModules:      map[string]bool{},
 		funcEmitted:      map[string]bool{},
@@ -116,6 +120,9 @@ func GenerateProject(p *Project) *GeneratedProject {
 		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
 	)
+	if g.usesOLED {
+		files = append(files, oledGeneratedFiles(proj)...)
+	}
 	// Driver headers for every module used by any block.
 	for _, m := range ListModules() {
 		if g.usedModules[m.Name] {
@@ -248,6 +255,14 @@ func (g *genCtx) collect() {
 		for _, rawBlock := range r.Blocks {
 			b := expandModelBlock(rawBlock)
 			switch b.Type {
+			case "var.array":
+				name := cVarName(b.Params["name"])
+				if vals, ok := parseCArrayValues(b.Params["values"]); ok {
+					if _, exists := g.arrays[name]; !exists {
+						g.arrayOrder = append(g.arrayOrder, name)
+					}
+					g.arrays[name] = vals
+				}
 			case "flow.set", "flow.add", "bit.op", "math.op":
 				if strings.TrimSpace(b.Params["variable"]) != "" {
 					g.addVar(b.Params["variable"])
@@ -284,6 +299,12 @@ func (g *genCtx) collect() {
 				if code := trimStatementCode(b.Params["code"]); strings.TrimSpace(code) != "" {
 					g.globalCode = append(g.globalCode, code)
 				}
+			}
+			if b.Type == "oled.init" || b.Type == "oled.clear" || b.Type == "oled.show" {
+				g.usesOLED = true
+			}
+			if strings.HasPrefix(b.Type, "component.") && ComponentIDFromChoice(b.Params["component"]) == "oled" {
+				g.usesOLED = true
 			}
 			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
@@ -554,7 +575,9 @@ func cExpr(v string) string {
 }
 
 func cStringLit(s string) string {
-	return strconv.QuoteToASCII(s)
+	// 保留中文等可打印 UTF-8 字符，生成源码可直接阅读与编辑；
+	// 编译器和生成的 OLED 字库驱动都按 UTF-8 处理中文字符串。
+	return strconv.Quote(s)
 }
 
 func cIntValue(s string, def int) int {
@@ -690,6 +713,36 @@ func (g *genCtx) nextBlock(r *Routine, from, port string) string {
 	return edges[0].To
 }
 
+func (g *genCtx) emitOLEDShow(b *Block, pad string) string {
+	text := strings.TrimSpace(b.Params["text"])
+	mode := strings.TrimSpace(b.Params["mode"])
+	line := cIntValue(b.Params["line"], 1)
+	if line < 1 {
+		line = 1
+	}
+	col := cIntValue(b.Params["col"], 0)
+	if col < 0 {
+		col = 0
+	}
+	fontH := oledFontHeight(b.Params["font"])
+	colPad := ""
+	if col > 0 {
+		colPad = fmt.Sprintf("/* col=%d */ ", col)
+	}
+	if mode == "动态文本" {
+		if len(text) >= 2 && ((text[0] == '"' && text[len(text)-1] == '"') || (text[0] == '\'' && text[len(text)-1] == '\'')) {
+			lit, _ := oledLiteralText(text)
+			return fmt.Sprintf("%s%soled_show_text(%d, %s, %d);\n", pad, colPad, line, cStringLit(lit), fontH)
+		}
+		return fmt.Sprintf("%s%soled_show_text(%d, (const char *)(%s), %d);\n", pad, colPad, line, cExpr(text), fontH)
+	}
+	if oledValueIsExpression(text, mode) {
+		return fmt.Sprintf("%s%soled_show_number(%d, (int)(%s));\n", pad, colPad, line, cExpr(text))
+	}
+	lit, _ := oledLiteralText(text)
+	return fmt.Sprintf("%s%soled_show_text(%d, %s, %d);\n", pad, colPad, line, cStringLit(lit), fontH)
+}
+
 func (g *genCtx) emitFromEdge(r *Routine, from, port string, indent int, path map[string]bool) string {
 	target := g.nextBlock(r, from, port)
 	if target == "" {
@@ -814,6 +867,13 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			ms = 0
 		}
 		out.WriteString(fmt.Sprintf("%stile_delay_ms(%dU);\n", pad, ms))
+	case "var.array":
+		name := cVarName(b.Params["name"])
+		if vals, ok := parseCArrayValues(b.Params["values"]); ok {
+			out.WriteString(fmt.Sprintf("%s/* 数组变量 %s[%d] = {%s} */\n", pad, name, len(vals), strings.Join(vals, ", ")))
+		} else {
+			out.WriteString(fmt.Sprintf("%s/* 数组变量 %s：无效初值列表 */\n", pad, name))
+		}
 	case "flow.set":
 		v := g.addVar(b.Params["variable"])
 		out.WriteString(pad + v + " = " + cExpr(b.Params["value"]) + ";\n")
@@ -1156,9 +1216,51 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			out.WriteString(fmt.Sprintf("%stile_at_on_urc(%s, %s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["keyword"]), isrName))
 		}
 		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
+	case "oled.init":
+		iface := strings.TrimSpace(b.Params["interface"])
+		if iface == "" {
+			iface = "I2C"
+		}
+		bus := strings.TrimSpace(b.Params["bus"])
+		if bus == "" {
+			if strings.EqualFold(iface, "SPI") {
+				bus = "SPI1"
+			} else {
+				bus = "I2C1"
+			}
+		}
+		addr := strings.TrimSpace(b.Params["address"])
+		if addr == "" {
+			addr = "0x3C"
+		}
+		width := cIntValue(b.Params["width"], 128)
+		height := cIntValue(b.Params["height"], 64)
+		driver := firstNonEmpty(b.Params["driver"], "SSD1306")
+		out.WriteString(fmt.Sprintf("%soled_init(%s, %s, %s, %d, %d, %s);\n", pad,
+			cStringLit(iface), cStringLit(bus), cStringLit(addr), width, height, cStringLit(driver)))
+	case "oled.clear":
+		out.WriteString(pad + "oled_clear();\n" + pad + "oled_flush();\n")
+	case "oled.show":
+		out.WriteString(g.emitOLEDShow(b, pad))
 	case "component.init":
 		cid := ComponentIDFromChoice(b.Params["component"])
-		if c := ComponentByID(cid); c != nil {
+		if cid == "oled" {
+			bus := strings.TrimSpace(b.Params["bus"])
+			iface := "I2C"
+			if strings.Contains(strings.ToUpper(bus), "SPI") {
+				iface = "SPI"
+			}
+			if bus == "" {
+				bus = "I2C1"
+			}
+			addr := strings.TrimSpace(b.Params["address"])
+			if addr == "" || addr == "-" {
+				addr = "0x3C"
+			}
+			driver := firstNonEmpty(b.Params["model"], "SSD1306")
+			out.WriteString(fmt.Sprintf("%soled_init(%s, %s, %s, 128, 64, %s);\n", pad,
+				cStringLit(iface), cStringLit(bus), cStringLit(addr), cStringLit(driver)))
+		} else if c := ComponentByID(cid); c != nil {
 			if model := strings.TrimSpace(b.Params["model"]); model != "" {
 				out.WriteString(fmt.Sprintf("%stile_component_init_model(%d, %s, %s, %s, %s); /* %s %s · %s */\n", pad,
 					componentDriverID(c.ID), cStringLit(model), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, model))
@@ -1180,6 +1282,27 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "component.write":
 		cid := ComponentIDFromChoice(b.Params["component"])
+		if cid == "oled" {
+			line := 1
+			text := strings.TrimSpace(b.Params["value"])
+			ch := strings.TrimSpace(b.Params["channel"])
+			if strings.HasPrefix(ch, "line:") {
+				if n := cIntValue(strings.TrimPrefix(ch, "line:"), 1); n > 0 {
+					line = n
+				}
+			}
+			fontH := 16
+			if strings.Contains(ch, "8x8") {
+				fontH = 8
+			}
+			if oledValueIsExpression(text, "自动") {
+				out.WriteString(fmt.Sprintf("%soled_show_number(%d, (int)(%s));\n", pad, line, cExpr(text)))
+			} else {
+				lit, _ := oledLiteralText(text)
+				out.WriteString(fmt.Sprintf("%soled_show_text(%d, %s, %d);\n", pad, line, cStringLit(lit), fontH))
+			}
+			break
+		}
 		if model := strings.TrimSpace(b.Params["model"]); model != "" {
 			out.WriteString(fmt.Sprintf("%stile_component_write_model(%d, %s, %s, %s);\n", pad, componentDriverID(cid), cStringLit(model), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
 		} else {
@@ -1473,7 +1596,11 @@ func (g *genCtx) generate() string {
 	mainSrc.WriteString("#include \"tile_hal.h\"\n")
 	mainSrc.WriteString("#include \"board_pins.h\"\n")
 	mainSrc.WriteString("#include \"tile_app_config.h\"\n")
-	mainSrc.WriteString("#include \"blocks.h\"\n\n")
+	mainSrc.WriteString("#include \"blocks.h\"\n")
+	if g.usesOLED {
+		mainSrc.WriteString("#include \"oled.h\"\n")
+	}
+	mainSrc.WriteString("\n")
 	mainSrc.WriteString("/* ===== 用户业务代码（文件作用域，可在软件「业务代码」页编辑） ===== */\n")
 	if strings.TrimSpace(g.proj.BusinessCode) == "" {
 		mainSrc.WriteString("/* 暂无业务代码 */\n")
@@ -1512,6 +1639,9 @@ func (g *genCtx) blocksHeader() string {
 	b.WriteString("#include <string.h>\n")
 	b.WriteString("#include \"tile_hal.h\"\n")
 	b.WriteString("#include \"tile_app_config.h\"\n")
+	if g.usesOLED {
+		b.WriteString("#include \"oled.h\"\n")
+	}
 	for _, m := range ListModules() {
 		if g.usedModules[m.Name] {
 			b.WriteString("#include \"" + ModuleHeaderFile(m) + "\"\n")
@@ -1523,6 +1653,14 @@ func (g *genCtx) blocksHeader() string {
 	} else {
 		for _, v := range g.vars {
 			b.WriteString("extern int " + v + ";\n")
+		}
+	}
+	b.WriteString("\n/* 数组变量 */\n")
+	if len(g.arrayOrder) == 0 {
+		b.WriteString("/* （无） */\n")
+	} else {
+		for _, name := range g.arrayOrder {
+			b.WriteString("extern int " + name + "[];\n")
 		}
 	}
 	b.WriteString("\n/* 文本缓冲区 */\n")
@@ -1569,6 +1707,18 @@ func (g *genCtx) blocksSource() string {
 			} else {
 				b.WriteString("int " + v + " = 0;\n")
 			}
+		}
+	}
+	b.WriteString("\n/* 数组变量定义 */\n")
+	if len(g.arrayOrder) == 0 {
+		b.WriteString("/* （无数组变量） */\n")
+	} else {
+		for _, name := range g.arrayOrder {
+			vals := g.arrays[name]
+			if len(vals) == 0 {
+				vals = []string{"0"}
+			}
+			b.WriteString("int " + name + "[] = {" + strings.Join(vals, ", ") + "};\n")
 		}
 	}
 	b.WriteString("\n/* 文本缓冲区定义 */\n")

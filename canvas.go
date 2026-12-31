@@ -790,7 +790,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		p.Icon(remixIcon("layout-grid-line"), ui.Rect{X: cx - 17, Y: cy - 66, W: 34, H: 34}, alphaColor(pal.Accent, 0.85))
 		p.Text(cx-30, cy-22, "空画布", 20, pal.Text)
 		p.Text(cx-146, cy+12, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
-		p.Text(cx-170, cy+40, "或点击顶部「AI 版图」，用一句中文描述生成完整流程", 12.5, pal.Text2)
+		p.Text(cx-180, cy+40, "或点击编辑器右下角的 AI 图标，用对话逐步确认并生成工程", 12.5, pal.Text2)
 		p.Text(cx-158, cy+68, "导入杂乱工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
 		p.Text(cx-190, cy+96, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移 · 选中积木按空格旋转 90°", 11, pal.Text3)
 	}

@@ -25,6 +25,14 @@ type Project struct {
 	// ExportDir remembers the last export folder so the header "导出工程"
 	// button can update that folder in one click.
 	ExportDir string `json:"exportDir,omitempty"`
+	// AIChat is the persisted conversational AI transcript (follows the project).
+	AIChat []AIChatMessage `json:"aiChat,omitempty"`
+	// AIChatFlow persists the multi-turn assistant state machine so reopening
+	// the project resumes the pending questions/cards where the user left off.
+	AIChatFlow *AIChatFlow `json:"aiChatFlow,omitempty"`
+	// History stores traceable operation nodes, rollback pointer and forward
+	// branch snapshots for the in-project timeline.
+	History *ProjectTimeline `json:"history,omitempty"`
 }
 
 // Routine is one function-level canvas: the main program or a subroutine.
@@ -85,6 +93,7 @@ func NewProject(name, chip string) *Project {
 		BusinessCode: "/* 在这里编写文件作用域的业务代码（全局变量、辅助函数等）。 */\n",
 		Settings:     DefaultProjectSettings(chip),
 	}
+	EnsureProjectHistory(p)
 	return p
 }
 
@@ -602,6 +611,11 @@ func (p *Project) HistoryJSON() string {
 	shallow.ImportedBin = nil
 	shallow.ImportedEncoding = nil
 	shallow.ExtraSources = nil
+	// Undo snapshots cover editable content only; chat and the operation
+	// timeline live for the whole project and are preserved separately.
+	shallow.History = nil
+	shallow.AIChat = nil
+	shallow.AIChatFlow = nil
 	raw, _ := json.Marshal(&shallow)
 	return string(raw)
 }

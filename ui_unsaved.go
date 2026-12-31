@@ -25,6 +25,7 @@ func projectDigest(p *Project) string {
 }
 
 func (a *App) markProjectSaved() {
+	SyncProjectHistory(a.proj)
 	a.savedDigest = projectDigest(a.proj)
 	a.projectDirty = false
 	a.autoSaveNotice = ""

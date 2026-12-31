@@ -714,6 +714,82 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 						ui.Text(c, "• 每次导出只输出当前目标对应的文件；在「导出设置」切换目标再次导出时，会自动清理上一次目标留在导出目录里的旧构建文件。").FontSize(10.8).TextColor(p.Text2).Wrap()
 						ui.Text(c, "• 同时导出 blocks_schema.json（全部积木定义）与 Core/Inc/tile_app_config.h（宏与头文件去重结果）。").FontSize(10.8).TextColor(p.Text2).Wrap()
 					})
+
+					// Operation history timeline: every manual edit and AI operation has a node.
+					SyncProjectHistory(a.proj)
+					branch := HistoryBranchNodes(a.proj)
+					curID := ""
+					if a.proj.History != nil {
+						curID = a.proj.History.Current
+					}
+					curIdx := -1
+					for i, n := range branch {
+						if n.ID == curID {
+							curIdx = i
+							break
+						}
+					}
+					ui.Column(c).FillWidth().Gap(7).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, remixIcon("history-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
+							ui.Text(c, "操作历史 · 可溯源回退 / 前进").FontSize(12).Bold().TextColor(p.Text).Grow(1).SingleLine()
+							if HistoryCanForward(a.proj) {
+								badge(c, p, "可前进", p.Accent, p.AccentSoft)
+							} else {
+								badge(c, p, "最新", p.Success, p.SuccessSoft)
+							}
+							fwd := iconButtonSmall(c, "arrow-right-line", "前进一步", "沿历史前进到较新的节点")
+							if fwd.Clicked() {
+								a.historyForward()
+							}
+						})
+						ui.Text(c, "人工编辑和 AI 操作都会留下节点，随 .tilemcu 工程文件保存。回退后如果没有新修改，可以再前进回最新；如果回退后又编辑或让 AI 改工程，会丢弃旧的前进分支并生成新节点。").FontSize(10.2).TextColor(p.Text3).Wrap()
+						if len(branch) == 0 {
+							ui.Text(c, "暂无历史节点").FontSize(10.8).TextColor(p.Text4).SingleLine()
+						}
+						for idx, node := range branch {
+							n := node
+							isCur := n.ID == curID
+							isFuture := curIdx >= 0 && idx > curIdx
+							row := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(6, 8).Radius(8).Background(p.Surface).Border(1, p.Border)
+							if isCur {
+								row = row.Border(1, p.Accent).Background(p.AccentSoft)
+							} else if isFuture {
+								row = row.Border(1, alphaColor(p.Accent, 0.35))
+							}
+							row.Children(func() {
+								ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(10).TextColor(p.Text3).Width(20).SingleLine()
+								ui.Column(c).Grow(1).Gap(2).Children(func() {
+									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+										badge(c, p, historyKindLabel(n.Kind), p.Text2, p.Surface3)
+										ui.Text(c, n.Label).FontSize(11).Bold().TextColor(p.Text).SingleLine()
+										if isCur {
+											badge(c, p, "当前", p.Accent, p.Surface)
+										} else if isFuture {
+											badge(c, p, "未来分支", p.Warn, p.WarnSoft)
+										}
+									})
+									detail := n.At
+									if n.Detail != "" {
+										detail += " · " + fitRunes(n.Detail, 54)
+									}
+									ui.Text(c, detail).FontSize(9.6).TextColor(p.Text3).SingleLine()
+								})
+								if !isCur {
+									btnLabel := "回退到此"
+									btnIcon := "arrow-go-back-line"
+									if isFuture {
+										btnLabel = "前进到此"
+										btnIcon = "arrow-go-forward-line"
+									}
+									btn := iconButtonSmall(c, btnIcon, btnLabel, "切换工程内容到该历史节点")
+									if btn.Clicked() {
+										a.historyRestoreTo(n.ID)
+									}
+								}
+							})
+						}
+					})
 				})
 			})
 			dialogFooterRow(c, p, func() {

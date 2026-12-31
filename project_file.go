@@ -35,6 +35,7 @@ func EncodeProjectFile(p *Project) ([]byte, error) {
 		return nil, errors.New("工程为空")
 	}
 	p.EnsureSettings()
+	SyncProjectHistory(p)
 	doc := TileProjectDoc{
 		Format:        TileMCUFileFormat,
 		FormatVersion: TileMCUFileVersion,
@@ -118,6 +119,7 @@ func validateLoadedProject(p *Project) error {
 		return errors.New("工程不包含任何主程序画布")
 	}
 	p.EnsureSettings()
+	EnsureProjectHistory(p)
 	return nil
 }
 

@@ -440,6 +440,18 @@ func buildChipPromptAliases() []chipPromptAlias {
 		"GD32F103":     "GD32F103C8T6",
 		"GD32F303":     "GD32F303CCT6",
 		"GD32F407":     "GD32F407VET6",
+		"8051":         "STC89C52RC",
+		"MCS51":        "STC89C52RC",
+		"STC89C51":     "STC89C52RC",
+		"STC89C52":     "STC89C52RC",
+		"STC89C52RC":   "STC89C52RC",
+		"STC89C516":    "STC89C516RD+",
+		"STC89C516RD":  "STC89C516RD+",
+		"STC12":        "STC12C5A60S2",
+		"STC15":        "STC15W4K32S4",
+		"STC8H":        "STC8H8K64U",
+		"AT89C51":      "STC89C52RC",
+		"AT89C52":      "AT89C52",
 		"STC32":        "STC32G12K128",
 		"STC8":         "STC8051U",
 		"STC8051":      "STC8051U",
@@ -469,6 +481,14 @@ func buildChipPromptAliases() []chipPromptAlias {
 // DetectChipFromPrompt returns the MCU explicitly named in a natural-language
 // prompt (e.g. "做一个 ESP8266 的工程"), or nil if the prompt names no chip.
 func DetectChipFromPrompt(prompt string) *ChipSpec {
+	// Natural Chinese references to the 8051 family map to a concrete classic
+	// part instead of silently falling back to the current STM32 project.
+	compactPrompt := strings.ToUpper(prompt)
+	if strings.Contains(compactPrompt, "51单片机") || strings.Contains(compactPrompt, "MCS-51") || strings.Contains(compactPrompt, "MCS51") || strings.Contains(compactPrompt, "8051") {
+		if c := lookupChip("STC89C52RC"); c != nil {
+			return c
+		}
+	}
 	tokens := chipPromptTokens(prompt)
 	if len(tokens) == 0 {
 		return nil

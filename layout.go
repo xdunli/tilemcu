@@ -1,6 +1,9 @@
 package main
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 const (
 	layoutStartX     float32 = 60
@@ -469,6 +472,14 @@ func (p *Project) AutoLayout(r *Routine) {
 			flowIdx++
 		}
 		grid, maxCol, maxLane := layoutComponentGrid(r, unit)
+		// 闭环识别：当循环块拥有两个以上循环体节点时，把头部与尾部环绕成
+		// 圆角闭环，并按四边方向旋转卡片，避免长回边从卡片底部绕行。
+		// 循环前的前置链（如数组/变量初始化）仍按流程方向接在头部之前。
+		if ringNodes, ringN, ok := layoutLoopCycleNodes(r, unit, grid); ok {
+			_, height := layoutLoopRing(r, unit, grid, ringNodes, ringN, rot, cursorY)
+			cursorY += height + layoutBandGap
+			continue
+		}
 		blockW, blockH := blockSizeForRotation(rot)
 		width := float32(maxCol)*layoutAlongStep + blockW
 		height := float32(maxLane)*layoutAcrossStep + blockH
@@ -501,4 +512,337 @@ func (p *Project) AutoLayout(r *Routine) {
 		}
 		cursorY += height + layoutBandGap
 	}
+}
+
+// layoutLoopCycleNodes detects a loop unit whose head (flow.loop / flow.for)
+// feeds at least two body nodes. It returns nodes with [head, body..., prefix...]
+// where prefix nodes are the optional initialization chain leading into the
+// loop head; ringN is the number of nodes that belong to the closed ring.
+// Prefix chains / unconnected extras cause a fallback when they do not feed the
+// loop head, preserving the standard band layout for unrelated branches.
+func layoutLoopCycleNodes(r *Routine, unit []*Block, grid map[string][2]int) ([]*Block, int, bool) {
+	if r == nil || len(unit) < 3 {
+		return nil, 0, false
+	}
+	unitSet := map[string]*Block{}
+	loops := []*Block{}
+	for _, b := range unit {
+		unitSet[b.ID] = b
+		if layoutIsLoopBlock(b.Type) {
+			loops = append(loops, b)
+		}
+	}
+	if len(loops) != 1 {
+		return nil, 0, false
+	}
+	head := loops[0]
+	bodyStart := []string{}
+	bodySet := map[string]bool{head.ID: true}
+	for _, e := range r.Edges {
+		if e.From == head.ID && e.FromPort == "body" {
+			if t := unitSet[e.To]; t != nil && !bodySet[e.To] {
+				bodySet[e.To] = true
+				bodyStart = append(bodyStart, e.To)
+			}
+		}
+	}
+	if len(bodyStart) == 0 {
+		return nil, 0, false
+	}
+	// BFS through body nodes, ignoring back edges to the loop head.
+	queue := append([]string{}, bodyStart...)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range r.Edges {
+			if e.From != cur || e.To == head.ID {
+				continue
+			}
+			if _, ok := unitSet[e.To]; !ok || bodySet[e.To] {
+				continue
+			}
+			bodySet[e.To] = true
+			queue = append(queue, e.To)
+		}
+	}
+	if len(bodySet)-1 < 2 {
+		return nil, 0, false
+	}
+	// Walk the body in flow order so the ring follows head → body → tail.
+	bodyOrder := []*Block{}
+	enqueued := map[string]bool{head.ID: true}
+	for _, id := range bodyStart {
+		enqueued[id] = true
+	}
+	walkQ := append([]string{}, bodyStart...)
+	for len(walkQ) > 0 {
+		id := walkQ[0]
+		walkQ = walkQ[1:]
+		b := unitSet[id]
+		if b == nil {
+			continue
+		}
+		bodyOrder = append(bodyOrder, b)
+		for _, e := range r.Edges {
+			if e.From != id || e.To == head.ID || enqueued[e.To] {
+				continue
+			}
+			if unitSet[e.To] == nil || !bodySet[e.To] {
+				continue
+			}
+			enqueued[e.To] = true
+			walkQ = append(walkQ, e.To)
+		}
+	}
+	if len(bodyOrder) != len(bodySet)-1 {
+		// Fallback to grid order if the body graph has unusual cycles.
+		bodyOrder = bodyOrder[:0]
+		for _, b := range layoutSortedBlocks(unit) {
+			if b.ID == head.ID || !bodySet[b.ID] {
+				continue
+			}
+			bodyOrder = append(bodyOrder, b)
+		}
+		sort.SliceStable(bodyOrder, func(i, j int) bool {
+			ci, cj := grid[bodyOrder[i].ID], grid[bodyOrder[j].ID]
+			if ci[0] != cj[0] {
+				return ci[0] < cj[0]
+			}
+			if ci[1] != cj[1] {
+				return ci[1] < cj[1]
+			}
+			return layoutBlockLess(bodyOrder[i], bodyOrder[j])
+		})
+	}
+	// Collect optional prefix nodes that flow into the loop head (not body nodes).
+	prefixSet := map[string]bool{}
+	seen := map[string]bool{head.ID: true}
+	revQ := []string{head.ID}
+	for len(revQ) > 0 {
+		cur := revQ[0]
+		revQ = revQ[1:]
+		for _, e := range r.Edges {
+			if e.To != cur || bodySet[e.From] || seen[e.From] {
+				continue
+			}
+			if unitSet[e.From] == nil {
+				continue
+			}
+			seen[e.From] = true
+			prefixSet[e.From] = true
+			revQ = append(revQ, e.From)
+		}
+	}
+	// Any node that is neither body nor prefix (e.g. a side branch) falls back.
+	for _, b := range unit {
+		if !bodySet[b.ID] && !prefixSet[b.ID] {
+			return nil, 0, false
+		}
+	}
+	// Topological order of the prefix chain (root first, node closest to head last).
+	prefixBlocks := []*Block{}
+	for _, b := range unit {
+		if prefixSet[b.ID] {
+			prefixBlocks = append(prefixBlocks, b)
+		}
+	}
+	sort.SliceStable(prefixBlocks, func(i, j int) bool { return layoutBlockLess(prefixBlocks[i], prefixBlocks[j]) })
+	indeg := map[string]int{}
+	adj := map[string][]string{}
+	for _, b := range prefixBlocks {
+		indeg[b.ID] = 0
+	}
+	prefixSetIDs := map[string]bool{}
+	for _, b := range prefixBlocks {
+		prefixSetIDs[b.ID] = true
+	}
+	for _, e := range r.Edges {
+		if prefixSetIDs[e.From] && prefixSetIDs[e.To] && e.From != e.To {
+			indeg[e.To]++
+			adj[e.From] = append(adj[e.From], e.To)
+		}
+	}
+	prefixOrdered := []*Block{}
+	remaining := map[string]bool{}
+	for _, b := range prefixBlocks {
+		remaining[b.ID] = true
+	}
+	for len(remaining) > 0 {
+		nextID := ""
+		for _, b := range prefixBlocks {
+			if remaining[b.ID] && indeg[b.ID] == 0 {
+				nextID = b.ID
+				break
+			}
+		}
+		if nextID == "" {
+			for _, b := range prefixBlocks {
+				if remaining[b.ID] {
+					nextID = b.ID
+					break
+				}
+			}
+		}
+		if nextID == "" {
+			break
+		}
+		remaining[nextID] = false
+		prefixOrdered = append(prefixOrdered, unitSet[nextID])
+		for _, to := range adj[nextID] {
+			if remaining[to] {
+				if indeg[to] > 0 {
+					indeg[to]--
+				}
+			}
+		}
+	}
+	nodes := append([]*Block{head}, bodyOrder...)
+	ringN := len(nodes)
+	nodes = append(nodes, prefixOrdered...)
+	return nodes, ringN, true
+}
+
+// layoutLoopRing places the head and body around a rectangular ring and
+// rotates each card to match its side's flow direction: top→right, right→down,
+// bottom→left, left→up (then rotated as a whole by the unit orientation).
+// Optional prefix nodes (nodes[ringN:]) are laid in a straight line before the
+// ring head along the unit's flow direction so initialization blocks read
+// naturally into the loop without crossing the ring edges.
+func layoutLoopRing(r *Routine, unit []*Block, grid map[string][2]int, nodes []*Block, ringN int, unitRot int, cursorY float32) (float32, float32) {
+	if ringN <= 0 || ringN > len(nodes) {
+		ringN = len(nodes)
+	}
+	ringNodes := nodes[:ringN]
+	prefixNodes := nodes[ringN:]
+	n := len(ringNodes)
+	cols, lanes := 1, 1
+	for _, b := range unit {
+		c := grid[b.ID]
+		if c[0] > cols {
+			cols = c[0]
+		}
+		if c[1] > lanes {
+			lanes = c[1]
+		}
+	}
+	minCols := int(math.Ceil(math.Sqrt(float64(n) * 1.6)))
+	if minCols < 2 {
+		minCols = 2
+	}
+	if cols < minCols {
+		cols = minCols
+	}
+	for 2*(cols+lanes) < n {
+		if lanes < cols {
+			lanes++
+		} else {
+			cols++
+		}
+	}
+	type ringSlot struct {
+		x, y int
+		dir  int
+	}
+	slots := []ringSlot{}
+	for x := 0; x <= cols; x++ {
+		slots = append(slots, ringSlot{x, 0, 0}) // top: flow right
+	}
+	for y := 1; y <= lanes; y++ {
+		slots = append(slots, ringSlot{cols, y, 1}) // right: flow down
+	}
+	for x := cols - 1; x >= 0; x-- {
+		slots = append(slots, ringSlot{x, lanes, 2}) // bottom: flow left
+	}
+	for y := lanes - 1; y >= 1; y-- {
+		slots = append(slots, ringSlot{0, y, 3}) // left: flow up
+	}
+	total := len(slots)
+	step := layoutAlongStep
+	type placed struct {
+		b      *Block
+		rot    int
+		px, py float32
+		bw, bh float32
+	}
+	items := make([]placed, 0, len(nodes))
+	for k, b := range ringNodes {
+		idx := 0
+		if n > 1 && k > 0 {
+			idx = (k * total) / n
+		}
+		if idx >= total {
+			idx = total - 1
+		}
+		sl := slots[idx]
+		base := sl.dir
+		var px, py float32
+		switch normalizeRotation(unitRot) {
+		case 1:
+			px = float32(lanes-sl.y) * step
+			py = float32(sl.x) * step
+		case 2:
+			px = float32(cols-sl.x) * step
+			py = float32(lanes-sl.y) * step
+		case 3:
+			px = float32(sl.y) * step
+			py = float32(cols-sl.x) * step
+		default:
+			px = float32(sl.x) * step
+			py = float32(sl.y) * step
+		}
+		rot := normalizeRotation(base + unitRot)
+		bw, bh := blockSizeForRotation(rot)
+		items = append(items, placed{b: b, rot: rot, px: px, py: py, bw: bw, bh: bh})
+	}
+	// Lay prefix blocks before the head along the unit's flow direction.
+	if len(prefixNodes) > 0 && len(items) > 0 {
+		head := items[0]
+		var vx, vy float32
+		switch normalizeRotation(unitRot) {
+		case 1:
+			vy = 1 // flow down: prefix above head
+		case 2:
+			vx = -1 // flow left: prefix right of head
+		case 3:
+			vy = -1 // flow up: prefix below head
+		default:
+			vx = 1 // flow right: prefix left of head
+		}
+		p := len(prefixNodes)
+		for k, b := range prefixNodes {
+			dist := float32(p - k)
+			rot := normalizeRotation(unitRot)
+			bw, bh := blockSizeForRotation(rot)
+			px := head.px - dist*step*vx
+			py := head.py - dist*step*vy
+			items = append(items, placed{b: b, rot: rot, px: px, py: py, bw: bw, bh: bh})
+		}
+	}
+	minX, minY := float32(1<<30), float32(1<<30)
+	maxX, maxY := float32(-1), float32(-1)
+	for _, it := range items {
+		if it.px < minX {
+			minX = it.px
+		}
+		if it.py < minY {
+			minY = it.py
+		}
+		if it.px+it.bw > maxX {
+			maxX = it.px + it.bw
+		}
+		if it.py+it.bh > maxY {
+			maxY = it.py + it.bh
+		}
+	}
+	if minX > maxX {
+		minX, minY = 0, 0
+	}
+	for _, it := range items {
+		it.b.Rotation = it.rot
+		it.b.X = layoutStartX + it.px - minX
+		it.b.Y = cursorY + it.py - minY
+	}
+	// Keep the loop head at the flow-leading corner for stable traversal.
+	_ = r
+	return maxX - minX, maxY - minY
 }

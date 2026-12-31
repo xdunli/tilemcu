@@ -201,6 +201,7 @@ type App struct {
 
 	aiOpen       bool
 	aiPrompt     string
+	aiInput      string
 	aiCfg        AIConfig
 	aiDraft      AIConfig
 	aiGenerating bool
@@ -411,17 +412,36 @@ func (a *App) recordUndo(e undoEntry) {
 }
 
 func (a *App) pushUndo() {
+	a.pushUndoWithHistory("编辑工程")
+}
+
+// pushUndoWithHistory records an undo snapshot and starts a new manual history
+// node before the caller mutates the project.
+func (a *App) pushUndoWithHistory(label string) {
+	if a.proj != nil {
+		BeginHistoryEdit(a.proj, label)
+	}
+	a.pushUndoRaw()
+}
+
+// pushUndoRaw only updates the local undo stack, for callers that already
+// recorded their own AI/system history node after the mutation.
+func (a *App) pushUndoRaw() {
 	a.recordUndo(a.currentEntry())
 	a.projectDirty = true
 	a.scheduleAutoSave()
 }
 
 func (a *App) restoreEntry(e undoEntry) {
+	oldHistory, oldChat, oldFlow := a.proj.History, a.proj.AIChat, a.proj.AIChatFlow
 	p, err := projectFromJSON(e.data)
 	if err != nil {
 		a.toast("恢复快照失败：" + err.Error())
 		return
 	}
+	p.History = oldHistory
+	p.AIChat = oldChat
+	p.AIChatFlow = oldFlow
 	p.ImportedFiles = e.files
 	p.ImportedBin = e.bin
 	p.ImportedEncoding = e.enc
@@ -485,6 +505,7 @@ func (a *App) markEdit() {
 		a.pushUndo()
 		a.editSessionActive = true
 	}
+	SyncProjectHistory(a.proj)
 	a.editSessionGen++
 	gen := a.editSessionGen
 	if a.win != nil {
@@ -1359,6 +1380,123 @@ func (a *App) openAIModal() {
 	a.aiError = ""
 	a.aiSummary = ""
 	a.aiOpen = true
+}
+
+// ---- Conversational AI actions ----
+
+func (a *App) aiChatSend(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	a.aiInput = ""
+	res := AIChatSend(a.proj, text)
+	a.applyAIChatResult(res)
+}
+
+func (a *App) aiChatChoose(value string) {
+	res := AIChatChoose(a.proj, value)
+	a.applyAIChatResult(res)
+}
+
+func (a *App) applyAIChatResult(res AIChatResult) {
+	if res.RequestSave {
+		a.startSaveProject(false)
+	}
+	if !res.ProjectChanged {
+		if res.Reply != "" {
+			a.status = firstLine(res.Reply)
+		}
+		return
+	}
+	if res.Replaced {
+		a.projectPath = ""
+		a.lastExportDir = defaultExportDir()
+		a.centerTab = 0
+		a.leftTab = 1
+	}
+	if res.RoutineID != "" && a.proj.RoutineByID(res.RoutineID) != nil {
+		a.curRoutineID = res.RoutineID
+	} else if a.proj.RoutineByID(a.curRoutineID) == nil {
+		a.curRoutineID = a.proj.MainRoutine
+	}
+	a.symDirty = true
+	a.projectDirty = true
+	if res.Replaced {
+		a.savedDigest = ""
+	}
+	a.clearSelection()
+	a.paramBufs = map[string]*string{}
+	a.editSessionActive = false
+	a.pendingFit = true
+	a.syncEditors()
+	a.scheduleAutoSave()
+	a.syncRememberedExportDir()
+	if res.Summary != "" {
+		a.status = firstLine(res.Summary)
+	} else if res.Reply != "" {
+		a.status = firstLine(res.Reply)
+	}
+	if b, _ := a.selectedBlock(); b == nil {
+		a.selectedBlockID = ""
+	}
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// historyRestoreTo switches the project content to a traceable history node.
+func (a *App) historyRestoreTo(nodeID string) {
+	node := HistoryNodeByID(a.proj, nodeID)
+	if node == nil {
+		return
+	}
+	label := node.Label
+	if !RestoreHistoryNode(a.proj, nodeID) {
+		a.toast("恢复历史节点失败")
+		return
+	}
+	a.undo = nil
+	a.redo = nil
+	a.curRoutineID = a.proj.MainRoutine
+	a.clearSelection()
+	a.paramBufs = map[string]*string{}
+	a.editSessionActive = false
+	a.symDirty = true
+	a.projectDirty = true
+	a.pendingFit = true
+	a.syncEditors()
+	a.scheduleAutoSave()
+	a.syncRememberedExportDir()
+	a.status = "已通过操作历史回到：" + label + "（可前进回到较新节点；若继续编辑则会建立新分支）"
+	a.toast("已回退到历史节点：" + label)
+}
+
+func (a *App) historyForward() {
+	if !HistoryForward(a.proj) {
+		a.toast("当前已在最新历史节点")
+		return
+	}
+	node := HistoryNodeByID(a.proj, a.proj.History.Current)
+	label := ""
+	if node != nil {
+		label = node.Label
+	}
+	a.undo = nil
+	a.redo = nil
+	a.curRoutineID = a.proj.MainRoutine
+	a.clearSelection()
+	a.paramBufs = map[string]*string{}
+	a.symDirty = true
+	a.projectDirty = true
+	a.pendingFit = true
+	a.syncEditors()
+	a.scheduleAutoSave()
+	a.status = "已前进到历史节点：" + label
 }
 
 func (a *App) saveAISettings() {

@@ -99,7 +99,6 @@ func (a *App) view(c *ui.Context) {
 	})
 
 	a.pinoutDialog(c, p)
-	a.aiDialog(c, p)
 	a.sourceDialog(c, p)
 	a.guideDialog(c, p)
 	a.settingsDialog(c, p)
@@ -257,23 +256,6 @@ func (a *App) header(c *ui.Context, p palette) {
 		}
 		exp = exp.ContextMenu(expMenu)
 		expCfg = expCfg.ContextMenu(expMenu)
-		aiBtn := primaryIconButton(c, "robot-2-line", "AI 版图", "用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
-		if aiBtn.Clicked() {
-			a.openAIModal()
-		}
-		aiBtn = aiBtn.ContextMenu(func(m *ui.Menu) {
-			if menuItem(m, "robot-2-line", "AI 生成版图…").Chosen() {
-				a.openAIModal()
-			}
-			if menuItem(m, "sparkling-line", "AI 芯片识别说明").Chosen() {
-				a.toast("AI 版图会先识别描述里的芯片型号，与当前芯片不同时会提示并切换")
-				a.status = "AI 版图会先识别描述里的芯片型号；未保存工程会先提示保存或另存"
-			}
-			m.Separator()
-			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
-				a.guideOpen = true
-			}
-		})
 		pinBtn := iconOnlyButton(c, "map-pin-line", "引脚图：查看芯片引脚图、占用情况并一键修复冲突")
 		if pinBtn.Clicked() {
 			a.openPinout("")
@@ -1224,7 +1206,8 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 }
 
 func (a *App) canvasView(c *ui.Context, p palette) {
-	ui.Column(c).Grow(1).FillWidth().Background(p.CanvasBg).Children(func() {
+	wrap := ui.Box(c).Grow(1).FillWidth().Background(p.CanvasBg)
+	wrap.Children(func() {
 		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip().Focusable()
 		canvas = canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
 			a.drawCanvas(pt, r, p)
@@ -1259,8 +1242,9 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 			if menuItem(m, "add-line", "新建子程序画布…").Chosen() {
 				a.addRoutineAction()
 			}
-			if menuItem(m, "robot-2-line", "AI 生成版图…").Chosen() {
-				a.openAIModal()
+			if menuItem(m, "robot-2-line", "打开对话式 AI 助手…").Chosen() {
+				a.aiOpen = true
+				a.redraw()
 			}
 			if menuItem(m, "map-pin-line", "打开引脚图…").Chosen() {
 				a.openPinout("")
@@ -1272,6 +1256,8 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 				}
 			}
 		})
+		a.aiCanvasButton(c, p)
+		a.aiChatPanel(c, p)
 	})
 }
 

@@ -547,6 +547,10 @@ func buildBlockDefs() []*BlockDef {
 		},
 		CodeTemplate: "{signature}\n{\n{code}\n}", MatchRules: []string{"top-level function definition"}})
 
+	// 专用 OLED 显示积木（自定义文本 / 中英文字库自动生成）。
+	defs = append(defs, buildOLEDBlockDefs()...)
+	defs = append(defs, buildAIChatBlockDefs()...)
+
 	// Migrate legacy palette categories onto the 5 top-level block classes.
 	for _, d := range defs {
 		switch d.Category {

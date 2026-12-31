@@ -872,6 +872,19 @@ func lookupChip(name string) *ChipSpec {
 		return c
 	}
 	if _, ok := catalogByName[key]; !ok {
+		// 常见可订购型号（如 STM32F103C6T6）在 CubeMX 目录里以 X 后缀
+		//（STM32F103C6TX）收录，这里按 T6 → TX 回退并保留用户输入的完整型号名。
+		// 注意：不要在这里套用 chipPromptAliasMap，否则 lookupChip("8051") 会被
+		// 解析成 STC89C52RC，导致对话助手无法追问 8051 的具体型号。
+		if strings.HasSuffix(key, "t6") {
+			if _, ok := catalogByName[strings.TrimSuffix(key, "t6")+"tx"]; ok {
+				if c := lookupChip(strings.TrimSuffix(key, "t6") + "tx"); c != nil {
+					clone := *c
+					clone.Name = strings.ToUpper(strings.TrimSpace(name))
+					return &clone
+				}
+			}
+		}
 		return nil
 	}
 	catalogMu.Lock()
