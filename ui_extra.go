@@ -489,6 +489,26 @@ func (a *App) startImportFile() {
 		return
 	}
 	a.dialogBusy = true
+	if isBrowserRuntime() {
+		go func() {
+			base, raw, err := browserPickSingleFile(".c,.h,.cpp,.hpp,.cc,.hh")
+			if a.win == nil {
+				return
+			}
+			a.win.Update(func() {
+				a.dialogBusy = false
+				if err != nil {
+					a.toast("选择源文件失败：" + err.Error())
+					return
+				}
+				if base == "" || len(raw) == 0 {
+					return
+				}
+				a.beginImportFileData(base, raw)
+			})
+		}()
+		return
+	}
 	dir := a.lastImportDir
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -530,6 +550,16 @@ func (a *App) beginImportFile(chosen string) {
 	})
 }
 
+func (a *App) beginImportFileData(base string, raw []byte) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return
+	}
+	a.guardUnsaved("导入单个 C/H 文件（会替换当前工程）", func() {
+		a.startImportFileDataParse(base, raw)
+	})
+}
+
 func (a *App) startImportFileParse(chosen string) {
 	a.dialogBusy = true
 	a.lastImportDir = filepath.Dir(chosen)
@@ -537,34 +567,48 @@ func (a *App) startImportFileParse(chosen string) {
 	a.status = "正在把单个源文件转换为可视化块…"
 	go func() {
 		proj, report, err := ImportSourceFile(chosen)
-		if a.win == nil {
+		a.finishSingleFileImport(filepath.Base(chosen), proj, report, err)
+	}()
+}
+
+func (a *App) startImportFileDataParse(base string, raw []byte) {
+	a.dialogBusy = true
+	a.busyText = "正在解析源文件：" + base + " …"
+	a.status = "正在把单个源文件转换为可视化块…"
+	go func() {
+		proj, report, err := ImportSourceFileFromMemory(base, raw)
+		a.finishSingleFileImport(base, proj, report, err)
+	}()
+}
+
+func (a *App) finishSingleFileImport(base string, proj *Project, report *ImportReport, err error) {
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		a.busyText = ""
+		a.dialogBusy = false
+		if err != nil {
+			a.status = "导入文件失败：" + err.Error()
+			a.toast("导入文件失败：" + err.Error())
 			return
 		}
-		a.win.Update(func() {
-			a.busyText = ""
-			a.dialogBusy = false
-			if err != nil {
-				a.status = "导入文件失败：" + err.Error()
-				a.toast("导入文件失败：" + err.Error())
-				return
-			}
-			a.pushUndo()
-			a.proj = proj
-			a.projectPath = ""
-			a.markProjectUnsavedNew()
-			a.syncRememberedExportDir()
-			a.symDirty = true
-			a.curRoutineID = proj.MainRoutine
-			a.clearSelection()
-			a.pendingFit = true
-			a.centerTab = 0
-			a.leftTab = 1
-			a.editSessionActive = false
-			a.syncEditors()
-			a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d（尚未保存，Ctrl+S 保存）", filepath.Base(chosen), report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
-			a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块（未保存，Ctrl+S 保存）", filepath.Base(chosen), report.Functions, report.PatternBlocks, report.FallbackBlocks))
-		})
-	}()
+		a.pushUndo()
+		a.proj = proj
+		a.projectPath = ""
+		a.markProjectUnsavedNew()
+		a.syncRememberedExportDir()
+		a.symDirty = true
+		a.curRoutineID = proj.MainRoutine
+		a.clearSelection()
+		a.pendingFit = true
+		a.centerTab = 0
+		a.leftTab = 1
+		a.editSessionActive = false
+		a.syncEditors()
+		a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d（尚未保存，Ctrl+S 保存）", base, report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
+		a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块（未保存，Ctrl+S 保存）", base, report.Functions, report.PatternBlocks, report.FallbackBlocks))
+	})
 }
 
 // ---- Symbol panel (right sidebar) ----

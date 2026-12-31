@@ -65,6 +65,10 @@ func (a *App) chooseExportDir() {
 	if a.exportPicking || a.dialogBusy {
 		return
 	}
+	if isBrowserRuntime() {
+		a.toast("网页版导出会直接下载 ZIP 压缩包，无需选择文件夹")
+		return
+	}
 	dir := strings.TrimSpace(a.exportDirDraft)
 	if dir == "" {
 		dir = a.lastExportDir
@@ -98,6 +102,11 @@ func (a *App) exportProjectTo(dir, target string) {
 	if a.dialogBusy {
 		return
 	}
+	target = normalizeExportTargetChoice(target)
+	if isBrowserRuntime() {
+		a.exportProjectArchiveInBrowser(target)
+		return
+	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		a.toast("请先选择导出目录")
@@ -128,6 +137,7 @@ func (a *App) exportProjectTo(dir, target string) {
 			a.proj.EnsureSettings()
 			a.proj.Settings.TargetPlatform = res.Target
 			a.proj.ExportDir = res.Dest
+			a.invalidateProjectCaches()
 			a.lastExportDir = res.Dest
 			_ = SaveRememberedExportDir(a.projectPath, a.proj.Name, res.Dest)
 			msg := fmt.Sprintf("已导出 %s 工程到 %s：%d 个文件（%d 代码块 / %d 子程序）", ExportTargetLabel(res.Target), res.Dest, len(res.Files), res.Blocks, res.Routines)
@@ -140,6 +150,54 @@ func (a *App) exportProjectTo(dir, target string) {
 				toast += "（" + itoa(len(res.Warnings)) + " 条提示）"
 			}
 			a.toast(toast)
+		})
+	}()
+}
+
+func (a *App) exportProjectArchiveInBrowser(target string) {
+	if a.dialogBusy {
+		return
+	}
+	target = normalizeExportTargetChoice(target)
+	projCopy := a.proj.DeepCopy()
+	projCopy.EnsureSettings()
+	projCopy.Settings.TargetPlatform = target
+	a.dialogBusy = true
+	a.busyText = "正在打包 " + ExportTargetLabel(target) + " 工程…"
+	a.status = "正在生成 C 代码并打包工程文件…"
+	go func() {
+		archive, err := BuildExportArchive(projCopy)
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			a.busyText = ""
+			a.dialogBusy = false
+			if err != nil {
+				a.status = "导出失败：" + err.Error()
+				a.toast("导出失败：" + err.Error())
+				return
+			}
+			if !browserDownloadFile(archive.Filename, archive.Data, "application/zip") {
+				a.status = "导出失败：页面未能启动文件下载"
+				a.toast("页面未能启动文件下载，请允许本页下载文件后重试")
+				return
+			}
+			res := archive.Result
+			a.proj.EnsureSettings()
+			a.proj.Settings.TargetPlatform = res.Target
+			a.invalidateProjectCaches()
+			msg := fmt.Sprintf("已导出 %s 工程：%d 个文件（%d 代码块 / %d 子程序），已下载 %s", ExportTargetLabel(res.Target), len(res.Files), res.Blocks, res.Routines, archive.Filename)
+			if res.Preserved > 0 {
+				msg += fmt.Sprintf("，保留原工程文件 %d 个", res.Preserved)
+			}
+			a.status = msg
+			toast := fmt.Sprintf("导出完成：%s · %d 个文件 · 已下载 %s", ExportTargetLabel(res.Target), len(res.Files), archive.Filename)
+			if len(res.Warnings) > 0 {
+				toast += "（" + itoa(len(res.Warnings)) + " 条提示）"
+			}
+			a.toast(toast)
+			a.redraw()
 		})
 	}()
 }

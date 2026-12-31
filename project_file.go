@@ -39,7 +39,7 @@ func EncodeProjectFile(p *Project) ([]byte, error) {
 	doc := TileProjectDoc{
 		Format:        TileMCUFileFormat,
 		FormatVersion: TileMCUFileVersion,
-		App:           "TileMCU native",
+		App:           "TileMCU",
 		SavedAt:       time.Now().Format(time.RFC3339),
 		Project:       p,
 	}

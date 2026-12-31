@@ -79,6 +79,26 @@ func (a *App) startOpenProject() {
 		return
 	}
 	a.dialogBusy = true
+	if isBrowserRuntime() {
+		go func() {
+			name, raw, err := browserPickSingleFile(".tilemcu,.json")
+			if a.win == nil {
+				return
+			}
+			a.win.Update(func() {
+				a.dialogBusy = false
+				if err != nil {
+					a.toast("选择工程文件失败：" + err.Error())
+					return
+				}
+				if name == "" || len(raw) == 0 {
+					return
+				}
+				a.beginOpenProjectData(name, raw)
+			})
+		}()
+		return
+	}
 	dir := a.lastProjectDir
 	if dir == "" {
 		dir = a.lastImportDir
@@ -113,7 +133,6 @@ func (a *App) startOpenProject() {
 		})
 	}()
 }
-
 func (a *App) beginOpenProject(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
@@ -151,6 +170,41 @@ func (a *App) loadProjectFile(path string) {
 	}()
 }
 
+func (a *App) beginOpenProjectData(base string, raw []byte) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return
+	}
+	a.guardUnsaved("打开其他工程（会替换当前工程）", func() {
+		a.loadProjectFromBytes(base, raw)
+	})
+}
+
+func (a *App) loadProjectFromBytes(base string, raw []byte) {
+	a.dialogBusy = true
+	a.busyText = "正在打开工程：" + base + " …"
+	a.status = "正在读取 .tilemcu 工程文件…"
+	go func() {
+		p, err := DecodeProjectFile(raw)
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			a.busyText = ""
+			a.dialogBusy = false
+			if err != nil {
+				a.status = "打开工程失败：" + err.Error()
+				a.toast("打开工程失败：" + err.Error())
+				return
+			}
+			a.pushUndo()
+			a.adoptProject(p, "", "已打开工程："+base, 1)
+			a.markProjectSaved()
+			a.toast(fmt.Sprintf("已打开「%s」：%d 个子程序，%d 个代码块", base, len(p.Routines), p.TotalBlocks()))
+		})
+	}()
+}
+
 // ---- Save / Save As ----
 
 func (a *App) startSaveProject(saveAs bool) {
@@ -158,6 +212,15 @@ func (a *App) startSaveProject(saveAs bool) {
 }
 
 func (a *App) startSaveProjectThen(saveAs bool, after func()) {
+	if isBrowserRuntime() {
+		if a.dialogBusy {
+			return
+		}
+		if a.saveProjectInBrowser() && after != nil {
+			after()
+		}
+		return
+	}
 	if !saveAs && a.projectPath != "" {
 		if a.saveProjectTo(a.projectPath) && after != nil {
 			after()
@@ -203,6 +266,23 @@ func (a *App) startSaveProjectThen(saveAs bool, after func()) {
 	}()
 }
 
+func (a *App) saveProjectInBrowser() bool {
+	data, err := EncodeProjectFile(a.proj)
+	if err != nil {
+		a.status = "保存工程失败：" + err.Error()
+		a.toast("保存工程失败：" + err.Error())
+		return false
+	}
+	name := safeFileName(a.proj.Name) + TileMCUFileExtension
+	if !browserDownloadFile(name, data, "application/json") {
+		a.toast("页面未能启动文件下载，请允许本页下载文件后重试")
+		return false
+	}
+	a.markProjectSaved()
+	a.status = "已下载工程文件：" + name + "（可通过「打开工程」重新载入）"
+	a.toast("工程文件已下载：" + name)
+	return true
+}
 func (a *App) saveProjectTo(path string) bool {
 	path = EnsureTileMCUExtension(strings.TrimSpace(path))
 	if path == "" {

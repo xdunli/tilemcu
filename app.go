@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1375,6 +1376,26 @@ func (a *App) startImport() {
 		return
 	}
 	a.dialogBusy = true
+	if isBrowserRuntime() {
+		go func() {
+			name, files, err := browserPickProjectFolder()
+			if a.win == nil {
+				return
+			}
+			a.win.Update(func() {
+				a.dialogBusy = false
+				if err != nil {
+					a.toast("选择工程文件夹失败：" + err.Error())
+					return
+				}
+				if len(files) == 0 {
+					return
+				}
+				a.beginImportFiles(name, files)
+			})
+		}()
+		return
+	}
 	dir := a.lastImportDir
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -1413,6 +1434,16 @@ func (a *App) beginImport(chosen string) {
 	})
 }
 
+func (a *App) beginImportFiles(name string, files []ImportInput) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "imported_project"
+	}
+	a.guardUnsaved("导入工程文件夹（会替换当前工程）", func() {
+		a.startImportFiles(name, files)
+	})
+}
+
 func (a *App) startImportFolder(chosen string) {
 	a.dialogBusy = true
 	a.lastImportDir = chosen
@@ -1420,42 +1451,59 @@ func (a *App) startImportFolder(chosen string) {
 	a.status = "正在扫描源码并拆分函数…"
 	go func() {
 		proj, report, err := ImportProjectFromFolder(chosen)
-		if a.win == nil {
-			return
-		}
-		a.win.Update(func() {
-			a.busyText = ""
-			a.dialogBusy = false
-			if err != nil {
-				a.status = "导入失败：" + err.Error()
-				a.toast("导入失败：" + err.Error())
-				return
-			}
-			a.pushUndo()
-			a.symDirty = true
-			a.proj = proj
-			a.projectPath = ""
-			a.markProjectUnsavedNew()
-			a.syncRememberedExportDir()
-			a.curRoutineID = proj.MainRoutine
-			a.clearSelection()
-			a.pendingFit = true
-			a.centerTab = 0
-			a.leftTab = 1
-			a.editSessionActive = false
-			a.syncEditors()
-			a.status = fmt.Sprintf("导入完成：保留 %d 个原工程文件，识别 %d 个函数 / %d 个子程序画布（芯片 %s，尚未保存，Ctrl+S 保存）", report.FilesKept, report.Functions, report.Routines-1, report.Chip)
-			msg := fmt.Sprintf("已导入「%s」：%d 个源码文件，%d 个函数（新工程未保存，Ctrl+S 保存）", filepath.Base(chosen), report.FilesKept, report.Functions)
-			if len(report.Modules) > 0 {
-				msg += "，模块线索：" + strings.Join(report.Modules, "、")
-			}
-			a.toast(msg)
-		})
+		a.finishImportProject(filepath.Base(chosen), proj, report, err)
 	}()
 }
 
+func (a *App) startImportFiles(name string, files []ImportInput) {
+	a.dialogBusy = true
+	a.busyText = "正在识别工程：" + name + " …"
+	a.status = "正在扫描源码并拆分函数…"
+	go func() {
+		proj, report, err := ImportProjectFromFiles(name, files)
+		a.finishImportProject(name, proj, report, err)
+	}()
+}
+
+func (a *App) finishImportProject(name string, proj *Project, report *ImportReport, err error) {
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		a.busyText = ""
+		a.dialogBusy = false
+		if err != nil {
+			a.status = "导入失败：" + err.Error()
+			a.toast("导入失败：" + err.Error())
+			return
+		}
+		a.pushUndo()
+		a.symDirty = true
+		a.proj = proj
+		a.projectPath = ""
+		a.markProjectUnsavedNew()
+		a.syncRememberedExportDir()
+		a.curRoutineID = proj.MainRoutine
+		a.clearSelection()
+		a.pendingFit = true
+		a.centerTab = 0
+		a.leftTab = 1
+		a.editSessionActive = false
+		a.syncEditors()
+		a.status = fmt.Sprintf("导入完成：保留 %d 个原工程文件，识别 %d 个函数 / %d 个子程序画布（芯片 %s，尚未保存，Ctrl+S 保存）", report.FilesKept, report.Functions, report.Routines-1, report.Chip)
+		msg := fmt.Sprintf("已导入「%s」：%d 个源码文件，%d 个函数（新工程未保存，Ctrl+S 保存）", name, report.FilesKept, report.Functions)
+		if len(report.Modules) > 0 {
+			msg += "，模块线索：" + strings.Join(report.Modules, "、")
+		}
+		a.toast(msg)
+	})
+}
 func (a *App) startExport() {
 	if a.dialogBusy {
+		return
+	}
+	if isBrowserRuntime() {
+		a.exportProjectTo("", EffectiveExportTarget(a.proj))
 		return
 	}
 	// Once a project has exported to a folder, Ctrl+E /「导出工程」updates that
@@ -1856,6 +1904,26 @@ func (a *App) startAddSourceFiles() {
 		return
 	}
 	a.dialogBusy = true
+	if isBrowserRuntime() {
+		go func() {
+			files, err := browserPickMultipleFiles(".c,.h,.cpp,.hpp,.s,.txt,.md,.json,.ini", true)
+			if a.win == nil {
+				return
+			}
+			a.win.Update(func() {
+				a.dialogBusy = false
+				if err != nil {
+					a.toast("选择文件失败：" + err.Error())
+					return
+				}
+				if len(files) == 0 {
+					return
+				}
+				a.addExtraSourceFiles(files)
+			})
+		}()
+		return
+	}
 	dir := a.lastImportDir
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -1883,43 +1951,57 @@ func (a *App) startAddSourceFiles() {
 		}
 		a.win.Update(func() {
 			a.dialogBusy = false
-			extra := cloneStrMap(a.proj.ExtraSources)
-			added := 0
-			for _, path := range paths {
-				raw, err := os.ReadFile(path)
-				if err != nil || len(raw) > 1024*1024 {
+			inputs := make([]ImportInput, 0, len(paths))
+			for _, p := range paths {
+				raw, rerr := os.ReadFile(p)
+				if rerr != nil || len(raw) > 1024*1024 {
 					continue
 				}
-				if !utf8.Valid(raw) || strings.ContainsRune(string(raw), 0) {
-					a.toast("跳过非 UTF-8 文本文件：" + filepath.Base(path))
-					continue
-				}
-				base := filepath.Base(path)
-				rel := "extra/" + base
-				for i := 2; ; i++ {
-					if _, exists := extra[rel]; !exists {
-						if _, exists2 := a.proj.ImportedFiles[rel]; !exists2 {
-							break
-						}
-					}
-					ext := filepath.Ext(base)
-					rel = fmt.Sprintf("extra/%s_%d%s", strings.TrimSuffix(base, ext), i, ext)
-				}
-				extra[rel] = string(raw)
-				added++
+				inputs = append(inputs, ImportInput{Path: filepath.Base(p), Data: raw})
 			}
-			if added == 0 {
-				return
-			}
-			a.pushUndo()
-			a.proj.ExtraSources = extra
-			a.leftTab = 2
-			a.status = fmt.Sprintf("已添加 %d 个源码文件到工程", added)
-			a.toast(fmt.Sprintf("已添加 %d 个源码文件（可在“源码”页点击编辑）", added))
+			a.addExtraSourceFiles(inputs)
 		})
 	}()
 }
 
+func (a *App) addExtraSourceFiles(files []ImportInput) {
+	extra := cloneStrMap(a.proj.ExtraSources)
+	added := 0
+	for _, f := range files {
+		raw := f.Data
+		if len(raw) == 0 || len(raw) > 1024*1024 {
+			continue
+		}
+		base := path.Base(strings.ReplaceAll(strings.TrimSpace(f.Path), "\\", "/"))
+		if base == "" || base == "." || base == "/" {
+			continue
+		}
+		if !utf8.Valid(raw) || strings.ContainsRune(string(raw), 0) {
+			a.toast("跳过非 UTF-8 文本文件：" + base)
+			continue
+		}
+		rel := "extra/" + base
+		for i := 2; ; i++ {
+			if _, exists := extra[rel]; !exists {
+				if _, exists2 := a.proj.ImportedFiles[rel]; !exists2 {
+					break
+				}
+			}
+			ext := path.Ext(base)
+			rel = fmt.Sprintf("extra/%s_%d%s", strings.TrimSuffix(base, ext), i, ext)
+		}
+		extra[rel] = string(raw)
+		added++
+	}
+	if added == 0 {
+		return
+	}
+	a.pushUndo()
+	a.proj.ExtraSources = extra
+	a.leftTab = 2
+	a.status = fmt.Sprintf("已添加 %d 个源码文件到工程", added)
+	a.toast(fmt.Sprintf("已添加 %d 个源码文件（可在“源码”页点击编辑）", added))
+}
 func (a *App) createNewSourceFile() {
 	extra := cloneStrMap(a.proj.ExtraSources)
 	n := 1

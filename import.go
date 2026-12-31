@@ -52,7 +52,8 @@ var maxImportedFiles = 3000
 
 var textExtensions = map[string]bool{
 	".c": true, ".h": true, ".cpp": true, ".cc": true, ".cxx": true, ".hpp": true, ".hh": true,
-	".s": true, ".S": true, ".uvprojx": true, ".uvoptx": true, ".uvproj": true, ".uvopt": true,
+	".s": true, ".S": true, ".a51": true, ".A51": true, ".a251": true, ".A251": true,
+	".uvprojx": true, ".uvoptx": true, ".uvproj": true, ".uvopt": true,
 	".ioc": true, ".ld": true, ".sct": true, ".icf": true, ".ini": true, ".txt": true,
 	".md": true, ".json": true, ".cmake": true, ".mk": true, ".py": true, ".bat": true,
 	".sh": true, ".xml": true, ".yaml": true, ".yml": true, ".toml": true, ".cfg": true,
@@ -156,21 +157,14 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 
 	projectName := filepath.Base(absRoot)
 	report.Mode = "C / Keil 工程识别"
-	chip := DetectChipFromText(absRoot)
-	moduleHits := map[string]bool{}
-	importedFiles := map[string]string{}
-	importedBin := map[string]string{}
-	importedRaw := map[string]string{}
-	importedEncoding := map[string]string{}
-	analysis := map[string]string{}
-	totalBytes := 0
-	filesKept := 0
+	c := newImportCollector(projectName, report)
+	c.chip = DetectChipFromText(absRoot)
 
-	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(absRoot, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
-		rel, err := filepath.Rel(absRoot, path)
+		rel, err := filepath.Rel(absRoot, p)
 		if err != nil || rel == "." {
 			return nil
 		}
@@ -182,7 +176,7 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 			}
 			return nil
 		}
-		if filesKept >= maxImportedFiles || totalBytes >= maxImportedBytes {
+		if c.filesKept >= maxImportedFiles || c.totalBytes >= maxImportedBytes {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -203,175 +197,18 @@ func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
 		if err != nil || info.Size() > limit {
 			return nil
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(p)
 		if err != nil {
 			return nil
 		}
-		if len(raw) == 0 {
-			return nil
-		}
-		if totalBytes+len(raw) > maxImportedBytes {
-			return nil
-		}
-		if isLib {
-			// Prebuilt static archives (e.g. vendor UWB ranging/SDK libraries)
-			// cannot be decoded as text; keep them byte-exact for linking.
-			totalBytes += len(raw)
-			filesKept++
-			importedBin[relSlash] = base64.StdEncoding.EncodeToString(normalizeImportedArchive(raw))
-			return nil
-		}
-		// Skip binary files even if extension looks like text.
-		probe := raw
-		if len(probe) > 1024 {
-			probe = probe[:1024]
-		}
-		for _, b := range probe {
-			if b == 0 {
-				return nil
-			}
-		}
-		totalBytes += len(raw)
-		filesKept++
-		var text string
-		if utf8.Valid(raw) {
-			text = string(raw)
-			importedFiles[relSlash] = text
-		} else if decoded, derr := simplifiedchinese.GBK.NewDecoder().Bytes(raw); derr == nil && utf8.Valid(decoded) && !hasNulByte(decoded) {
-			// Legacy Keil projects are commonly GBK/GB2312 encoded. Decode to
-			// UTF-8 for editing and remember to encode back on export.
-			text = string(decoded)
-			importedFiles[relSlash] = text
-			importedRaw[relSlash] = base64.StdEncoding.EncodeToString(raw)
-			importedEncoding[relSlash] = "gbk"
-		} else {
-			importedBin[relSlash] = base64.StdEncoding.EncodeToString(raw)
-			text = strings.ToValidUTF8(string(raw), "?")
-		}
-		lowerRel := strings.ToLower(relSlash)
-		lowerText := strings.ToLower(text)
-		snippet := text
-		if len(snippet) > 4000 {
-			snippet = snippet[:4000]
-		}
-		if chip == nil {
-			chip = DetectChipFromText(lowerRel + "\n" + snippet)
-		}
-		detectModules(lowerRel, lowerText, moduleHits)
-		// Only user-looking C/C++ files feed the function splitter.
-		if ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".ino" {
-			if shouldParseSourceForImport(relSlash) {
-				analysis[relSlash] = text
-			}
-		}
+		c.addFile(relSlash, raw)
 		return nil
 	})
 
-	keilCfg := ParseKeilProjectConfig(importedFiles, projectName)
-	if keilCfg.Found {
-		filesKept += captureExternalKeilDependencies(absRoot, &keilCfg, importedFiles, importedBin, importedRaw, importedEncoding)
-	}
-	cmakeCfg := CMakeConfig{}
-	if !keilCfg.Found {
-		cmakeCfg = ParseCMakeProjectConfig(importedFiles)
-	}
-	if keilCfg.Found && keilCfg.Device != "" {
-		if c := KeilDeviceToChip(keilCfg.Device); c != nil {
-			chip = c
-		}
-	} else if cmakeCfg.Found && cmakeCfg.ChipHint != "" {
-		if c := DetectChipFromText(cmakeCfg.ChipHint); c != nil {
-			chip = c
-		}
-	}
-	if chip == nil {
-		chip = ChipByName(DefaultChipName)
-		report.Notes = append(report.Notes, "未在工程中识别到明确芯片型号，默认使用 "+DefaultChipName+"（可在顶部随时切换）")
-	}
-	report.Chip = chip.Name
-
-	// Extract functions in deterministic file order; user/main files first.
-	funcs := extractFuncsFromTexts(analysis)
-	report.Functions = len(funcs)
-
-	proj := NewProject(projectName, chip.Name)
-	proj.ImportedFrom = absRoot
-	proj.PreserveSourceTree = true
-	proj.ImportedFiles = importedFiles
-	proj.ImportedBin = importedBin
-	proj.ImportedRaw = importedRaw
-	proj.ImportedEncoding = importedEncoding
-	mainRoutine := proj.Main()
-	mainRoutine.Blocks = []*Block{}
-	mainRoutine.Edges = []Edge{}
-	mainRoutine.Imported = true
-
-	mainFound, subCount := buildRoutinesFromFuncs(proj, funcs, report)
-	if !mainFound {
-		report.Notes = append(report.Notes, "未识别到 main() 函数，已创建空白主程序画布，所有源码与函数均已保留")
-	}
-	if keilCfg.Found {
-		ApplyKeilConfigToProject(proj, keilCfg)
-		msg := "已读取 Keil 工程配置：" + keilCfg.File
-		if keilCfg.TargetName != "" {
-			msg += "（Target " + keilCfg.TargetName + "）"
-		}
-		msg += " · 芯片 " + proj.Chip + " · 编译器 " + proj.Settings.Toolchain + " · " + proj.Settings.OptLevel + " · " + strings.ToUpper(proj.Settings.CStandard)
-		msg += " · 宏定义 " + itoa(len(proj.Settings.Defines)) + " 个 · 头文件路径 " + itoa(len(proj.Settings.IncludePaths)) + " 个"
-		if keilCfg.ScatterFile != "" {
-			msg += " · 分散加载 " + keilCfg.ScatterFile
-		}
-		proj.ImportNotes = append(proj.ImportNotes, msg)
-	} else if cmakeCfg.Found {
-		ApplyCMakeConfigToProject(proj, cmakeCfg)
-		msg := "已读取 CMake 工程配置：" + cmakeCfg.File + " · 工具链 " + proj.Settings.Toolchain + " · " + proj.Settings.OptLevel + " · " + strings.ToUpper(proj.Settings.CStandard)
-		msg += " · 宏定义 " + itoa(len(proj.Settings.Defines)) + " 个 · 头文件路径 " + itoa(len(proj.Settings.IncludePaths)) + " 个"
-		proj.ImportNotes = append(proj.ImportNotes, msg)
-	}
-
-	proj.BusinessCode = "/* 导入工程保留的业务代码区域：可继续在此编写全局变量、辅助函数等文件作用域代码。 */\n"
-	if mainFound && mainRoutine.SourceRef != "" {
-		parts := strings.SplitN(mainRoutine.SourceRef, ":", 2)
-		if src, ok := importedFiles[parts[0]]; ok {
-			if preamble := ExtractFileScopePreamble(src); strings.TrimSpace(preamble) != "" {
-				proj.BusinessCode = "/* 原 main 源文件（" + parts[0] + "）的文件作用域声明：头文件 / 宏 / 类型 / 全局变量 / 原型 */\n" + preamble + "\n"
-			}
-		}
-	}
-	// Module hints.
-	moduleList := []string{}
-	for _, m := range ListModules() {
-		if moduleHits[m.Name] {
-			moduleList = append(moduleList, m.Name)
-		}
-	}
-	report.Modules = moduleList
-
-	noteHead := "已识别工程文件：" + itoa(filesKept) + " 个（原样保留，导出时一并写出）"
-	proj.ImportNotes = append(proj.ImportNotes, noteHead)
-	if len(funcs) > 0 {
-		proj.ImportNotes = append(proj.ImportNotes, "已拆分函数："+itoa(len(funcs))+" 个（main + "+itoa(subCount)+" 个子程序）")
-	} else {
-		proj.ImportNotes = append(proj.ImportNotes, "未识别到 C 函数定义：源码已保留，可在画布中手动添加代码块")
-	}
-	if mainFound {
-		proj.ImportNotes = append(proj.ImportNotes, "主程序来源："+report.DetectedMain)
-	}
-	if report.PatternBlocks+report.FallbackBlocks > 0 {
-		proj.ImportNotes = append(proj.ImportNotes, "逆向图形化：已识别并转换为图形块 "+itoa(report.PatternBlocks)+" 个；无法识别的语句以原生 C 代码块无损保留 "+itoa(report.FallbackBlocks)+" 个")
-	}
-	if len(moduleList) > 0 {
-		proj.ImportNotes = append(proj.ImportNotes, "检测到无线模块线索："+strings.Join(moduleList, "、"))
-	}
-	if len(importedBin) > 0 {
-		proj.ImportNotes = append(proj.ImportNotes, "非 UTF-8 源码以 Base64 原样保留："+itoa(len(importedBin))+" 个")
-	}
-	report.FilesKept = filesKept
-	report.Routines = len(proj.Routines)
-	report.Notes = append(report.Notes, proj.ImportNotes...)
-	return proj, report, nil
+	return c.build(absRoot, func(cfg *KeilConfig) int {
+		return captureExternalKeilDependencies(absRoot, cfg, c.importedFiles, c.importedBin, c.importedRaw, c.importedEncoding)
+	})
 }
-
 func isExternalKeilPath(rel string) bool {
 	rel = strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
 	return rel == ".." || strings.HasPrefix(rel, "../")
@@ -508,6 +345,20 @@ func ImportSourceFile(path string) (*Project, *ImportReport, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return importSourceFromBytes(filepath.Base(abs), raw, filepath.Dir(abs))
+}
+
+// ImportSourceFileFromMemory imports a single source file picked in the
+// browser, where only the file name and bytes are available.
+func ImportSourceFileFromMemory(base string, raw []byte) (*Project, *ImportReport, error) {
+	base = path.Base(strings.ReplaceAll(strings.TrimSpace(base), "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		base = "imported.c"
+	}
+	return importSourceFromBytes(base, raw, "")
+}
+
+func importSourceFromBytes(base string, raw []byte, displayDir string) (*Project, *ImportReport, error) {
 	text := ""
 	enc := ""
 	if utf8.Valid(raw) {
@@ -518,10 +369,13 @@ func ImportSourceFile(path string) (*Project, *ImportReport, error) {
 	} else {
 		text = strings.ToValidUTF8(string(raw), "?")
 	}
-	base := filepath.Base(abs)
 	ext := strings.ToLower(filepath.Ext(base))
 	name := strings.TrimSuffix(base, filepath.Ext(base))
-	report := &ImportReport{Folder: abs, Mode: "单文件导入"}
+	reportPath := base
+	if displayDir != "" {
+		reportPath = filepath.Join(displayDir, base)
+	}
+	report := &ImportReport{Folder: reportPath, Mode: "单文件导入"}
 
 	chip := DetectChipFromText(text)
 	if chip == nil {
@@ -531,7 +385,7 @@ func ImportSourceFile(path string) (*Project, *ImportReport, error) {
 	report.Chip = chip.Name
 
 	proj := NewProject(name, chip.Name)
-	proj.ImportedFrom = filepath.Dir(abs)
+	proj.ImportedFrom = displayDir
 	proj.ImportedFiles = map[string]string{base: text}
 	if enc == "gbk" {
 		proj.ImportedEncoding = map[string]string{base: "gbk"}
@@ -577,7 +431,6 @@ func ImportSourceFile(path string) (*Project, *ImportReport, error) {
 	report.Notes = append(report.Notes, proj.ImportNotes...)
 	return proj, report, nil
 }
-
 func extractFuncsFromTexts(analysis map[string]string) []CFunc {
 	paths := make([]string, 0, len(analysis))
 	for rel := range analysis {

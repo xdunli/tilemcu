@@ -41,6 +41,9 @@ func writeAutoSaveDraftFile(d autoSaveDraft) error {
 	if err != nil {
 		return err
 	}
+	if isBrowserRuntime() {
+		return browserSaveAutoSaveDraft(raw)
+	}
 	path := autoSaveDraftPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -71,10 +74,31 @@ func (a *App) writeAutoSaveDraft(digest string) error {
 }
 
 func (a *App) clearAutoSaveDraft() {
+	if isBrowserRuntime() {
+		browserRemoveAutoSaveDraft()
+		a.autoSaveLastDigest = ""
+		return
+	}
 	path := autoSaveDraftPath()
 	_ = os.Remove(path)
 	_ = os.Remove(path + ".tmp")
 	a.autoSaveLastDigest = ""
+}
+
+func readAutoSaveDraftRaw() ([]byte, error) {
+	if isBrowserRuntime() {
+		return browserLoadAutoSaveDraft()
+	}
+	return os.ReadFile(autoSaveDraftPath())
+}
+
+func discardCorruptAutoSaveDraft() {
+	if isBrowserRuntime() {
+		browserRemoveAutoSaveDraft()
+		return
+	}
+	path := autoSaveDraftPath()
+	_ = os.Rename(path, path+".corrupt")
 }
 
 // scheduleAutoSave debounces autosave writes while the user is typing/dragging
@@ -133,7 +157,12 @@ func (a *App) flushAutoSave() bool {
 	}
 	if err := a.writeAutoSaveDraft(digest); err != nil {
 		a.autoSaveNotice = "自动保存草稿失败"
-		a.status = "自动保存草稿失败：" + err.Error()
+		if isBrowserRuntime() {
+			a.autoSaveNotice = "自动草稿未保存"
+			a.status = "工程较大，自动草稿未能保存；请按 Ctrl+S 下载工程文件"
+		} else {
+			a.status = "自动保存草稿失败：" + err.Error()
+		}
 		a.redraw()
 		return false
 	}
@@ -148,8 +177,7 @@ func (a *App) flushAutoSave() bool {
 // restores it into the app as an unsaved project. It returns true when a draft
 // was recovered.
 func (a *App) restoreRecoveredDraft() bool {
-	path := autoSaveDraftPath()
-	raw, err := os.ReadFile(path)
+	raw, err := readAutoSaveDraftRaw()
 	if err != nil {
 		return false
 	}
@@ -157,18 +185,19 @@ func (a *App) restoreRecoveredDraft() bool {
 	if err := json.Unmarshal(raw, &d); err != nil || d.Format != autoSaveFormat || d.Project == nil {
 		// A corrupt draft cannot be recovered; keep a copy for debugging and
 		// avoid repeatedly failing at every launch.
-		_ = os.Rename(path, path+".corrupt")
+		discardCorruptAutoSaveDraft()
 		return false
 	}
 	p := d.Project
 	if err := validateLoadedProject(p); err != nil {
-		_ = os.Rename(path, path+".corrupt")
+		discardCorruptAutoSaveDraft()
 		return false
 	}
 	recoveredAt := time.Now()
 	if d.UpdatedUnix > 0 {
 		recoveredAt = time.Unix(d.UpdatedUnix, 0)
 	}
+	a.invalidateProjectCaches()
 	a.proj = p
 	a.projectPath = strings.TrimSpace(d.ProjectPath)
 	if a.projectPath != "" {

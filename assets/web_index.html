@@ -63,6 +63,177 @@
     </div>
     <script src="wasm_exec.js"></script>
     <script>
+      (function () {
+        const SKIP_DIRS = new Set(['.git', '.svn', '.hg', 'node_modules', '__pycache__', 'objects', 'listings', 'build', 'debug', 'release', 'rte', '.vs', '.idea', 'out', 'target']);
+        const TEXT_EXT = new Set(['.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.s', '.a51', '.a251', '.uvprojx', '.uvoptx', '.uvproj', '.uvopt', '.ioc', '.ld', '.sct', '.icf', '.ini', '.txt', '.md', '.json', '.cmake', '.mk', '.py', '.bat', '.sh', '.xml', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.inl', '.inc', '.asm', '.dts', '.dtsi']);
+        const MAX_TOTAL = 48 * 1024 * 1024;
+        const MAX_FILES = 3000;
+
+        function extensionOf(name) {
+          const i = name.lastIndexOf('.');
+          return i >= 0 ? name.slice(i).toLowerCase() : '';
+        }
+
+        function classifyEntry(rel, size) {
+          const parts = rel.split('/').filter(Boolean);
+          for (let i = 0; i < parts.length - 1; i++) {
+            if (SKIP_DIRS.has(parts[i].toLowerCase())) return null;
+          }
+          const base = parts[parts.length - 1] || '';
+          const lower = base.toLowerCase();
+          const ext = extensionOf(lower);
+          const isLib = ext === '.lib' || ext === '.a';
+          const isSpecial = lower === 'makefile' || lower === 'cmakelists.txt' || lower === 'kconfig' || lower === 'prj.conf';
+          if (!TEXT_EXT.has(ext) && !isSpecial && !isLib) return null;
+          const limit = isLib ? 32 * 1024 * 1024 : 768 * 1024;
+          if (size <= 0 || size > limit) return null;
+          return { isLib: isLib };
+        }
+
+        function bytesToBase64(u8) {
+          let out = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < u8.length; i += chunk) {
+            out += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+          }
+          return btoa(out);
+        }
+
+        async function readPickedFiles(fileList, isDirectory) {
+          const list = Array.from(fileList || []);
+          if (!list.length) return null;
+          let rootName = '';
+          const entries = [];
+          for (const file of list) {
+            let rel = (isDirectory ? (file.webkitRelativePath || file.name) : file.name) || '';
+            rel = rel.replace(/\\/g, '/').replace(/^\.?\//, '');
+            if (!rel) continue;
+            if (isDirectory) {
+              const i = rel.indexOf('/');
+              if (i > 0) {
+                if (!rootName) rootName = rel.slice(0, i);
+                rel = rel.slice(i + 1);
+              }
+            }
+            if (!rel) continue;
+            entries.push({ file: file, rel: rel });
+          }
+          entries.sort(function (a, b) { return a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0; });
+          const files = [];
+          let total = 0;
+          for (const item of entries) {
+            if (files.length >= MAX_FILES || total >= MAX_TOTAL) break;
+            const meta = classifyEntry(item.rel, item.file.size);
+            if (!meta) continue;
+            if (total + item.file.size > MAX_TOTAL) continue;
+            const buf = await item.file.arrayBuffer();
+            const u8 = new Uint8Array(buf);
+            if (!meta.isLib) {
+              let hasNul = false;
+              const n = Math.min(u8.length, 1024);
+              for (let i = 0; i < n; i++) {
+                if (u8[i] === 0) { hasNul = true; break; }
+              }
+              if (hasNul) continue;
+            }
+            files.push({ path: item.rel, data: bytesToBase64(u8) });
+            total += u8.length;
+          }
+          if (isDirectory) {
+            if (!rootName) rootName = 'imported_project';
+            return { name: rootName, files: files };
+          }
+          return { name: '', files: files };
+        }
+
+        function pickWithInput(options) {
+          return new Promise(function (resolve, reject) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.multiple = !!options.multiple;
+            input.style.position = 'fixed';
+            input.style.left = '-9999px';
+            input.style.top = '0';
+            if (options.directory) {
+              input.setAttribute('webkitdirectory', '');
+              input.setAttribute('directory', '');
+              try { input.webkitdirectory = true; } catch (_) {}
+            }
+            if (options.accept) input.accept = options.accept;
+            document.body.appendChild(input);
+            let settled = false;
+            let focusTimer = null;
+            function cleanup() {
+              if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+              window.removeEventListener('focus', onFocus);
+              try { input.value = ''; } catch (_) {}
+              if (input.parentNode) input.parentNode.removeChild(input);
+            }
+            function finish(value, err) {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              if (err) reject(err); else resolve(value);
+            }
+            function onFocus() {
+              if (focusTimer) clearTimeout(focusTimer);
+              focusTimer = setTimeout(function () {
+                if (!settled && (!input.files || input.files.length === 0)) finish(null);
+              }, 900);
+            }
+            input.addEventListener('change', function () {
+              readPickedFiles(input.files, !!options.directory)
+                .then(function (res) { finish(res); })
+                .catch(function (e) { finish(null, e || new Error('读取所选文件失败')); });
+            });
+            input.addEventListener('cancel', function () { finish(null); });
+            window.addEventListener('focus', onFocus);
+            input.click();
+          });
+        }
+
+        window.tilemcuPickProjectFolder = function () {
+          if (!('webkitdirectory' in document.createElement('input'))) {
+            return Promise.reject(new Error('当前浏览器不支持选择文件夹，请使用新版 Chrome、Edge、Firefox 或 Safari'));
+          }
+          return pickWithInput({ multiple: true, directory: true });
+        };
+        window.tilemcuPickFiles = function (accept, multiple) {
+          return pickWithInput({ multiple: !!multiple, directory: false, accept: accept || '' });
+        };
+        window.tilemcuDownloadFile = function (filename, base64, mime) {
+          try {
+            const bin = atob(base64 || '');
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename || 'download';
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+            return true;
+          } catch (_) {
+            return false;
+          }
+        };
+      window.tilemcuStorage = {
+          get: function (key) {
+            try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
+          },
+          set: function (key, value) {
+            try { window.localStorage.setItem(key, value); return true; } catch (_) { return false; }
+          },
+          remove: function (key) {
+            try { window.localStorage.removeItem(key); } catch (_) {}
+          }
+        };
+      })();
+    </script>
+    <script>
       const boot = document.getElementById('boot');
       const errBox = document.getElementById('error');
       const progressBox = document.querySelector('.progress');
