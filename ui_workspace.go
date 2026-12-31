@@ -400,6 +400,22 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 										}
 									})
 								})
+								card = card.ContextMenu(func(m *ui.Menu) {
+									if menuItem(m, "check-line", "使用此模板新建工程").Chosen() {
+										a.newFromTemplate(t)
+									}
+									m.Separator()
+									if menuItem(m, "file-copy-line", "复制模板名称").Chosen() {
+										a.copyTextValue("模板名称", t.Name)
+									}
+									if menuItem(m, "cpu-line", "复制模板说明").Chosen() {
+										a.copyTextValue("模板说明", fmt.Sprintf("%s · %s · %s · %s", t.Name, t.Badge, t.Chip, t.Description))
+									}
+									if menuItem(m, "information-line", "查看模板摘要").Chosen() {
+										a.status = t.Name + " · " + t.Chip + " · " + t.Description
+										a.toast(fitRunes(t.Name+"："+t.Description, 96))
+									}
+								})
 							}
 						})
 					}
@@ -485,6 +501,21 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 							}
 							if restore.Clicked() {
 								a.restoreVersion(ver.Path)
+							}
+						})
+						row = row.ContextMenu(func(m *ui.Menu) {
+							if menuItem(m, "history-line", "恢复此版本到画布").Disabled(a.versionRestoring).Chosen() {
+								a.restoreVersion(ver.Path)
+							}
+							m.Separator()
+							if menuItem(m, "file-copy-line", "复制版本标签").Chosen() {
+								a.copyTextValue("版本标签", ver.Label)
+							}
+							if menuItem(m, "clipboard-line", "复制归档文件路径").Chosen() {
+								a.copyTextValue("归档文件路径", ver.Path)
+							}
+							if menuItem(m, "information-line", "复制版本摘要").Chosen() {
+								a.copyTextValue("版本摘要", fmt.Sprintf("%s · %s · %s", ver.Label, formatFileSize(ver.Size), ver.Path))
 							}
 						})
 					}

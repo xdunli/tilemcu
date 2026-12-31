@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -108,23 +109,46 @@ func (a *App) view(c *ui.Context) {
 	a.exportDialog(c, p)
 	a.unsavedDialog(c, p)
 	a.chipPickerDialog(c, p)
+	a.renameDialog(c, p)
 }
 
 // ---- Header ----
 
 func (a *App) header(c *ui.Context, p palette) {
 	ui.Row(c).FillWidth().Height(50).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface).Children(func() {
+		brandMenu := func(m *ui.Menu) {
+			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
+				a.guideOpen = true
+			}
+			if menuItem(m, "settings-3-line", "打开工程设置…").Chosen() {
+				a.openSettingsDialog()
+			}
+			if menuItem(m, "map-pin-line", "打开引脚图…").Chosen() {
+				a.openPinout("")
+			}
+			m.Separator()
+			themeLabel := "切换为深色主题"
+			if a.themeDark {
+				themeLabel = "切换为浅色主题"
+			}
+			if menuItem(m, "palette-line", themeLabel).Chosen() {
+				a.themeDark = !a.themeDark
+			}
+		}
+		var brandIcon ui.Element
 		if brandLogo != nil {
-			ui.Image(c, brandLogo).Width(32).Height(32).Tooltip("TileMCU · M 电路走线品牌标识（SVG 矢量高清）")
+			brandIcon = ui.Image(c, brandLogo).Width(32).Height(32).Tooltip("TileMCU · M 电路走线品牌标识（SVG 矢量高清）· 右键查看快捷菜单")
 		} else {
-			ui.Box(c).Width(32).Height(32).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			brandIcon = ui.Box(c).Width(32).Height(32).Radius(8).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "T").FontSize(16).Bold().TextColor(ui.Hex("#ffffff"))
 			})
 		}
-		ui.Column(c).Gap(0).Shrink(0).Children(func() {
+		brandIcon = brandIcon.ContextMenu(brandMenu)
+		titleCol := ui.Column(c).Gap(0).Shrink(0).ContextMenu(brandMenu).Children(func() {
 			ui.Text(c, "TileMCU").FontSize(14).Bold().TextColor(p.Text).SingleLine()
 			ui.Text(c, "原生可视化开发 · 上手指南").FontSize(9.5).TextColor(p.Text3).SingleLine()
 		})
+		_ = titleCol
 
 		nameInput := ui.TextInput(c, &a.projectNameEdit).Width(190).FontSize(12).Label("工程名称")
 		nameInput.OnChange(func() {
@@ -146,9 +170,24 @@ func (a *App) header(c *ui.Context, p palette) {
 		chipCount := CatalogChipCount()
 		chipTip := fmt.Sprintf("目标芯片：%s\n点击打开芯片选择器：共 %d 款芯片，支持搜索与按厂商 / 内核 / 系列分类筛选", a.proj.Chip, chipCount)
 		chipBtn := iconButton(c, "cpu-line", "芯片 · "+fitRunes(a.proj.Chip, 18)+"  ▾", chipTip)
-		if chipBtn.Clicked() {
+		if chipBtn.Clicked() && !a.dialogBusy {
 			a.openChipPicker("header")
 		}
+		chipBtn = chipBtn.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "cpu-line", "打开芯片选择器…").Disabled(a.dialogBusy).Chosen() {
+				a.openChipPicker("header")
+			}
+			if menuItem(m, "map-pin-line", "打开引脚图…").Chosen() {
+				a.openPinout("")
+			}
+			if menuItem(m, "settings-3-line", "打开工程设置…").Chosen() {
+				a.openSettingsDialog()
+			}
+			m.Separator()
+			if menuItem(m, "clipboard-line", "复制芯片型号").Chosen() {
+				a.copyTextValue("芯片型号", a.proj.Chip)
+			}
+		})
 
 		ui.Box(c).Grow(1)
 
@@ -180,6 +219,18 @@ func (a *App) header(c *ui.Context, p palette) {
 		if compileBtn.Clicked() && !a.dialogBusy {
 			a.startCompile()
 		}
+		compileBtn = compileBtn.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "terminal-box-line", "开始编译检查").Disabled(a.dialogBusy).Chosen() {
+				a.startCompile()
+			}
+			if menuItem(m, "settings-3-line", "打开工程设置（编译器 / 工具链）…").Chosen() {
+				a.openSettingsDialog()
+			}
+			m.Separator()
+			if menuItem(m, "clipboard-line", "复制目标芯片型号").Chosen() {
+				a.copyTextValue("芯片型号", a.proj.Chip)
+			}
+		})
 		expTip := "导出完整可编译 C 工程（Ctrl+E）；首次点击可选择目标平台与目录"
 		if strings.TrimSpace(a.proj.ExportDir) != "" {
 			expTip = "一键更新上次导出目录：" + a.proj.ExportDir + "（目标：" + ExportTargetLabel(EffectiveExportTarget(a.proj)) + "，Ctrl+E）。点击右侧 ▾ 可切换目标或目录"
@@ -192,10 +243,37 @@ func (a *App) header(c *ui.Context, p palette) {
 		if expCfg.Clicked() && !a.dialogBusy {
 			a.openExportDialog()
 		}
+		expMenu := func(m *ui.Menu) {
+			if menuItem(m, "export-line", "一键更新导出（"+ExportTargetLabel(EffectiveExportTarget(a.proj))+"）").Disabled(a.dialogBusy).Chosen() {
+				a.startExport()
+			}
+			if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+				a.openExportDialog()
+			}
+			m.Separator()
+			if menuItem(m, "folder-3-line", "复制上次导出目录").Disabled(strings.TrimSpace(a.proj.ExportDir) == "").Chosen() {
+				a.copyTextValue("导出目录", a.proj.ExportDir)
+			}
+		}
+		exp = exp.ContextMenu(expMenu)
+		expCfg = expCfg.ContextMenu(expMenu)
 		aiBtn := primaryIconButton(c, "robot-2-line", "AI 版图", "用中文描述生成版图，可自定义 AI 接口（Ctrl+B）")
 		if aiBtn.Clicked() {
 			a.openAIModal()
 		}
+		aiBtn = aiBtn.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "robot-2-line", "AI 生成版图…").Chosen() {
+				a.openAIModal()
+			}
+			if menuItem(m, "sparkling-line", "AI 芯片识别说明").Chosen() {
+				a.toast("AI 版图会先识别描述里的芯片型号，与当前芯片不同时会提示并切换")
+				a.status = "AI 版图会先识别描述里的芯片型号；未保存工程会先提示保存或另存"
+			}
+			m.Separator()
+			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
+				a.guideOpen = true
+			}
+		})
 		pinBtn := iconOnlyButton(c, "map-pin-line", "引脚图：查看芯片引脚图、占用情况并一键修复冲突")
 		if pinBtn.Clicked() {
 			a.openPinout("")
@@ -212,6 +290,18 @@ func (a *App) header(c *ui.Context, p palette) {
 		if themeBtn.Clicked() {
 			a.themeDark = !a.themeDark
 		}
+		themeBtn = themeBtn.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "palette-line", themeTip).Chosen() {
+				a.themeDark = !a.themeDark
+			}
+			if menuItem(m, "settings-3-line", "打开工程设置…").Chosen() {
+				a.openSettingsDialog()
+			}
+			m.Separator()
+			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
+				a.guideOpen = true
+			}
+		})
 	})
 	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
 }
@@ -251,6 +341,37 @@ func (a *App) leftSidebar(c *ui.Context, p palette) {
 					ui.Icon(c, remixIcon(tb.icon)).FontSize(13).Shrink(0).TextColor(col)
 					ui.Text(c, tb.label).FontSize(10.6).TextColor(col).SingleLine()
 				})
+				btn = btn.ContextMenu(func(m *ui.Menu) {
+					tabLabel := []string{"积木库", "子程序与函数画布", "源码文件"}[tb.idx]
+					if menuItem(m, "layout-grid-line", "切换到「"+tabLabel+"」").Chosen() {
+						a.leftTab = tb.idx
+					}
+					m.Separator()
+					switch tb.idx {
+					case 0:
+						if menuItem(m, "close-circle-line", "清空积木搜索").Disabled(a.paletteSearch == "").Chosen() {
+							a.paletteSearch = ""
+						}
+						if menuItem(m, "arrow-up-s-line", "折叠已展开的型号分组").Disabled(a.paletteExpanded == "").Chosen() {
+							a.paletteExpanded = ""
+						}
+					case 1:
+						if menuItem(m, "add-line", "新建子程序画布").Chosen() {
+							a.addRoutineAction()
+						}
+					case 2:
+						if menuItem(m, "folder-open-line", "添加源码文件…").Disabled(a.dialogBusy).Chosen() {
+							a.startAddSourceFiles()
+						}
+						if menuItem(m, "file-add-line", "新建 .c 文件").Chosen() {
+							a.createNewSourceFile()
+						}
+					}
+					m.Separator()
+					if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
+						a.guideOpen = true
+					}
+				})
 			}
 		})
 
@@ -279,7 +400,7 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 	query := strings.ToLower(strings.TrimSpace(a.paletteSearch))
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		col := ui.Column(c).FillWidth().Gap(4).Padding(0, 2, 12, 2)
-		col.Children(func() {
+		col = col.Children(func() {
 			if query != "" {
 				shown := 0
 				modelResults := SearchModelBlocks(query)
@@ -379,18 +500,18 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 			// Multi-vendor wireless module library, every model expands to its own blocks.
 			modCats := []string{"lora", "lora_uart", "lorawan", "wifi", "nbiot", "cat1", "gsm", "ble", "gnss", "g24", "rf433", "uwb"}
 			modHints := map[string]string{
-				"lora":     "SPI 接口（SX127x / SX126x / LLCC68 / RFM9x / E22 / DRF 等）：初始化后直接接「LoRa 参数配置 → 进入接收 / 发送 → 收到消息回调」，全部通过 SPI 寄存器与命令控制。",
+				"lora":      "SPI 接口（SX127x / SX126x / LLCC68 / RFM9x / E22 / DRF 等）：初始化后直接接「LoRa 参数配置 → 进入接收 / 发送 → 收到消息回调」，全部通过 SPI 寄存器与命令控制。",
 				"lora_uart": "UART / AT 接口 LoRa 模组：通过串口 AT 指令配置频率、扩频因子、功率，支持收发、休眠与回调。",
-				"lorawan":  "LoRaWAN 模组（Ra-08 / E220 / LM401 等）：参数配置 → OTAA/ABP 入网 → 上行发送 / 下行接收。",
-				"wifi":     "乐鑫 / 安信可 ESP 系列 WiFi AT 模组：串口初始化 → AT 指令 / 连接热点 / TCP / MQTT / URC 监听。",
-				"nbiot":    "移远 / 中移 / 芯讯通 / 有方 NB-IoT 模组：串口初始化 → AT 指令 / 注网 / TCP / MQTT / URC。",
-				"cat1":     "4G Cat.1 模组：移远 / 合宙 / 中移 / 芯讯通，串口 AT 控制。",
-				"gsm":      "GSM / GPRS 模组：SIMCom / 移远 / 合宙。",
-				"ble":      "蓝牙串口 / BLE AT 模组：HC / JDY / DX 系列。",
-				"gnss":     "GNSS 定位模组：u-blox / 中科微 / 移远 / BN 系列，NMEA 接收与配置。",
-				"g24":      "2.4G SPI 模组（nRF24L01 / XL2400 / LT8920 / CC2500 / A7105 等）：SPI 寄存器配置与收发。",
-				"rf433":    "RF433 无线串口模组：AT 指令与透传收发。",
-				"uwb":      "UWB 模组：AT 测距与收发。",
+				"lorawan":   "LoRaWAN 模组（Ra-08 / E220 / LM401 等）：参数配置 → OTAA/ABP 入网 → 上行发送 / 下行接收。",
+				"wifi":      "乐鑫 / 安信可 ESP 系列 WiFi AT 模组：串口初始化 → AT 指令 / 连接热点 / TCP / MQTT / URC 监听。",
+				"nbiot":     "移远 / 中移 / 芯讯通 / 有方 NB-IoT 模组：串口初始化 → AT 指令 / 注网 / TCP / MQTT / URC。",
+				"cat1":      "4G Cat.1 模组：移远 / 合宙 / 中移 / 芯讯通，串口 AT 控制。",
+				"gsm":       "GSM / GPRS 模组：SIMCom / 移远 / 合宙。",
+				"ble":       "蓝牙串口 / BLE AT 模组：HC / JDY / DX 系列。",
+				"gnss":      "GNSS 定位模组：u-blox / 中科微 / 移远 / BN 系列，NMEA 接收与配置。",
+				"g24":       "2.4G SPI 模组（nRF24L01 / XL2400 / LT8920 / CC2500 / A7105 等）：SPI 寄存器配置与收发。",
+				"rf433":     "RF433 无线串口模组：AT 指令与透传收发。",
+				"uwb":       "UWB 模组：AT 测距与收发。",
 			}
 			for _, cat := range modCats {
 				mods := make([]ModuleSpec, 0)
@@ -426,6 +547,21 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				}
 			}
 			ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
+		})
+		col = col.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "search-line", "聚焦搜索框并清空关键词").Disabled(a.paletteSearch == "").Chosen() {
+				a.paletteSearch = ""
+			}
+			if menuItem(m, "arrow-up-s-line", "折叠已展开的型号 / 元器件分组").Disabled(a.paletteExpanded == "").Chosen() {
+				a.paletteExpanded = ""
+			}
+			m.Separator()
+			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
+				a.guideOpen = true
+			}
+			if menuItem(m, "layout-grid-line", "打开可视化画布").Chosen() {
+				a.centerTab = 0
+			}
 		})
 	})
 }
@@ -491,6 +627,9 @@ func (a *App) paletteItem(c *ui.Context, p palette, kind, presetModule, label, s
 		})
 		ui.Icon(c, remixIcon("add-line")).FontSize(14).TextColor(p.Text4).Shrink(0)
 	})
+	item = item.ContextMenu(func(m *ui.Menu) {
+		a.paletteItemMenu(m, kindL, modL, labelL, sub, catL)
+	})
 }
 
 func (a *App) paletteModuleItem(c *ui.Context, p palette, m ModuleSpec) {
@@ -508,7 +647,7 @@ func (a *App) paletteComponentItem(c *ui.Context, p palette, cs ComponentSpec) {
 // paletteExpandHeader renders an expandable model/family row. Click folds or
 // unfolds the model-specific blocks beneath it; only one group stays open so
 // long multi-vendor lists remain manageable.
-func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title, sub, accentKey, badgeText string) bool {
+func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title, sub, accentKey, badgeText string, extraMenu func(m *ui.Menu)) bool {
 	expanded := a.paletteExpanded == key
 	accent := categoryColor(accentKey, p)
 	row := ui.ButtonBase(c).FillWidth().Height(48).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Border(1, p.Border).Background(p.Surface2)
@@ -543,6 +682,9 @@ func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title
 		}
 		ui.Icon(c, remixIcon(chevron)).FontSize(16).TextColor(p.Text3).Shrink(0)
 	})
+	if extraMenu != nil {
+		row = row.ContextMenu(extraMenu)
+	}
 	return expanded
 }
 
@@ -552,7 +694,46 @@ func (a *App) paletteModelGroup(c *ui.Context, p palette, m ModuleSpec) {
 	key := "mod:" + m.Name
 	defs := ModelBlocksForModule(m.Name)
 	sub := fmt.Sprintf("%s · %s · %s · %d 个型号专属积木", m.Vendor, m.Chip, m.Interface, len(defs))
-	expanded := a.paletteExpandHeader(c, p, key, moduleIconName(m.Category), m.Name, sub, "module:"+m.Category, fmt.Sprintf("%d", len(defs)))
+	menu := func(menu *ui.Menu) {
+		toggleLabel := "展开 " + m.Name + " 的全部专属积木"
+		toggleIcon := "arrow-down-s-line"
+		if a.paletteExpanded == key {
+			toggleLabel = "收起 " + m.Name + " 的专属积木"
+			toggleIcon = "arrow-up-s-line"
+		}
+		if menuItem(menu, toggleIcon, toggleLabel).Chosen() {
+			if a.paletteExpanded == key {
+				a.paletteExpanded = ""
+			} else {
+				a.paletteExpanded = key
+			}
+		}
+		initType := ""
+		for _, d := range defs {
+			if d.OpType == "module.init" {
+				initType = d.Type
+				break
+			}
+		}
+		if menuItem(menu, "add-line", "添加「"+m.Name+" 初始化」到画布中心").Disabled(initType == "").Chosen() {
+			a.addPaletteBlock(initType, "", m.Name+" 初始化", "module:"+m.Category, 0, 0, true)
+		}
+		menu.Separator()
+		if menuItem(menu, "clipboard-line", "复制型号名称").Chosen() {
+			a.copyTextValue("型号名称", m.Name)
+		}
+		if menuItem(menu, "cpu-line", "复制厂商 / 芯片 / 接口信息").Chosen() {
+			a.copyTextValue("型号信息", fmt.Sprintf("%s · %s · %s · %s", m.Name, m.Vendor, m.Chip, m.Interface))
+		}
+		if menuItem(menu, "information-line", "查看型号说明").Chosen() {
+			a.status = m.Name + " · " + m.Summary
+			a.toast(fitRunes(m.Name+"："+m.Summary, 96))
+		}
+		if menuItem(menu, "radar-line", "只显示该系列模组").Chosen() {
+			a.paletteSearch = m.Name
+		}
+	}
+	expanded := a.paletteExpandHeader(c, p, key, moduleIconName(m.Category), m.Name, sub, "module:"+m.Category, fmt.Sprintf("%d", len(defs)), menu)
 	if !expanded {
 		return
 	}
@@ -572,7 +753,36 @@ func (a *App) paletteComponentFamily(c *ui.Context, p palette, cs ComponentSpec)
 	defs := ModelBlocksForFamily(cs.ID)
 	modelList := strings.Split(cs.Models, " / ")
 	sub := fmt.Sprintf("%s · %s · %d 个型号专属积木", cs.Interface, cs.Models, len(defs))
-	expanded := a.paletteExpandHeader(c, p, key, componentIconName(cs), cs.Name, sub, "component:"+cs.Group, fmt.Sprintf("%d 款", len(modelList)))
+	menu := func(menu *ui.Menu) {
+		toggleLabel := "展开 " + cs.Name + " 的全部型号积木"
+		toggleIcon := "arrow-down-s-line"
+		if a.paletteExpanded == key {
+			toggleLabel = "收起 " + cs.Name + " 的型号积木"
+			toggleIcon = "arrow-up-s-line"
+		}
+		if menuItem(menu, toggleIcon, toggleLabel).Chosen() {
+			if a.paletteExpanded == key {
+				a.paletteExpanded = ""
+			} else {
+				a.paletteExpanded = key
+			}
+		}
+		if menuItem(menu, "add-line", "添加「通用 · "+cs.Name+" 初始化」到画布中心").Chosen() {
+			a.addPaletteBlock("component.init", cs.ID, "通用 · "+cs.Name+" 初始化", "component:"+cs.Group, 0, 0, true)
+		}
+		menu.Separator()
+		if menuItem(menu, "clipboard-line", "复制全部型号清单").Chosen() {
+			a.copyTextValue("型号清单", cs.Models)
+		}
+		if menuItem(menu, "file-copy-line", "复制元器件族名称").Chosen() {
+			a.copyTextValue("元器件族名称", cs.Name)
+		}
+		if menuItem(menu, "information-line", "查看族说明").Chosen() {
+			a.status = cs.Name + " · " + cs.Summary
+			a.toast(fitRunes(cs.Name+"："+cs.Summary, 96))
+		}
+	}
+	expanded := a.paletteExpandHeader(c, p, key, componentIconName(cs), cs.Name, sub, "component:"+cs.Group, fmt.Sprintf("%d 款", len(modelList)), menu)
 	if !expanded {
 		return
 	}
@@ -690,6 +900,33 @@ func (a *App) routinesTab(c *ui.Context, p palette) {
 						}
 					}
 				})
+				row = row.ContextMenu(func(m *ui.Menu) {
+					if menuItem(m, "layout-grid-line", "打开此画布").Chosen() {
+						a.selectRoutine(routine.ID)
+						a.centerTab = 0
+						if routine.Imported {
+							a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
+						}
+					}
+					if menuItem(m, "edit-line", "重命名画布…").Chosen() {
+						a.openRenameDialog("routine", routine.ID, routine.Name)
+					}
+					if menuItem(m, "file-copy-line", "复制为新子程序").Chosen() {
+						a.duplicateRoutineAction(routine.ID)
+					}
+					if menuItem(m, "clipboard-line", "复制子程序名称").Chosen() {
+						a.copyTextValue("子程序名称", routine.Name)
+					}
+					if routine.SourceRef != "" {
+						if menuItem(m, "file-code-line", "查看原函数源码").Chosen() {
+							a.openRoutineSource(routine)
+						}
+					}
+					m.Separator()
+					if menuItem(m, "delete-bin-line", "删除子程序画布").Danger().Disabled(routine.ID == a.proj.MainRoutine).Chosen() {
+						a.deleteRoutineAction(routine.ID)
+					}
+				})
 				_ = row
 			}
 			if a.proj.ImportedFrom != "" {
@@ -760,6 +997,31 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 					ui.Text(c, pp).FontSize(11.3).TextColor(p.Text2).SingleLine().Grow(1)
 					ui.Text(c, tag).FontSize(9.2).TextColor(tagCol).Shrink(0)
 				})
+				btn = btn.ContextMenu(func(m *ui.Menu) {
+					if menuItem(m, "edit-line", "打开 / 编辑此源码").Chosen() {
+						a.openSourceFile(pp)
+					}
+					if isExtra {
+						if menuItem(m, "edit-line", "重命名新增文件…").Chosen() {
+							a.openRenameDialog("source", pp, strings.TrimPrefix(pp, "extra/"))
+						}
+					}
+					m.Separator()
+					if menuItem(m, "clipboard-line", "复制相对路径").Chosen() {
+						a.copyTextValue("源码相对路径", pp)
+					}
+					if menuItem(m, "file-copy-line", "复制文件名").Chosen() {
+						a.copyTextValue("源码文件名", filepath.Base(pp))
+					}
+					content := a.sourceContentForCopy(pp)
+					if menuItem(m, "braces-line", "复制文件内容").Disabled(content == "").Chosen() {
+						a.copyTextValue("文件内容", content)
+					}
+					m.Separator()
+					if menuItem(m, "delete-bin-line", "从工程移除引用（不删除磁盘文件，可撤销）").Danger().Chosen() {
+						a.removeSourceReferenceAction(pp)
+					}
+				})
 			}
 		})
 	})
@@ -799,6 +1061,51 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 					}
 					ui.Icon(c, remixIcon(tb.icon)).FontSize(14).Shrink(0).TextColor(col)
 					ui.Text(c, tb.label).FontSize(12).TextColor(col).SingleLine()
+				})
+				btn = btn.ContextMenu(func(m *ui.Menu) {
+					if menuItem(m, tb.icon, "切换到「"+tb.label+"」").Chosen() {
+						a.centerTab = tb.idx
+					}
+					switch tb.idx {
+					case 0:
+						m.Separator()
+						if menuItem(m, "fullscreen-line", "适应画布").Chosen() {
+							a.requestFit()
+						}
+						if menuItem(m, "flow-chart", "自动布局").Chosen() {
+							a.autoLayoutAction()
+						}
+						if menuItem(m, "arrow-up-s-line", "折叠左侧已展开分组").Disabled(a.paletteExpanded == "").Chosen() {
+							a.paletteExpanded = ""
+						}
+					case 1:
+						m.Separator()
+						if menuItem(m, "clipboard-line", "复制当前生成文件内容").Chosen() {
+							gen := GenerateProject(a.proj)
+							for _, f := range gen.Files {
+								if f.Path == a.genFile {
+									a.copyTextValue("生成文件内容", f.Content)
+									return
+								}
+							}
+							a.status = "当前没有可复制的生成文件"
+						}
+						if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+							a.openExportDialog()
+						}
+					case 2:
+						m.Separator()
+						if menuItem(m, "clipboard-line", "复制业务代码").Chosen() {
+							a.copyTextValue("业务代码", a.proj.BusinessCode)
+						}
+						if menuItem(m, "refresh-line", "恢复业务代码为模板注释").Chosen() {
+							a.markEdit()
+							a.proj.BusinessCode = "/* 在这里编写文件作用域的业务代码（全局变量、辅助函数等）。 */\n"
+							a.businessEdit = a.proj.BusinessCode
+							a.editSessionActive = false
+							a.status = "业务代码区已恢复模板内容"
+						}
+					}
 				})
 			}
 		})
@@ -930,6 +1237,9 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 			a.rotateSelectedBlocks()
 		}
 		canvas.ContextMenu(func(m *ui.Menu) {
+			if px, py, ok := canvas.PointerPosition(); ok {
+				a.selectCanvasAtLocal(px, py)
+			}
 			if menuItem(m, "fullscreen-line", "适应画布").Chosen() {
 				a.requestFit()
 			}
@@ -938,34 +1248,28 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 			}
 			m.Separator()
 			selCount := len(a.selectedBlockSet())
-			dupTitle := "复制所选代码块"
-			delTitle := "删除所选"
-			if selCount > 1 {
-				dupTitle = fmt.Sprintf("复制所选 %d 个代码块", selCount)
-				delTitle = fmt.Sprintf("删除所选 %d 个代码块", selCount)
+			a.canvasSelectionMenu(m)
+			if menuItem(m, "shape-line", "全选当前画布代码块").Chosen() {
+				a.selectAllCanvasBlocks()
 			}
-			if menuItem(m, "clockwise-line", "旋转所选 90°（空格）").Disabled(selCount == 0).Chosen() {
-				a.rotateSelectedBlocks()
-			}
-			if menuItem(m, "file-copy-line", dupTitle).Disabled(selCount == 0).Chosen() {
-				a.duplicateSelectedBlock()
-			}
-			if menuItem(m, "function-line", "封装所选为子程序（C 函数）").Disabled(selCount == 0).Chosen() {
-				a.encapsulateSelected()
-			}
-			if menuItem(m, "delete-bin-line", delTitle).Disabled(selCount == 0 && a.selectedEdgeID == "").Chosen() {
-				if selCount > 0 {
-					a.deleteSelectedBlock()
-				} else if a.selectedEdgeID != "" {
-					a.deleteSelectedEdge()
-				}
+			if menuItem(m, "close-circle-line", "取消选择").Disabled(selCount == 0 && a.selectedEdgeID == "").Chosen() {
+				a.clearSelection()
 			}
 			m.Separator()
+			if menuItem(m, "add-line", "新建子程序画布…").Chosen() {
+				a.addRoutineAction()
+			}
 			if menuItem(m, "robot-2-line", "AI 生成版图…").Chosen() {
 				a.openAIModal()
 			}
 			if menuItem(m, "map-pin-line", "打开引脚图…").Chosen() {
 				a.openPinout("")
+			}
+			if menuItem(m, "clipboard-line", "复制当前画布摘要").Chosen() {
+				r := a.currentRoutine()
+				if r != nil {
+					a.copyTextValue("画布摘要", fmt.Sprintf("%s · %d 个代码块 · %d 条连线", r.Name, len(r.Blocks), len(r.Edges)))
+				}
 			}
 		})
 	})
@@ -1049,6 +1353,26 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 							}
 							ui.Icon(c, remixIcon(fileIcon)).FontSize(14).TextColor(iconCol).Shrink(0)
 							ui.Text(c, pp).FontSize(11).TextColor(p.Text2).SingleLine().Grow(1)
+						})
+						item = item.ContextMenu(func(m *ui.Menu) {
+							if menuItem(m, "file-text-line", "查看此生成文件").Chosen() {
+								a.genFile = pp
+							}
+							m.Separator()
+							if menuItem(m, "file-copy-line", "复制文件路径").Chosen() {
+								a.copyTextValue("生成文件路径", pp)
+							}
+							if menuItem(m, "clipboard-line", "复制文件内容").Chosen() {
+								a.copyTextValue("生成文件内容", byPath[pp])
+							}
+							if menuItem(m, "information-line", "复制文件摘要").Chosen() {
+								content := byPath[pp]
+								a.copyTextValue("生成文件摘要", fmt.Sprintf("%s · %d 行 · %d 字节", pp, strings.Count(content, "\n")+1, len(content)))
+							}
+							m.Separator()
+							if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+								a.openExportDialog()
+							}
 						})
 					}
 				})
@@ -1178,7 +1502,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		if def == nil {
 			return
 		}
-		ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+		blockCard := ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 			blockCol := categoryColor(def.Category, p)
 			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Width(26).Height(26).Radius(7).Background(blockCol.Alpha(0.16)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
@@ -1287,6 +1611,32 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				}
 			})
 		})
+		blockCard.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "map-pin-line", "定位并适应到该代码块").Chosen() {
+				a.gotoBlock(r.ID, b.ID)
+				a.requestFit()
+			}
+			if menuItem(m, "edit-line", "重命名显示名称…").Chosen() {
+				a.openRenameDialog("block", b.ID, b.Label)
+			}
+			m.Separator()
+			if menuItem(m, "file-copy-line", "复制积木标题").Chosen() {
+				a.copyTextValue("积木标题", BlockLabel(b, a.proj))
+			}
+			if menuItem(m, "code-line", "复制积木类型标识").Chosen() {
+				a.copyTextValue("积木类型标识", b.Type)
+			}
+			if menuItem(m, "clipboard-line", "复制全部参数").Chosen() {
+				a.copyTextValue("积木参数", blockParamsSummary(b))
+			}
+			m.Separator()
+			if menuItem(m, "file-copy-line", "复制所选代码块").Chosen() {
+				a.duplicateSelectedBlock()
+			}
+			if menuItem(m, "delete-bin-line", "删除所选代码块").Danger().Chosen() {
+				a.deleteSelectedBlock()
+			}
+		})
 		return
 	}
 	if a.selectedEdgeID != "" {
@@ -1303,7 +1653,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 			if tb != nil {
 				toName = BlockLabel(tb, a.proj)
 			}
-			ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+			edgeCard := ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, remixIcon("git-commit-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 					ui.Text(c, "已选中连线").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
@@ -1314,13 +1664,33 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 					a.deleteSelectedEdge()
 				}
 			})
+			edgeInfo := fmt.Sprintf("%s [%s] → %s [%s]", fromName, e.FromPort, toName, e.ToPort)
+			edgeCard.ContextMenu(func(m *ui.Menu) {
+				if menuItem(m, "clipboard-line", "复制连线信息").Chosen() {
+					a.copyTextValue("连线信息", edgeInfo)
+				}
+				if fb != nil {
+					if menuItem(m, "map-pin-line", "定位到起点代码块").Chosen() {
+						a.gotoBlock(route.ID, fb.ID)
+					}
+				}
+				if tb != nil {
+					if menuItem(m, "map-pin-line", "定位到终点代码块").Chosen() {
+						a.gotoBlock(route.ID, tb.ID)
+					}
+				}
+				m.Separator()
+				if menuItem(m, "delete-bin-line", "删除这条连线").Danger().Chosen() {
+					a.deleteSelectedEdge()
+				}
+			})
 			return
 		}
 	}
 
 	// No selection: show current routine and project summary.
 	route := a.currentRoutine()
-	ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+	routeCard := ui.Column(c).FillWidth().Gap(7).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, remixIcon("layout-grid-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, "当前画布").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
@@ -1356,11 +1726,34 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		}
 		ui.Text(c, "点击画布上的代码块可编辑参数；从右侧输出端口拖到另一块左侧输入端口即可连线。").FontSize(10.5).TextColor(p.Text4).Wrap()
 	})
+	routeCard.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "layout-grid-line", "打开可视化画布").Chosen() {
+			a.centerTab = 0
+		}
+		if menuItem(m, "edit-line", "重命名画布…").Chosen() {
+			a.openRenameDialog("routine", route.ID, route.Name)
+		}
+		if menuItem(m, "flow-chart", "自动布局当前画布").Chosen() {
+			a.autoLayoutAction()
+		}
+		if menuItem(m, "fullscreen-line", "适应画布").Chosen() {
+			a.requestFit()
+		}
+		m.Separator()
+		if menuItem(m, "clipboard-line", "复制画布摘要").Chosen() {
+			a.copyTextValue("画布摘要", fmt.Sprintf("%s · %d 个代码块 · %d 条连线 · %s", route.Name, len(route.Blocks), len(route.Edges), a.proj.Chip))
+		}
+		if route.SourceRef != "" {
+			if menuItem(m, "file-code-line", "查看原函数源码").Chosen() {
+				a.openRoutineSource(route)
+			}
+		}
+	})
 	chip := ChipByName(a.proj.Chip)
 	if chip == nil {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+	infoCard := ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, remixIcon("information-line")).FontSize(15).TextColor(p.Text3).Shrink(0)
 			ui.Text(c, "工程信息").FontSize(12).Bold().TextColor(p.Text2).Grow(1).SingleLine()
@@ -1373,6 +1766,27 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		kvRow(c, p, "源码文件", fmt.Sprintf("%d 个", len(a.allSourcePaths())))
 		if a.proj.ImportedFrom != "" {
 			ui.Text(c, "导入源："+a.proj.ImportedFrom).FontSize(10.5).TextColor(p.Text4).Wrap()
+		}
+	})
+	infoCard.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "settings-3-line", "打开工程设置…").Disabled(a.dialogBusy).Chosen() {
+			a.openSettingsDialog()
+		}
+		if menuItem(m, "cpu-line", "打开芯片选择器…").Disabled(a.dialogBusy).Chosen() {
+			a.openChipPicker("toolbar")
+		}
+		if menuItem(m, "map-pin-line", "打开引脚图…").Chosen() {
+			a.openPinout("")
+		}
+		m.Separator()
+		if menuItem(m, "file-copy-line", "复制工程名").Chosen() {
+			a.copyTextValue("工程名", a.proj.Name)
+		}
+		if menuItem(m, "cpu-line", "复制芯片型号").Chosen() {
+			a.copyTextValue("芯片型号", a.proj.Chip)
+		}
+		if menuItem(m, "clipboard-line", "复制工程摘要").Chosen() {
+			a.copyTextValue("工程摘要", fmt.Sprintf("%s · %s · %s · %dKB Flash / %dKB RAM", a.proj.Name, chip.Name, chip.Core, chip.FlashKB, chip.RAMKB))
 		}
 	})
 }
@@ -1405,6 +1819,18 @@ func (a *App) pinUsageSection(c *ui.Context, p palette) {
 			if row.Clicked() {
 				a.gotoBlock(use.RoutineID, use.BlockID)
 			}
+			row = row.ContextMenu(func(m *ui.Menu) {
+				if menuItem(m, "map-pin-line", "定位到代码块").Chosen() {
+					a.gotoBlock(use.RoutineID, use.BlockID)
+				}
+				m.Separator()
+				if menuItem(m, "clipboard-line", "复制引脚名").Chosen() {
+					a.copyTextValue("引脚名", use.Pin)
+				}
+				if menuItem(m, "file-copy-line", "复制占用描述").Chosen() {
+					a.copyTextValue("引脚占用描述", fmt.Sprintf("%s · %s · %s / %s", use.Pin, use.Role, use.RoutineName, use.BlockLabel))
+				}
+			})
 			row.Children(func() {
 				ui.Text(c, use.Pin).Font(monoFont).FontSize(11).Bold().TextColor(p.Accent).Width(62).SingleLine()
 				ui.Column(c).Grow(1).Gap(0).Children(func() {
@@ -1464,7 +1890,7 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 				fg = p.Warn
 				tag = "警告"
 			}
-			ui.Column(c).FillWidth().Gap(6).Padding(8).Radius(8).Background(bg).Border(1, border).Children(func() {
+			issueCard := ui.Column(c).FillWidth().Gap(6).Padding(8).Radius(8).Background(bg).Border(1, border).Children(func() {
 				issueIcon := "information-line"
 				if iss.Severity == "error" || iss.Severity == "warn" {
 					issueIcon = "error-warning-line"
@@ -1510,6 +1936,34 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 							ui.Text(c, "修复").FontSize(10).Bold().TextColor(fgFix).Shrink(0).SingleLine()
 							ui.Text(c, fix.Label).FontSize(11.2).TextColor(p.Text2).Grow(1).SingleLine()
 						})
+					}
+				}
+			})
+			issueCard.ContextMenu(func(m *ui.Menu) {
+				if menuItem(m, "clipboard-line", "复制问题与修复方案").Chosen() {
+					text := "[" + tag + "] " + iss.Message
+					for _, fix := range iss.Fixes {
+						text += "\n- " + fix.Label
+					}
+					a.copyTextValue("问题与修复方案", text)
+				}
+				if len(iss.Fixes) > 0 {
+					first := iss.Fixes[0]
+					iconName := "tools-line"
+					if first.Delete {
+						iconName = "delete-bin-line"
+					}
+					if menuItem(m, iconName, "应用修复："+first.Label).Chosen() {
+						a.applyFix(first)
+					}
+				}
+				if strings.HasPrefix(iss.Message, "引脚 ") {
+					fields := strings.Fields(iss.Message)
+					if len(fields) >= 2 {
+						pin := fields[1]
+						if menuItem(m, "map-pin-line", "打开引脚图定位 "+pin).Chosen() {
+							a.openPinout(pin)
+						}
 					}
 				}
 			})

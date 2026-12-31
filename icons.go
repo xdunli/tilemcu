@@ -49,11 +49,28 @@ func loadRemixIcons() {
 	}
 }
 
+func resolveRemixName(name string) string {
+	switch name {
+	case "clipboard-line":
+		return "file-copy-line"
+	case "palette-line":
+		return "shape-line"
+	case "file-edit-line":
+		return "edit-line"
+	case "cursor-line":
+		return "radio-button-line"
+	case "checkbox-multiple-line":
+		return "shape-line"
+	}
+	return name
+}
+
 // remixIcon returns the parsed SVG for a Remix Icon name (without .svg). Any
 // unexpected name falls back to a visible question mark rather than a blank
 // hole, so a missing asset can never break layout.
 func remixIcon(name string) *ui.SVG {
 	remixOnce.Do(loadRemixIcons)
+	name = resolveRemixName(name)
 	if s := remixIcons[name]; s != nil {
 		return s
 	}
@@ -82,6 +99,7 @@ func hasRemixIcon(name string) bool {
 // (macOS template / Windows monochrome menu bitmap) so right-click and project
 // menus carry the same icon language as the in-window UI.
 func remixMenuIcon(name string) ui.MenuIcon {
+	name = resolveRemixName(name)
 	if cached, ok := remixMenuCache.Load(name); ok {
 		if cached == nil {
 			return nil

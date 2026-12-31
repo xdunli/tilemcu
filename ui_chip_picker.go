@@ -224,6 +224,42 @@ func (a *App) chipPickerRow(c *ui.Context, p palette, b chipBrief, currentName s
 			})
 		})
 	})
+	row = row.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "check-line", "确认使用此芯片并关闭").Chosen() {
+			a.chipPickerChoice = b.Name
+			a.confirmChipPicker()
+		}
+		if menuItem(m, "radio-button-line", "仅选中（不关闭弹窗）").Chosen() {
+			a.chipPickerChoice = b.Name
+		}
+		m.Separator()
+		if menuItem(m, "file-copy-line", "复制芯片型号").Chosen() {
+			a.copyTextValue("芯片型号", b.Name)
+		}
+		if menuItem(m, "cpu-line", "复制厂商 / 内核 / 封装信息").Chosen() {
+			a.copyTextValue("芯片信息", fmt.Sprintf("%s · %s · %s · %s · %d脚 · %s · %dMHz", b.Name, chipVendorLabel(b.Vendor), b.CoreGroup, b.FamilyLabel, b.PinCount, formatChipMemory(b.FlashKB, b.RAMKB), b.ClockMHz))
+		}
+		vendorLabel := chipVendorLabel(b.Vendor)
+		if vendorLabel != "" {
+			if menuItem(m, "search-line", "搜索该厂商全部芯片："+vendorLabel).Chosen() {
+				a.chipPickerQuery = vendorLabel
+				a.chipPickerPage = 0
+				a.chipPickerChoice = ""
+			}
+		}
+		if b.FamilyLabel != "" {
+			if menuItem(m, "node-tree", "搜索该系列："+b.FamilyLabel).Chosen() {
+				a.chipPickerQuery = b.FamilyLabel
+				a.chipPickerPage = 0
+				a.chipPickerChoice = ""
+			}
+		}
+		m.Separator()
+		if menuItem(m, "information-line", "查看芯片详情摘要").Chosen() {
+			a.status = fmt.Sprintf("%s · %s · %s · %dKB Flash / %dKB RAM · %dMHz", b.Name, vendorLabel, b.CoreGroup, b.FlashKB, b.RAMKB, b.ClockMHz)
+			a.toast(fitRunes(b.Name+" · "+vendorLabel+" · "+formatChipMemory(b.FlashKB, b.RAMKB), 96))
+		}
+	})
 }
 
 func (a *App) chipPickerDialog(c *ui.Context, p palette) {

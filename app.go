@@ -226,6 +226,13 @@ type App struct {
 	lastExportDir string
 
 	pendingToast string
+
+	// Shared rename modal opened from right-click menus (routine/source/block).
+	renameOpen   bool
+	renameKind   string
+	renameTarget string
+	renameValue  string
+	renameError  string
 }
 
 func newApp() *App {

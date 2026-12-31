@@ -190,6 +190,19 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 									}
 								})
 								ui.Text(c, target.desc).FontSize(10.4).TextColor(p.Text3).Wrap()
+								card = card.ContextMenu(func(m *ui.Menu) {
+									if menuItem(m, "check-line", "选择此导出目标").Chosen() {
+										a.exportTargetDraft = target.key
+										cur = target.key
+									}
+									m.Separator()
+									if menuItem(m, target.icon, "复制目标名称").Chosen() {
+										a.copyTextValue("导出目标名称", target.title)
+									}
+									if menuItem(m, "clipboard-line", "复制目标说明").Chosen() {
+										a.copyTextValue("导出目标说明", fmt.Sprintf("%s（%s）\n%s\n%s", target.title, target.key, target.desc, exportTargetSummary(target.key, a.proj)))
+									}
+								})
 							})
 						}
 					})

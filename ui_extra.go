@@ -595,7 +595,7 @@ func (a *App) symbolSection(c *ui.Context, p palette) {
 	if sym == nil {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(6).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+	symCard := ui.Column(c).FillWidth().Gap(6).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, remixIcon("braces-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, "实时符号表").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
@@ -622,6 +622,25 @@ func (a *App) symbolSection(c *ui.Context, p palette) {
 		}
 		if len(sym.Conflicts) > 0 {
 			ui.Text(c, "提示："+strings.Join(sym.Conflicts, "；")).FontSize(10.2).TextColor(p.Warn).Wrap()
+		}
+	})
+	symCard.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "refresh-line", "刷新实时符号表").Chosen() {
+			a.symDirty = true
+			a.status = "已刷新实时符号表"
+		}
+		m.Separator()
+		if menuItem(m, "clipboard-line", "复制变量 / 缓冲区清单").Chosen() {
+			a.copyTextValue("变量 / 缓冲区", strings.Join(symbolNamesList(sym.Variables), ", "))
+		}
+		if menuItem(m, "file-copy-line", "复制函数清单").Chosen() {
+			a.copyTextValue("函数", strings.Join(symbolNamesList(sym.Functions), ", "))
+		}
+		if menuItem(m, "function-line", "复制子程序清单").Chosen() {
+			a.copyTextValue("子程序", strings.Join(symbolNamesList(sym.Routines), ", "))
+		}
+		if menuItem(m, "clipboard-line", "复制完整符号摘要").Chosen() {
+			a.copyTextValue("符号摘要", fmt.Sprintf("变量 %d · 函数 %d · 子程序 %d · 宏 %d · 模块 %d · 引脚 %d", len(sym.Variables), len(sym.Functions), len(sym.Routines), len(sym.Macros), len(sym.Modules), len(sym.Pins)))
 		}
 	})
 }

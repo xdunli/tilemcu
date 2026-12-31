@@ -352,12 +352,20 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 		kindLabel = "系统 / 晶振 / 调试"
 	}
 	// Header card.
-	ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface).Border(1, p.Border).Children(func() {
+	pinCard := ui.Column(c).FillWidth().Gap(5).Padding(10).Radius(10).Background(p.Surface).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, pin).Font(monoFont).FontSize(20).Bold().TextColor(p.Accent).SingleLine().Grow(1)
 			badge(c, p, kindLabel, p.Text2, p.Surface2)
 		})
 		ui.Text(c, chip.PinNote(pin)).FontSize(11.5).TextColor(p.Text2).Wrap()
+	})
+	pinCard.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "map-pin-line", "复制引脚名").Chosen() {
+			a.copyTextValue("引脚名", pin)
+		}
+		if menuItem(m, "clipboard-line", "复制引脚说明").Chosen() {
+			a.copyTextValue("引脚说明", fmt.Sprintf("%s · %s · %s", chip.Name, pin, chip.PinNote(pin)))
+		}
 	})
 
 	uses := []PinUse{}
@@ -412,7 +420,7 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 	}
 	for _, u := range uses {
 		use := u
-		ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
+		useCard := ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, use.Role).FontSize(11.5).Bold().TextColor(p.Text2).Grow(1).SingleLine()
 				if use.Category == "gpio" {
@@ -428,6 +436,17 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 					a.pinoutOpen = false
 					a.gotoBlock(use.RoutineID, use.BlockID)
 				}
+			}
+		})
+		useCard.ContextMenu(func(m *ui.Menu) {
+			if use.BlockID != "" {
+				if menuItem(m, "layout-grid-line", "在画布定位此代码块").Chosen() {
+					a.pinoutOpen = false
+					a.gotoBlock(use.RoutineID, use.BlockID)
+				}
+			}
+			if menuItem(m, "clipboard-line", "复制引脚占用信息").Chosen() {
+				a.copyTextValue("引脚占用信息", fmt.Sprintf("%s · %s · %s / %s", pin, use.Role, use.RoutineName, use.BlockLabel))
 			}
 		})
 	}
@@ -471,6 +490,15 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 							}
 							chip.Children(func() {
 								ui.Text(c, text).FontSize(10.8).TextColor(p.Text2).SingleLine()
+								chip = chip.ContextMenu(func(m *ui.Menu) {
+									if menuItem(m, "edit-line", "填入此示例描述").Chosen() {
+										a.aiPrompt = text
+									}
+									m.Separator()
+									if menuItem(m, "clipboard-line", "复制示例描述").Chosen() {
+										a.copyTextValue("示例描述", text)
+									}
+								})
 							})
 						}
 					})

@@ -892,7 +892,26 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 	wx, wy := a.screenToWorld(ev.X, ev.Y)
 	switch ev.Kind {
 	case ui.InputPointerDown:
-		if ev.Button == 1 || ev.Button == 2 {
+		if ev.Button == 1 {
+			// 右键：先命中并选中光标下的代码块 / 连线，再弹出右键菜单。
+			if b := a.hitBlockAt(route, wx, wy); b != nil {
+				if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 {
+					a.selectBlock(b.ID)
+				}
+				return true
+			}
+			if eid := a.hitEdgeAt(route, wx, wy); eid != "" {
+				a.selectEdge(eid)
+				a.refreshBlockBuffers()
+				return true
+			}
+			if len(a.selectedBlockSet()) > 0 || a.selectedEdgeID != "" {
+				a.clearSelection()
+				a.refreshBlockBuffers()
+			}
+			return true
+		}
+		if ev.Button == 2 {
 			a.panning = true
 			a.panStartMX, a.panStartMY = ev.X, ev.Y
 			a.panStartPanX, a.panStartPanY = a.panX, a.panY

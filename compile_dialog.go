@@ -198,7 +198,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 							case "warning":
 								sevCol, sevBg, sevLabel = p.Warn, p.WarnSoft, "警告"
 							}
-							ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(9).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							diagCard := ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(9).Background(p.Surface2).Border(1, p.Border).Children(func() {
 								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 									badge(c, p, sevLabel, sevCol, sevBg)
 									loc := fmt.Sprintf("%s:%d", d.File, d.Line)
@@ -224,6 +224,27 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 									})
 								} else {
 									ui.Text(c, "未映射到积木：位于业务代码区、全局原生代码或头文件中的错误，请打开对应源码区域修改。").FontSize(10.2).TextColor(p.Text3).Wrap()
+								}
+							})
+							diagCard.ContextMenu(func(m *ui.Menu) {
+								if d.Mapped {
+									if menuItem(m, "layout-grid-line", "定位到对应积木").Chosen() {
+										a.jumpToBlock(d)
+									}
+								}
+								if menuItem(m, "file-copy-line", "复制错误信息").Chosen() {
+									a.copyTextValue("错误信息", d.Message)
+								}
+								loc := fmt.Sprintf("%s:%d", d.File, d.Line)
+								if d.Column > 0 {
+									loc += fmt.Sprintf(":%d", d.Column)
+								}
+								if menuItem(m, "file-code-line", "复制文件位置").Chosen() {
+									a.copyTextValue("文件位置", loc)
+								}
+								if menuItem(m, "clipboard-line", "复制完整诊断").Chosen() {
+									text := fmt.Sprintf("[%s] %s\n%s\n%s", sevLabel, loc, d.Message, widgetBlockText(d))
+									a.copyTextValue("完整诊断", strings.TrimSpace(text))
 								}
 							})
 						}
