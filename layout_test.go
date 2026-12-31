@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sort"
 	"testing"
 )
 
@@ -290,5 +291,51 @@ func TestRotateSelectedBlocksUndo(t *testing.T) {
 	restored := a.currentRoutine().BlockByID(b.ID)
 	if restored == nil || normalizeRotation(restored.Rotation) != 0 {
 		t.Fatalf("undo did not restore rotation: %+v", restored)
+	}
+}
+
+func TestAutoLayoutLoopRingCompactSnakeSpacing(t *testing.T) {
+	p := NewProject("carousel", "STM32F103C8T6")
+	r := CreateLoopDisplayNumbersRoutine(p, []string{"123", "456"}, 5000, "16x16", "1")
+	p.AutoLayout(r)
+	var top, bottom []*Block
+	for _, b := range r.Blocks {
+		switch normalizeRotation(b.Rotation) {
+		case 0:
+			top = append(top, b)
+		case 2:
+			bottom = append(bottom, b)
+		}
+	}
+	if len(top) < 3 || len(bottom) < 1 {
+		t.Fatalf("expected a two-row snake ring, got top=%d bottom=%d", len(top), len(bottom))
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i].X < top[j].X })
+	sort.Slice(bottom, func(i, j int) bool { return bottom[i].X < bottom[j].X })
+	wantStep := float32(layoutAlongStep)
+	for i := 1; i < len(top); i++ {
+		if got := top[i].X - top[i-1].X; got != wantStep {
+			t.Fatalf("top row gap mismatch: %.0f -> %.0f is %.0f, want %.0f", top[i-1].X, top[i].X, got, wantStep)
+		}
+	}
+	for i := 1; i < len(bottom); i++ {
+		if got := bottom[i].X - bottom[i-1].X; got != wantStep {
+			t.Fatalf("bottom row gap mismatch: %.0f -> %.0f is %.0f, want %.0f", bottom[i-1].X, bottom[i].X, got, wantStep)
+		}
+	}
+	if got := bottom[0].Y - top[0].Y; got != layoutAcrossStep {
+		t.Fatalf("row pitch=%.0f, want %.0f", got, layoutAcrossStep)
+	}
+	// Turning column must align vertically: last top card and first bottom card
+	// in flow order (the widest X slot) share the same column.
+	if top[len(top)-1].X != bottom[len(bottom)-1].X {
+		t.Fatalf("turn column misaligned: top end X=%.0f, bottom turn X=%.0f", top[len(top)-1].X, bottom[len(bottom)-1].X)
+	}
+	for i := 0; i < len(r.Blocks); i++ {
+		for j := i + 1; j < len(r.Blocks); j++ {
+			if rectsOverlap(r.Blocks[i], r.Blocks[j]) {
+				t.Fatalf("snake ring overlaps: %s / %s", r.Blocks[i].Label, r.Blocks[j].Label)
+			}
+		}
 	}
 }

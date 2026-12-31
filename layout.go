@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"sort"
 )
 
@@ -715,123 +714,99 @@ func layoutLoopRing(r *Routine, unit []*Block, grid map[string][2]int, nodes []*
 	ringNodes := nodes[:ringN]
 	prefixNodes := nodes[ringN:]
 	n := len(ringNodes)
-	cols, lanes := 1, 1
-	for _, b := range unit {
-		c := grid[b.ID]
-		if c[0] > cols {
-			cols = c[0]
+	if n <= 0 {
+		return 0, 0
+	}
+	_ = unit
+	// Compact snake ring: keep 2-4 cards per lane so spacing matches the
+	// normal flow grid. Adjacent lanes reverse direction (rotating their cards
+	// 180°) and align at the turning column, forming a tight closed loop.
+	lanes := 2
+	if lanes*4 < n {
+		lanes = (n + 3) / 4
+	}
+	if lanes > n {
+		lanes = n
+	}
+	if lanes < 1 {
+		lanes = 1
+	}
+	lens := make([]int, lanes)
+	for i := range lens {
+		lens[i] = n / lanes
+		if i < n%lanes {
+			lens[i]++
 		}
-		if c[1] > lanes {
-			lanes = c[1]
-		}
 	}
-	minCols := int(math.Ceil(math.Sqrt(float64(n) * 1.6)))
-	if minCols < 2 {
-		minCols = 2
-	}
-	if cols < minCols {
-		cols = minCols
-	}
-	for 2*(cols+lanes) < n {
-		if lanes < cols {
-			lanes++
-		} else {
-			cols++
-		}
-	}
-	type ringSlot struct {
-		x, y int
-		dir  int
-	}
-	slots := []ringSlot{}
-	for x := 0; x <= cols; x++ {
-		slots = append(slots, ringSlot{x, 0, 0}) // top: flow right
-	}
-	for y := 1; y <= lanes; y++ {
-		slots = append(slots, ringSlot{cols, y, 1}) // right: flow down
-	}
-	for x := cols - 1; x >= 0; x-- {
-		slots = append(slots, ringSlot{x, lanes, 2}) // bottom: flow left
-	}
-	for y := lanes - 1; y >= 1; y-- {
-		slots = append(slots, ringSlot{0, y, 3}) // left: flow up
-	}
-	total := len(slots)
-	step := layoutAlongStep
 	type placed struct {
-		b      *Block
-		rot    int
-		px, py float32
-		bw, bh float32
+		b          *Block
+		rot        int
+		rawX, rawY float32
+		bw, bh     float32
 	}
 	items := make([]placed, 0, len(nodes))
-	for k, b := range ringNodes {
-		idx := 0
-		if n > 1 && k > 0 {
-			idx = (k * total) / n
-		}
-		if idx >= total {
-			idx = total - 1
-		}
-		sl := slots[idx]
-		base := sl.dir
-		var px, py float32
+	addLocal := func(b *Block, rot int, lx, ly float32) {
+		var rawX, rawY float32
 		switch normalizeRotation(unitRot) {
-		case 1:
-			px = float32(lanes-sl.y) * step
-			py = float32(sl.x) * step
-		case 2:
-			px = float32(cols-sl.x) * step
-			py = float32(lanes-sl.y) * step
-		case 3:
-			px = float32(sl.y) * step
-			py = float32(cols-sl.x) * step
-		default:
-			px = float32(sl.x) * step
-			py = float32(sl.y) * step
+		case 1: // flow down: local flow axis -> +Y, lane axis -> +X
+			rawX, rawY = ly, lx
+		case 2: // flow left: local flow axis -> -X
+			rawX, rawY = -lx-blockWidth, ly
+		case 3: // flow up: local flow axis -> -Y
+			rawX, rawY = ly, -lx-blockWidth
+		default: // flow right: local flow axis -> +X, lane axis -> +Y
+			rawX, rawY = lx, ly
 		}
-		rot := normalizeRotation(base + unitRot)
 		bw, bh := blockSizeForRotation(rot)
-		items = append(items, placed{b: b, rot: rot, px: px, py: py, bw: bw, bh: bh})
+		items = append(items, placed{b: b, rot: rot, rawX: rawX, rawY: rawY, bw: bw, bh: bh})
 	}
-	// Lay prefix blocks before the head along the unit's flow direction.
-	if len(prefixNodes) > 0 && len(items) > 0 {
-		head := items[0]
-		var vx, vy float32
-		switch normalizeRotation(unitRot) {
-		case 1:
-			vy = 1 // flow down: prefix above head
-		case 2:
-			vx = -1 // flow left: prefix right of head
-		case 3:
-			vy = -1 // flow up: prefix below head
-		default:
-			vx = 1 // flow right: prefix left of head
+	next := 0
+	prevEndCol := 0
+	for lane := 0; lane < lanes && next < n; lane++ {
+		L := lens[lane]
+		if L <= 0 {
+			continue
 		}
-		p := len(prefixNodes)
+		colStart := prevEndCol
+		if lane == 0 {
+			colStart = 0
+		}
+		step := 1
+		if lane%2 == 1 {
+			step = -1
+		}
+		col := colStart
+		for k := 0; k < L && next < n; k++ {
+			b := ringNodes[next]
+			next++
+			rot := normalizeRotation(unitRot + (lane%2)*2)
+			addLocal(b, rot, float32(col)*layoutAlongStep, float32(lane)*layoutAcrossStep)
+			col += step
+		}
+		prevEndCol = col - step
+	}
+	// Prefix blocks stay in a straight line before the loop head along the
+	// unit's flow direction, matching the head's rotation.
+	if p := len(prefixNodes); p > 0 {
 		for k, b := range prefixNodes {
 			dist := float32(p - k)
-			rot := normalizeRotation(unitRot)
-			bw, bh := blockSizeForRotation(rot)
-			px := head.px - dist*step*vx
-			py := head.py - dist*step*vy
-			items = append(items, placed{b: b, rot: rot, px: px, py: py, bw: bw, bh: bh})
+			addLocal(b, normalizeRotation(unitRot), -dist*layoutAlongStep, 0)
 		}
 	}
 	minX, minY := float32(1<<30), float32(1<<30)
 	maxX, maxY := float32(-1), float32(-1)
 	for _, it := range items {
-		if it.px < minX {
-			minX = it.px
+		if it.rawX < minX {
+			minX = it.rawX
 		}
-		if it.py < minY {
-			minY = it.py
+		if it.rawY < minY {
+			minY = it.rawY
 		}
-		if it.px+it.bw > maxX {
-			maxX = it.px + it.bw
+		if it.rawX+it.bw > maxX {
+			maxX = it.rawX + it.bw
 		}
-		if it.py+it.bh > maxY {
-			maxY = it.py + it.bh
+		if it.rawY+it.bh > maxY {
+			maxY = it.rawY + it.bh
 		}
 	}
 	if minX > maxX {
@@ -839,10 +814,10 @@ func layoutLoopRing(r *Routine, unit []*Block, grid map[string][2]int, nodes []*
 	}
 	for _, it := range items {
 		it.b.Rotation = it.rot
-		it.b.X = layoutStartX + it.px - minX
-		it.b.Y = cursorY + it.py - minY
+		it.b.X = layoutStartX + it.rawX - minX
+		it.b.Y = cursorY + it.rawY - minY
 	}
-	// Keep the loop head at the flow-leading corner for stable traversal.
+	_ = grid
 	_ = r
 	return maxX - minX, maxY - minY
 }
