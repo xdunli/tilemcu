@@ -71,6 +71,10 @@
       // build.ps1 fills this with the uncompressed .wasm byte length so progress
       // stays accurate even when the server serves gzip-compressed content.
       const WASM_TOTAL_BYTES = Number("__TILEMCU_WASM_BYTES__") || 0;
+      const DOWNLOAD_DB = 'tilemcu-download-cache-v1';
+      const CHUNK_STORE = 'chunks';
+      const META_STORE = 'meta';
+      const CHUNK_SIZE = 2 * 1024 * 1024;
       function showError(message) {
         boot.classList.remove('hide');
         if (progressBox) progressBox.style.display = 'none';
@@ -80,30 +84,121 @@
       function fmtMB(bytes) {
         return (bytes / 1048576).toFixed(1);
       }
-      function setProgress(loaded, total) {
+      function setProgress(loaded, total, resuming) {
         const knownTotal = total > 0 ? total : 0;
+        const label = resuming ? '正在续传运行资源：' : '正在下载运行资源：';
         if (knownTotal > 0) {
           const pct = Math.max(0, Math.min(100, loaded / knownTotal * 100));
           progressFill.classList.remove('indeterminate');
           progressFill.style.width = pct.toFixed(1) + '%';
           progressBox.setAttribute('aria-valuenow', String(Math.floor(pct)));
-          progressText.textContent = '正在下载运行资源：' + fmtMB(loaded) + ' MB / ' + fmtMB(knownTotal) + ' MB（' + Math.floor(pct) + '%）';
+          progressText.textContent = label + fmtMB(loaded) + ' MB / ' + fmtMB(knownTotal) + ' MB（' + Math.floor(pct) + '%）';
         } else {
           progressFill.classList.add('indeterminate');
           progressBox.removeAttribute('aria-valuenow');
-          progressText.textContent = loaded > 0 ? ('正在下载运行资源：已下载 ' + fmtMB(loaded) + ' MB') : '正在连接服务器…';
+          progressText.textContent = loaded > 0 ? (label + '已下载 ' + fmtMB(loaded) + ' MB') : '正在连接服务器…';
         }
       }
-      async function downloadWasm() {
-        setProgress(0, WASM_TOTAL_BYTES);
-        const res = await fetch('tilemcu.wasm');
-        if (!res.ok) throw new Error('下载运行资源失败：HTTP ' + res.status);
-        const headerTotal = parseInt(res.headers.get('Content-Length') || '0', 10) || 0;
-        const total = WASM_TOTAL_BYTES > 0 ? WASM_TOTAL_BYTES : headerTotal;
-        setProgress(0, total);
+      function openDownloadDB() {
+        return new Promise((resolve, reject) => {
+          if (!('indexedDB' in window)) {
+            reject(new Error('IndexedDB unavailable'));
+            return;
+          }
+          const req = indexedDB.open(DOWNLOAD_DB, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(CHUNK_STORE)) db.createObjectStore(CHUNK_STORE);
+            if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+          req.onblocked = () => reject(new Error('IndexedDB blocked'));
+        });
+      }
+      function idbGet(db, storeName, key) {
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('读取下载缓存失败'));
+        });
+      }
+      function idbPut(db, storeName, key, value) {
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('写入下载缓存失败'));
+          tx.onabort = () => reject(tx.error || new Error('写入下载缓存被中止'));
+        });
+      }
+      function idbClear(db, storeName) {
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('清理下载缓存失败'));
+          tx.onabort = () => reject(tx.error || new Error('清理下载缓存被中止'));
+        });
+      }
+      async function collectStoredParts(db, total) {
+        const parts = [];
+        let offset = 0;
+        let idx = 0;
+        while (offset < total) {
+          const want = Math.min(CHUNK_SIZE, total - offset);
+          let buf = null;
+          try {
+            buf = await idbGet(db, CHUNK_STORE, idx);
+          } catch (_) {
+            break;
+          }
+          if (!(buf instanceof ArrayBuffer) || buf.byteLength !== want) break;
+          parts.push(new Uint8Array(buf));
+          offset += want;
+          idx++;
+        }
+        return { parts, offset };
+      }
+      async function probeServer() {
+        // A 1-byte Range probe tells us the real total size and whether the
+        // static server supports resumable segmented downloads.
+        const res = await fetch('tilemcu.wasm', {
+          headers: { Range: 'bytes=0-0' },
+          cache: 'no-store',
+        });
+        if (res.status === 206) {
+          const cr = res.headers.get('Content-Range') || '';
+          const m = cr.match(/bytes\s+0-0\/(\d+)/i);
+          let total = m ? parseInt(m[1], 10) : 0;
+          if (!total) total = WASM_TOTAL_BYTES;
+          if (res.body) {
+            try { await res.body.cancel(); } catch (_) {}
+          }
+          if (!total) throw new Error('无法读取运行资源大小');
+          return {
+            supported: true,
+            total,
+            etag: res.headers.get('ETag') || '',
+            lastModified: res.headers.get('Last-Modified') || '',
+          };
+        }
+        if (res.status === 200) {
+          const total = parseInt(res.headers.get('Content-Length') || '0', 10) || WASM_TOTAL_BYTES;
+          return { supported: false, total, response: res };
+        }
+        if (res.body) {
+          try { await res.body.cancel(); } catch (_) {}
+        }
+        throw new Error('下载运行资源失败：HTTP ' + res.status);
+      }
+      async function streamBody(res, totalHint) {
+        const total = totalHint || parseInt(res.headers.get('Content-Length') || '0', 10) || WASM_TOTAL_BYTES;
+        setProgress(0, total, false);
         if (!res.body || !res.body.getReader) {
           const buf = await res.arrayBuffer();
-          setProgress(buf.byteLength, buf.byteLength);
+          setProgress(buf.byteLength, buf.byteLength, false);
           return buf;
         }
         const reader = res.body.getReader();
@@ -115,7 +210,7 @@
           if (value) {
             chunks.push(value);
             loaded += value.byteLength;
-            setProgress(loaded, total);
+            setProgress(loaded, total, false);
           }
         }
         const out = new Uint8Array(loaded);
@@ -124,8 +219,121 @@
           out.set(chunk, offset);
           offset += chunk.byteLength;
         }
-        setProgress(out.byteLength, out.byteLength);
+        setProgress(out.byteLength, out.byteLength, false);
         return out.buffer;
+      }
+      async function fetchChunkWithRetry(start, end, validator) {
+        const headers = { Range: 'bytes=' + start + '-' + end };
+        if (validator) headers['If-Range'] = validator;
+        let lastError = null;
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          try {
+            const res = await fetch('tilemcu.wasm', { headers, cache: 'no-store' });
+            if (res.status === 206) return { kind: 'chunk', response: res };
+            if (res.status === 200) return { kind: 'full', response: res };
+            if (res.body) {
+              try { await res.body.cancel(); } catch (_) {}
+            }
+            const err = new Error('HTTP ' + res.status);
+            if (res.status >= 400 && res.status < 500) {
+              err.fatal = true;
+              throw err;
+            }
+            throw err;
+          } catch (err) {
+            lastError = err;
+            if (err && err.fatal) throw new Error('下载运行资源失败：' + err.message);
+            if (attempt >= 4) {
+              throw new Error('下载中断（' + ((err && err.message) || err) + '），已保存下载进度，刷新页面可继续下载');
+            }
+            progressText.textContent = '网络波动，正在重试（' + attempt + '/4）…';
+            await new Promise((r) => setTimeout(r, attempt * 800));
+          }
+        }
+        throw lastError;
+      }
+      async function downloadWithResume(db) {
+        const probe = await probeServer();
+        if (!probe.supported) {
+          if (!probe.response) throw new Error('服务器未返回运行资源内容');
+          return streamBody(probe.response, probe.total);
+        }
+        const total = probe.total;
+        const validator = (probe.etag && !/^W\//i.test(probe.etag)) ? probe.etag : (probe.lastModified || '');
+        const signature = total + '|' + (probe.etag || '') + '|' + (probe.lastModified || '');
+        let parts = [];
+        let offset = 0;
+        try {
+          const meta = await idbGet(db, META_STORE, 'wasm');
+          if (meta && meta.signature === signature && meta.total === total) {
+            const stored = await collectStoredParts(db, total);
+            parts = stored.parts;
+            offset = stored.offset;
+          } else {
+            await idbClear(db, CHUNK_STORE);
+            await idbPut(db, META_STORE, 'wasm', { signature, total });
+          }
+        } catch (_) {
+          parts = [];
+          offset = 0;
+        }
+        const resuming = offset > 0;
+        if (offset >= total) {
+          progressFill.classList.remove('indeterminate');
+          progressFill.style.width = '100%';
+          progressBox.setAttribute('aria-valuenow', '100');
+          progressText.textContent = '正在从本机缓存加载运行资源…';
+        } else {
+          setProgress(offset, total, resuming);
+        }
+        let chunkIndex = parts.length;
+        while (offset < total) {
+          const end = Math.min(total, offset + CHUNK_SIZE) - 1;
+          const got = await fetchChunkWithRetry(offset, end, validator);
+          if (got.kind === 'full') {
+            // File changed on the server or the proxy ignored Range: restart
+            // cleanly from the full response instead of mixing two versions.
+            try { await idbClear(db, CHUNK_STORE); } catch (_) {}
+            parts = [];
+            offset = 0;
+            return streamBody(got.response, total);
+          }
+          const buf = await got.response.arrayBuffer();
+          const want = end - offset + 1;
+          if (buf.byteLength !== want) {
+            throw new Error('分段下载长度异常：期望 ' + want + ' 字节，实际 ' + buf.byteLength + ' 字节');
+          }
+          parts.push(new Uint8Array(buf));
+          offset += want;
+          try { await idbPut(db, CHUNK_STORE, chunkIndex, buf); } catch (_) {}
+          chunkIndex++;
+          setProgress(offset, total, resuming);
+        }
+        const out = new Uint8Array(total);
+        let pos = 0;
+        for (const part of parts) {
+          if (pos + part.length > total) throw new Error('下载缓存长度异常');
+          out.set(part, pos);
+          pos += part.length;
+        }
+        if (pos !== total) throw new Error('下载内容不完整');
+        setProgress(total, total, resuming);
+        return out.buffer;
+      }
+      async function downloadWasm() {
+        let db = null;
+        try {
+          db = await openDownloadDB();
+        } catch (_) {
+          db = null;
+        }
+        if (db) {
+          return downloadWithResume(db);
+        }
+        setProgress(0, WASM_TOTAL_BYTES, false);
+        const res = await fetch('tilemcu.wasm');
+        if (!res.ok) throw new Error('下载运行资源失败：HTTP ' + res.status);
+        return streamBody(res, WASM_TOTAL_BYTES || parseInt(res.headers.get('Content-Length') || '0', 10) || 0);
       }
       window.addEventListener('error', (e) => showError((e && (e.message || e.error)) || '脚本错误'));
       window.addEventListener('unhandledrejection', (e) => showError((e && e.reason) || '未处理的 Promise 异常'));
