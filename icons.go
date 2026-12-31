@@ -289,23 +289,27 @@ func componentIconName(cs ComponentSpec) string {
 		return "qr-scan-line"
 	case "fingerprint":
 		return "fingerprint-line"
-	case "dht", "th_i2c", "ds18b20", "thermocouple", "ir_temp", "ntc":
+	case "dht", "th_i2c", "ds18b20", "thermocouple", "ir_temp", "ntc", "temp_digital", "temp_industrial":
 		return "thermometer-line"
-	case "env_pressure", "co2_i2c", "co2_uart", "env_multi":
+	case "env_pressure", "co2_i2c", "co2_uart", "env_multi", "weather":
 		return "cloud-line"
-	case "mq_gas", "env_adc", "flame":
+	case "mq_gas", "env_adc", "flame", "gas_electrochem":
 		return "fire-line"
 	case "dust_uart", "dust_adc":
 		return "windy-line"
 	case "light_i2c", "light_adc", "photo_lm393", "color":
 		return "sun-line"
-	case "pir", "hall", "touch", "input_hid", "ir", "ir_obstacle", "ir_slot", "vibration", "tilt":
+	case "pir", "hall", "touch", "input_hid", "ir", "ir_obstacle", "ir_slot", "vibration", "tilt", "photoelectric", "proximity":
 		return "radio-button-line"
-	case "ultrasonic", "tof":
+	case "ultrasonic", "tof", "radar":
 		return "radar-line"
+	case "camera":
+		return "qr-scan-line"
+	case "encoder":
+		return "drag-move-2-line"
 	case "imu":
 		return "compass-3-line"
-	case "soil", "ph", "tds", "turbidity", "liquid_level", "water_flow", "rain", "orp", "dissolved_oxygen":
+	case "soil", "ph", "tds", "turbidity", "liquid_level", "water_flow", "rain", "orp", "dissolved_oxygen", "pressure_industrial":
 		return "water-flash-line"
 	case "sound":
 		return "volume-up-line"

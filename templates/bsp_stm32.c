@@ -1446,6 +1446,7 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         return raw;
     }
     case BSP_COMP_ID_ENV_PRESSURE:
+        if (strstr(ch, "wind") || strstr(ch, "rain") || strstr(ch, "radiation") || strstr(ch, "par") || strstr(ch, "uv")) return bsp_adc_read(g_comp_bus, 0);
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA);
         return strstr(ch, "pressure") ? (100000 + (raw & 0xFF) * 100) : (((raw & 0xFF) * 80 / 255) - 20) * 100;
     case BSP_COMP_ID_CO2_I2C:

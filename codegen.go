@@ -649,6 +649,9 @@ const isrSigUART = "(const uint8_t *data, int len)"
 // componentDriverID maps a component spec to a stable integer driver ID used
 // by the generated HAL calls.
 func componentDriverID(id string) int {
+	if alias, ok := componentDriverAlias[id]; ok {
+		id = alias
+	}
 	for i, c := range ListComponents() {
 		if c.ID == id {
 			return i + 1
@@ -2499,6 +2502,7 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
         return raw;
     }
     case TILE_COMP_ID_ENV_PRESSURE:
+        if (strstr(ch, "wind") || strstr(ch, "rain") || strstr(ch, "radiation") || strstr(ch, "par") || strstr(ch, "uv")) return tile_adc_read(g_comp_bus, 0);
         raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA);
         if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
         if (strstr(ch, "altitude")) return 44330 - (raw & 0xFF) * 10;
@@ -2678,6 +2682,9 @@ int tile_component_read_model(int driver_id, const char *model, const char *chan
         if (span <= 0) span = 4095;
         int percent = tile_clamp((adc - g_comp_cal_low) * 100 / span, 0, 100);
         if (strstr(ch, "raw")) return adc;
+        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
+        if (strstr(ch, "pressure")) return percent * 10;
+        if (strstr(ch, "flow") || strstr(ch, "total")) return percent * 100 / 60;
         if (strstr(ch, "percent")) return percent;
         if (strstr(ch, "level")) return percent * 10;
         if (strstr(ch, "leak")) return percent >= 85 ? 1 : 0;

@@ -71,10 +71,10 @@ func buildComponents() []ComponentSpec {
 		cSpec("nrf24", "通信模组", "2.4G 无线收发模块（SPI）", "SPI",
 			"NRF24L01 / NRF24L01+ / NRF24L01P / NRF24L01P+ / NRF24L01P-SMD / NRF2401 / NRF2401A / NRF2401AG / SI24R1 / CI24R1 / BK2425 / BK2423 / BK2401 / XL2400 / XL2400P / XL2411 / XL2422 / LT8920 / LT8920P / A7105 / CC2500 / CC2530 / CC2541",
 			"2.4GHz 收发：初始化、信道/速率/功率配置、发送、接收、中断回调", true, true),
-		cSpec("rfid", "通信模组", "RFID / NFC 读卡模块", "SPI / I2C / UART",
+		cSpec("rfid", "传感器", "RFID / NFC 读卡模块", "SPI / I2C / UART",
 			"MFRC522 / RC522 / FM17522 / FM17550 / PN532 / PN5180 / PN512 / RDM6300 / RDM630 / EM4100 / EM4095 / ID-12LA / ID-20LA / UHF-R200 / YRM100 / JRD-4035 / AS3933 / ST25R3911B / ST25R3916 / TRF7970A",
 			"寻卡、防冲突、选卡、读 UID / 扇区、NFC 卡模拟与读写", true, true),
-		cSpec("fingerprint", "通信模组", "指纹识别模块（UART）", "UART",
+		cSpec("fingerprint", "传感器", "指纹识别模块（UART）", "UART",
 			"AS608 / AS608-232 / R307 / R305 / R303 / R303A / R308 / ZW101 / ZW111 / ZW301 / ZFM-20 / ZFM-60 / ZFM-70 / ZFM-100 / FPM383C / FPM383F / FPM10A / GT-521F32 / GT-521F52 / HLK-FM225 / HLK-ZW101",
 			"串口指纹模块：录入、搜索、比对、删除模板、清空指纹库", true, true),
 
@@ -306,7 +306,7 @@ func buildComponents() []ComponentSpec {
 			c.WriteChannels = "value / on_off / angle / speed / color / text"
 		}
 	}
-	return out
+	return extendComponentCatalog(out)
 }
 
 func ListComponents() []ComponentSpec { return componentDB }

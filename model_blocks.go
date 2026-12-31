@@ -424,9 +424,31 @@ func componentReadOps(c ComponentSpec) []compOpSpec {
 	case "biomed":
 		return []compOpSpec{{"read_hr", "component.read", "读取心率", "heart_rate", ""}, {"read_spo2", "component.read", "读取血氧", "spo2", ""}}
 	case "rfid":
-		return []compOpSpec{{"read_uid", "component.read", "读取卡片 UID", "uid", ""}, {"read_block", "component.read", "读取扇区数据", "block", ""}}
+		return []compOpSpec{{"read_uid", "component.read", "读取卡片 UID", "uid", ""}, {"read_block", "component.read", "读取扇区数据", "block", ""}, {"read_state", "component.read", "读取寻卡状态", "state", ""}}
+	case "fingerprint":
+		return []compOpSpec{{"read_id", "component.read", "读取指纹模板 ID", "fingerprint_id", ""}, {"read_match", "component.read", "读取比对结果", "match", ""}, {"read_state", "component.read", "读取模块状态", "state", ""}}
 	case "spi_flash":
 		return []compOpSpec{{"read_id", "component.read", "读取 JEDEC ID", "id", ""}, {"read_status", "component.read", "读取状态寄存器", "status", ""}}
+	case "temp_digital":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_heat_index", "component.read", "读取体感/露点", "heat_index", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
+	case "temp_industrial":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_voltage", "component.read", "读取变送器电压/电流", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC/热电势", "raw", ""}, {"read_state", "component.read", "读取断偶/报警状态", "state", ""}}
+	case "gas_electrochem":
+		return []compOpSpec{{"read_ppm", "component.read", "读取气体浓度 ppm", "ppm", ""}, {"read_voltage", "component.read", "读取传感器电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC/串口值", "raw", ""}, {"read_state", "component.read", "读取报警状态", "state", ""}, {"read_temp", "component.read", "读取温度补偿", "temperature", ""}, {"read_humidity", "component.read", "读取湿度补偿", "humidity", ""}}
+	case "weather":
+		return []compOpSpec{{"read_wind_speed", "component.read", "读取风速", "wind_speed", ""}, {"read_wind_dir", "component.read", "读取风向", "wind_dir", ""}, {"read_rain", "component.read", "读取雨量/降雨强度", "rain", ""}, {"read_radiation", "component.read", "读取太阳辐射", "radiation", ""}, {"read_par", "component.read", "读取光合有效辐射 PAR", "par", ""}, {"read_uv", "component.read", "读取紫外线强度", "uv", ""}, {"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_pressure", "component.read", "读取气压", "pressure", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
+	case "photoelectric":
+		return []compOpSpec{{"read_state", "component.read", "读取开关状态", "state", ""}, {"read_count", "component.read", "读取脉冲/遮挡计数", "count", ""}, {"read_raw", "component.read", "读取模拟量/接收强度", "raw", ""}, {"read_code", "component.read", "读取红外编码", "code", ""}, {"read_alarm", "component.read", "读取火焰/遮挡报警", "alarm", ""}}
+	case "proximity":
+		return []compOpSpec{{"read_state", "component.read", "读取接近/到位状态", "state", ""}, {"read_distance", "component.read", "读取接近距离", "distance", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_alarm", "component.read", "读取报警状态", "alarm", ""}}
+	case "radar":
+		return []compOpSpec{{"read_motion", "component.read", "读取运动/存在状态", "motion", ""}, {"read_distance", "component.read", "读取目标距离", "distance", ""}, {"read_speed", "component.read", "读取目标速度", "speed", ""}, {"read_breath", "component.read", "读取呼吸率", "breath", ""}, {"read_heart", "component.read", "读取心率", "heart_rate", ""}, {"read_raw", "component.read", "读取原始数据", "raw", ""}}
+	case "camera":
+		return []compOpSpec{{"read_result", "component.read", "读取识别结果", "result", ""}, {"read_width", "component.read", "读取图像宽度", "width", ""}, {"read_height", "component.read", "读取图像高度", "height", ""}, {"read_id", "component.read", "读取模块 ID/状态", "id", ""}, {"read_raw", "component.read", "读取原始像素/寄存器", "raw", ""}}
+	case "encoder":
+		return []compOpSpec{{"read_count", "component.read", "读取编码器计数", "encoder_count", ""}, {"read_dir", "component.read", "读取方向", "encoder_dir", ""}, {"read_angle", "component.read", "读取角度", "angle", ""}, {"read_distance", "component.read", "读取位移/行程", "distance", ""}, {"read_state", "component.read", "读取限位开关状态", "state", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
+	case "pressure_industrial":
+		return []compOpSpec{{"read_pressure", "component.read", "读取压力", "pressure", ""}, {"read_level", "component.read", "读取液位/水位", "level", ""}, {"read_flow", "component.read", "读取瞬时流量", "flow", ""}, {"read_total", "component.read", "读取累计流量", "total", ""}, {"read_percent", "component.read", "读取液位百分比", "percent", ""}, {"read_voltage", "component.read", "读取变送器电压/电流", "voltage", ""}, {"read_state", "component.read", "读取开关/报警状态", "state", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
 	}
 	if c.CanRead {
 		return []compOpSpec{{"read_value", "component.read", "读取数值", "value", ""}}
@@ -470,6 +492,10 @@ func componentWriteOps(c ComponentSpec) []compOpSpec {
 		return []compOpSpec{{"write_tare", "component.write", "去皮归零", "tare", "1"}, {"write_calibrate", "component.write", "砝码校准", "calibrate", "1000"}}
 	case "input_hid":
 		return []compOpSpec{{"write_reset", "component.write", "复位编码器计数", "reset", "1"}}
+	case "fingerprint":
+		return []compOpSpec{{"write_enroll", "component.write", "录入指纹模板", "enroll", "1"}, {"write_delete", "component.write", "删除指纹模板", "delete", "1"}, {"write_reset", "component.write", "复位/清空", "reset", "1"}}
+	case "temp_digital", "temp_industrial", "gas_electrochem", "weather", "photoelectric", "proximity", "radar", "camera", "encoder", "pressure_industrial":
+		return []compOpSpec{{"write_threshold", "component.write", "设置报警阈值", "threshold", "2048"}, {"write_calibrate", "component.write", "校准 / 基准设置", "calibrate", "1"}, {"write_reset", "component.write", "复位 / 清零", "reset", "1"}, {"write_mode", "component.write", "配置模式 / 量程", "mode", "1"}}
 	}
 	if c.CanWrite {
 		return []compOpSpec{{"write_value", "component.write", "写入控制", "value", "1"}}
@@ -487,7 +513,8 @@ func componentPowerOps() []compOpSpec {
 
 func componentSupportsIRQ(id string) bool {
 	switch id {
-	case "pir", "touch", "hall", "ir", "imu", "light_i2c", "tof", "ultrasonic", "input_hid", "power_i2c", "weight", "ir_temp", "env_adc":
+	case "pir", "touch", "hall", "ir", "imu", "light_i2c", "tof", "ultrasonic", "input_hid", "power_i2c", "weight", "ir_temp", "env_adc",
+		"radar", "photoelectric", "proximity", "encoder":
 		return true
 	}
 	return false
@@ -679,13 +706,15 @@ func SearchModelBlocks(query string) []*BlockDef {
 		return nil
 	}
 	ensureModelBlocks()
-	compactQ := strings.NewReplacer("-", "", "_", "", " ", "", "+", "p").Replace(q)
+	compactQ := strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "").Replace(q)
+	compactReplacer := strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
 	results := []scoredModelBlock{}
 	seeModule := map[string]bool{}
 	groupFirst := map[string]int{}
 	for _, d := range modelBlockList {
 		modelLow := strings.ToLower(d.ModelName)
 		nameLow := strings.ToLower(d.Name)
+		compactModel := compactReplacer.Replace(modelLow)
 		score := 0
 		switch {
 		case modelLow == q:
@@ -694,7 +723,7 @@ func SearchModelBlocks(query string) []*BlockDef {
 			score = 100
 		case strings.Contains(modelLow, q):
 			score = 85
-		case strings.Contains(strings.ReplaceAll(strings.ReplaceAll(modelLow, "-", ""), "_", ""), strings.ReplaceAll(compactQ, "-", "")):
+		case strings.Contains(compactModel, compactQ):
 			score = 78
 		case strings.Contains(nameLow, q):
 			score = 65
