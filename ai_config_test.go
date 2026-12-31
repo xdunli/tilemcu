@@ -24,8 +24,14 @@ func TestAIConfigBuiltinAndCustomIsolation(t *testing.T) {
 	if builtin.Endpoint == "" || builtin.Model == "" {
 		t.Fatalf("built-in AI config is incomplete")
 	}
+	if builtin.APIKey != "" {
+		t.Fatalf("built-in config must not carry an embedded API key")
+	}
 	if builtin.Model != "Xing4.1-Preview" {
 		t.Fatalf("built-in model = %q, want current saved model Xing4.1-Preview", builtin.Model)
+	}
+	if aiNeedsAPIKey(builtin) {
+		t.Fatalf("built-in AI proxy must not require a user API key")
 	}
 	cfg, src := LoadAIConfigWithSource()
 	if src != "builtin" || !aiConfigSame(cfg, builtin) {
@@ -58,19 +64,8 @@ func TestAIConfigBuiltinAndCustomIsolation(t *testing.T) {
 		t.Fatalf("built-in API key leaked into custom config")
 	}
 
-	// Legacy builds copied the built-in key into ai.json when only the model
-	// was edited; that copied key must be dropped rather than sent elsewhere.
-	writeJSON(AIConfig{Endpoint: "https://custom.example/v1/chat/completions", Model: "my-model", APIKey: builtin.APIKey})
-	cfg, src = LoadAIConfigWithSource()
-	if src != "user" || cfg.APIKey != "" {
-		t.Fatalf("legacy copied built-in key was not dropped (source=%q)", src)
-	}
-	if d := userAIConfigDraft(); d.APIKey != "" {
-		t.Fatalf("legacy copied built-in key leaked into settings draft")
-	}
-
 	// An exact copy of the built-in config (as old versions wrote on save)
-	// behaves as built-in and never exposes the key in the draft.
+	// behaves as built-in and never exposes anything in the draft.
 	writeJSON(builtin)
 	cfg, src = LoadAIConfigWithSource()
 	if src != "builtin" || !aiConfigSame(cfg, builtin) {
@@ -91,14 +86,6 @@ func TestAIConfigBuiltinAndCustomIsolation(t *testing.T) {
 	}
 	if d := userAIConfigDraft(); !aiConfigSame(d, custom) {
 		t.Fatalf("settings draft should be the user's own config")
-	}
-
-	// The built-in key cannot be persisted onto disk under a custom config.
-	if builtin.APIKey != "" {
-		bad := AIConfig{Endpoint: custom.Endpoint, Model: "other", APIKey: builtin.APIKey}
-		if err := SaveAIConfig(bad); err == nil {
-			t.Fatalf("SaveAIConfig should reject reusing the built-in key for a custom config")
-		}
 	}
 
 	// Saving a config identical to built-in clears the override file.
@@ -147,7 +134,7 @@ func TestAppSaveAISettingsIsolation(t *testing.T) {
 		t.Fatalf("draft should keep the user's own key for redisplay (password field)")
 	}
 	for _, text := range []string{a.status, a.pendingToast} {
-		if (strings.Contains(text, "my-own-user-key") || (builtin.APIKey != "" && strings.Contains(text, builtin.APIKey))) {
+		if strings.Contains(text, "my-own-user-key") {
 			t.Fatalf("status/toast leaked an API key")
 		}
 	}
@@ -162,8 +149,8 @@ func TestAppSaveAISettingsIsolation(t *testing.T) {
 		t.Fatalf("draft should be empty after restoring built-in")
 	}
 	for _, text := range []string{a.status, a.pendingToast} {
-		if builtin.APIKey != "" && strings.Contains(text, builtin.APIKey) {
-			t.Fatalf("status/toast leaked the built-in key")
+		if strings.Contains(text, "my-own-user-key") {
+			t.Fatalf("status/toast leaked an API key after restoring built-in")
 		}
 	}
 }

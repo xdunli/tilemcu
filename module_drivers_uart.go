@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func writeNRF24Driver(b *strings.Builder, m ModuleSpec, prefix string) {
+func writeNRF24DriverOld(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "/* %s: %s SPI 寄存器驱动（nRF24L01+ 兼容指令集） */\n", m.Name, m.Chip)
 	fmt.Fprintf(b, "typedef void (*%s_Callback)(void);\n", prefix)
 	fmt.Fprintf(b, "static const char *%s_g_spi = \"SPI1\";\n", prefix)
@@ -66,7 +66,8 @@ func writeGNSSDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static %s_Callback %s_g_on_event = NULL;\n", prefix, prefix)
 	fmt.Fprintf(b, "static int %s_g_event = 0;\n\n", prefix)
 	fmt.Fprintf(b, "static void %s_UartBridge(const uint8_t *data, int len)\n{\n    (void)data; (void)len;\n    if (%s_g_on_receive) %s_g_on_receive();\n    if (%s_g_on_event) %s_g_on_event();\n}\n\n", prefix, prefix, prefix, prefix, prefix)
-	fmt.Fprintf(b, "static void %s_Init(const char *uart)\n{\n    if (uart && uart[0]) %s_g_uart = uart;\n    /* NMEA 输出：启用 GGA/RMC，1Hz（UART 由初始化积木配置） */\n    tile_uart_send(%s_g_uart, \"$PMTK314,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*29\\r\\n\");\n    tile_uart_send(%s_g_uart, \"$PMTK220,1000*1F\\r\\n\");\n}\n\n", prefix, prefix, prefix, prefix)
+	fmt.Fprintf(b, "/* updated 2026-12-26: MTK PMTK 校验为 $ 与 * 之间字符 XOR；$PMTK314,0,1,0,1,... 为 RMC+GGA，校验 0x28（0x29 是 RMC+GGA+GSA） */\n")
+	fmt.Fprintf(b, "static void %s_Init(const char *uart)\n{\n    if (uart && uart[0]) %s_g_uart = uart;\n    /* NMEA 输出：启用 RMC/GGA，1Hz；仅 MediaTek/Quectel MT 平台识别 PMTK */\n    tile_uart_send(%s_g_uart, \"$PMTK314,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*28\\r\\n\");\n    tile_uart_send(%s_g_uart, \"$PMTK220,1000*1F\\r\\n\");\n}\n\n", prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_Send(const uint8_t *data, int len)\n{\n    if (data && len > 0) tile_uart_send_bytes(%s_g_uart, data, len);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static void %s_SendText(const char *text)\n{\n    if (text) tile_uart_send(%s_g_uart, text);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static int %s_Receive(uint8_t *buf, int max_len)\n{\n    return tile_uart_recv(%s_g_uart, buf, max_len);\n}\n\n", prefix, prefix)
@@ -75,8 +76,10 @@ func writeGNSSDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    tile_uart_send(%s_g_uart, \"$PMTK161,0*28\\r\\n\"); /* 进入待机 */\n    tile_delay_ms(20);\n}\n\n", prefix, prefix)
-	fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"$PMTK225,4,%%u*2F\\r\\n\", duration_ms > 0 ? duration_ms : 60000U);\n    tile_uart_send(%s_g_uart, cmd); /* 定时备份/深度睡眠 */\n    tile_delay_ms(20);\n}\n\n", prefix, prefix)
-	fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"$PMTK161,1*29\\r\\n\"); /* 退出待机 */\n    tile_uart_send(%s_g_uart, \"$PMTK101*32\\r\\n\");  /* 热启动 */\n    tile_delay_ms(50);\n}\n\n", prefix, prefix, prefix)
+	fmt.Fprintf(b, "/* updated 2026-12-26: PMTK225 type=1 周期备份(可软件唤醒)，type=4 永久备份只能硬件唤醒；\n")
+	fmt.Fprintf(b, " * 校验按 $ 与 * 之间 XOR 计算，例如 PMTK225,1,1000,60000,0,0 -> 0x1D */\n")
+	fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    unsigned ms = duration_ms > 0 ? (unsigned)duration_ms : 60000U;\n    char cmd[56];\n    unsigned i, xorv = 0;\n    const char *body = cmd + 1;\n    snprintf(cmd, sizeof(cmd), \"$PMTK225,1,1000,%%u,0,0*00\\r\\n\", ms);\n    for (i = 0; body[i] && body[i] != '*'; ++i) xorv ^= (unsigned char)body[i];\n    snprintf(cmd + strlen(cmd) - 4, 5, \"%%02X\\r\\n\", xorv);\n    tile_uart_send(%s_g_uart, cmd);\n    tile_delay_ms(20);\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"$PMTK225,0*2B\\r\\n\"); /* updated 2026-12-26: 退出周期备份/待机 */\n    tile_uart_send(%s_g_uart, \"$PMTK101*32\\r\\n\");  /* 热启动 */\n    tile_delay_ms(50);\n}\n\n", prefix, prefix, prefix)
 }
 
 func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
@@ -86,7 +89,8 @@ func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static %s_Callback %s_g_on_receive = NULL;\n", prefix, prefix)
 	fmt.Fprintf(b, "static %s_Callback %s_g_on_event = NULL;\n", prefix, prefix)
 	fmt.Fprintf(b, "static int %s_g_event = 0;\n", prefix)
-	fmt.Fprintf(b, "static int %s_g_rssi = -120, %s_g_snr = 0;\n\n", prefix, prefix)
+	fmt.Fprintf(b, "static int %s_g_rssi = -120, %s_g_snr = 0;\n#if defined(__GNUC__) || defined(__clang__)\n__attribute__((unused))\n#endif\nstatic int *%s_g_rssi_ref = &%s_g_rssi;\n#if defined(__GNUC__) || defined(__clang__)\n__attribute__((unused))\n#endif\nstatic int *%s_g_snr_ref = &%s_g_snr;\n\n",
+		prefix, prefix, prefix, prefix, prefix, prefix)
 
 	fmt.Fprintf(b, "static void %s_UartBridge(const uint8_t *data, int len)\n{\n    (void)data; (void)len;\n    if (%s_g_on_receive) %s_g_on_receive();\n    if (%s_g_on_event) %s_g_on_event();\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static int %s_AtCommand(const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)\n{\n    return tile_at_command(%s_g_uart, cmd, expect ? expect : \"OK\", timeout_ms > 0 ? timeout_ms : 1000, resp, resp_len);\n}\n\n", prefix, prefix)
@@ -97,26 +101,29 @@ func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static void %s_Command(const char *cmd)\n{\n    if (cmd) %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix)
+	if writeLoRaWANModuleDriver(b, m, prefix) {
+		return
+	}
 	switch m.Category {
 	case "wifi":
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0); /* ESP8266 深度睡眠，到时自动复位唤醒 */\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0); /* ESP8266 深度睡眠，到时自动复位唤醒 */\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(50);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RST\", \"ready\", 3000, NULL, 0);\n    }\n    %s_AtCommand(\"AT+CWAKEUP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix, prefix)
 	case "ble":
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(30);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RESET\", \"OK\", 1500, NULL, 0);\n    }\n}\n\n", prefix, prefix, prefix)
 	case "nbiot", "cat1", "gsm":
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+CFUN=0\", \"OK\", 2000, NULL, 0); /* 最小功能 / 睡眠 */\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+QSCLK=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    if (!%s_AtCommand(\"AT+CFUN=4\", \"OK\", 2000, NULL, 0)) {\n        %s_AtCommand(cmd, \"OK\", 2000, NULL, 0); /* 蜂窝模组 PSM/深度睡眠 */\n    }\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+QSCLK=2,%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    if (!%s_AtCommand(\"AT+CFUN=4\", \"OK\", 2000, NULL, 0)) {\n        %s_AtCommand(cmd, \"OK\", 2000, NULL, 0); /* 蜂窝模组 PSM/深度睡眠 */\n    }\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(30);\n    %s_AtCommand(\"AT+CFUN=1\", \"OK\", 3000, NULL, 0);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
 	case "lora_uart", "lorawan":
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"AT+WAKE\\r\\n\");\n    tile_delay_ms(20);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
 	default:
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+DEEPSLEEP=%%u\", duration_ms > 0 ? duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[48];\n    snprintf(cmd, sizeof(cmd), \"AT+DEEPSLEEP=%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_uart_send(%s_g_uart, \"AT+WAKE\\r\\n\");\n    tile_delay_ms(20);\n    %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
 	}
 
@@ -131,19 +138,25 @@ func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 
 	switch m.Category {
 	case "lora_uart", "lorawan":
-		fmt.Fprintf(b, "static void %s_LoraConfig(float freq_mhz, int bw_khz, int sf, int cr, int power_dbm, int sync_word, int crc_on, int preamble)\n{\n    char cmd[64];\n    char resp[96];\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+CH=%%d\", (int)(freq_mhz + 0.5f));\n    %s_AtCommand(cmd, \"OK\", 1000, resp, sizeof(resp));\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+SF=%%d\", sf);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+BW=%%d\", bw_khz);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+CR=%%d\", cr);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+PWR=%%d\", power_dbm);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+SYNC=%%d\", sync_word);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+CRC=%%d\", crc_on ? 1 : 0);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
-		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+PREAMBLE=%%d\", preamble);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix)
-		fmt.Fprintf(b, "static void %s_LoraStartReceive(int timeout_ms)\n{\n    char cmd[40];\n    if (timeout_ms > 0) snprintf(cmd, sizeof(cmd), \"AT+RX=%%d\", timeout_ms);\n    else snprintf(cmd, sizeof(cmd), \"AT+RX\");\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_LoRaSleep(int sleep)\n{\n    %s_AtCommand(sleep ? \"AT+SLEEP\" : \"AT+STANDBY\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_LoRaReadSignal(int *rssi_dbm, int *snr_db)\n{\n    char resp[96];\n    int r = -120, s = 0;\n    if (%s_AtCommand(\"AT+RSSI?\", \"\", 1000, resp, sizeof(resp))) {\n        if (sscanf(resp, \"%%*[^0-9-]%%d,%%d\", &r, &s) != 2) sscanf(resp, \"%%d,%%d\", &r, &s);\n    }\n    %s_g_rssi = r; %s_g_snr = s;\n    if (rssi_dbm) *rssi_dbm = r;\n    if (snr_db) *snr_db = s;\n}\n\n", prefix, prefix, prefix, prefix)
-		fmt.Fprintf(b, "static char %s_g_region[8] = \"CN470\";\nstatic int %s_g_activation = 1;\nstatic char %s_g_dev_eui[17] = \"0011223344556677\";\nstatic char %s_g_join_eui[17] = \"70B3D57ED0000000\";\nstatic char %s_g_app_key[33] = \"2B7E151628AED2A6ABF7158809CF4F3C\";\nstatic char %s_g_dev_addr[9] = \"26011BDA\";\nstatic char %s_g_nwk_skey[33] = \"\";\nstatic char %s_g_app_skey[33] = \"\";\nstatic int %s_g_adr = 1;\nstatic char %s_g_dr[16] = \"ADAPTIVE\";\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix)
+		/* updated 2026-12-26: 亿佰特 E22/E32/E220 串口 LoRa 使用 AT+ADDR/AT+CHANNEL/AT+NETID/
+		 * AT+RATE/AT+POWER/AT+MODE/AT+TRANS（E22-xxxT22S、E32-xxxT20x 用户手册）；
+		 * 原 AT+CH/AT+SF/AT+BW/AT+CR/AT+PWR/AT+SYNC/AT+CRC/AT+PREAMBLE 并非其 AT 集。
+		 * AT+PARAMETER/AT+ADDRESS/AT+NETWORKID 属于 REYAX RYLR 系列，不在本节下发。
+		 * 串口透传模式下模块直接收发原始字节，无 AT+RX/AT+SLEEP/AT+RSSI? 命令。 */
+		fmt.Fprintf(b, "/* updated 2026-12-26: Ebyte E22/E32/E220 AT 集 (AT+ADDR/AT+CHANNEL/AT+NETID/AT+RATE/AT+POWER/AT+MODE) */\n")
+		fmt.Fprintf(b, "static void %s_LoraConfig(float freq_mhz, int bw_khz, int sf, int cr, int power_dbm, int sync_word, int crc_on, int preamble)\n{\n    char cmd[64];\n    (void)cr; (void)sync_word; (void)crc_on; (void)preamble;\n", prefix)
+		fmt.Fprintf(b, "    /* updated 2026-12-26: E22-400T22S 410.125MHz+1MHz*CH，E32-433T20D 410MHz+1MHz*CH */\n")
+		fmt.Fprintf(b, "    int ch = (int)(freq_mhz + 0.5f) - 410;\n")
+		fmt.Fprintf(b, "    if (ch < 0) ch = 0;\n")
+		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+CHANNEL=%%d\", ch);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
+		fmt.Fprintf(b, "    /* RATE 编码因 E22(0..7)/E32(0..7) 而异，此处以 2.4kbps 默认值保证合法 */\n")
+		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+RATE=%%d\", (sf >= 11 && bw_khz >= 125) ? 0 : 2);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
+		fmt.Fprintf(b, "    snprintf(cmd, sizeof(cmd), \"AT+POWER=%%d\", power_dbm >= 20 ? 0 : 1);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n", prefix)
+		fmt.Fprintf(b, "    (void)bw_khz; (void)sf; (void)power_dbm;\n}\n\n")
+		fmt.Fprintf(b, "static void %s_LoraStartReceive(int timeout_ms)\n{\n    (void)timeout_ms; /* updated 2026-12-26: 透传模式常收，无需 AT+RX */\n    /* 透传模式下模块始终处于接收状态，无需 AT+RX */\n}\n\n", prefix)
+		fmt.Fprintf(b, "static void %s_LoRaSleep(int sleep)\n{\n    char cmd[24];\n    snprintf(cmd, sizeof(cmd), \"AT+MODE=%%d\", sleep ? 3 : 0); /* 3=睡眠, 0=透传 */\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_LoRaReadSignal(int *rssi_dbm, int *snr_db)\n{\n    /* Ebyte 透传固件无单包 SNR 查询，保持默认 RSSI/SNR 避免下发无效 AT */\n    %s_g_rssi = -120; %s_g_snr = 0;\n    if (rssi_dbm) *rssi_dbm = %s_g_rssi;\n    if (snr_db) *snr_db = %s_g_snr;\n}\n\n", prefix, prefix, prefix, prefix, prefix)
+		fmt.Fprintf(b, "static char %s_g_region[8] = \"CN470\";\nstatic int %s_g_activation = 1;\nstatic char %s_g_dev_eui[17] = \"0011223344556677\";\nstatic char %s_g_join_eui[17] = \"70B3D57ED0000000\";\nstatic char %s_g_app_key[33] = \"00000000000000000000000000000000\"; /* updated 2026-12-26: 占位符改全0 */\nstatic char %s_g_dev_addr[9] = \"26011BDA\";\nstatic char %s_g_nwk_skey[33] = \"\";\nstatic char %s_g_app_skey[33] = \"\";\nstatic int %s_g_adr = 1;\nstatic char %s_g_dr[16] = \"ADAPTIVE\";\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix)
 		fmt.Fprintf(b, "static void %s_LoRaWANConfig(const char *region, int activation, const char *dev_eui, const char *join_eui, const char *app_key, const char *dev_addr, const char *nwk_skey, const char *app_skey, int adr_on, const char *data_rate)\n{\n    char cmd[96];\n", prefix)
 		fmt.Fprintf(b, "    if (region) { strncpy(%s_g_region, region, sizeof(%s_g_region)-1); %s_g_region[sizeof(%s_g_region)-1] = 0; }\n", prefix, prefix, prefix, prefix)
 		fmt.Fprintf(b, "    %s_g_activation = activation;\n    if (dev_eui) strncpy(%s_g_dev_eui, dev_eui, sizeof(%s_g_dev_eui)-1);\n    if (join_eui) strncpy(%s_g_join_eui, join_eui, sizeof(%s_g_join_eui)-1);\n", prefix, prefix, prefix, prefix, prefix)
@@ -160,6 +173,9 @@ func writeUARTModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) {
 		fmt.Fprintf(b, "static int %s_LoRaWANSendText(const char *text, int port, int confirmed)\n{\n    char cmd[256];\n    int n = text ? (int)strlen(text) : 0;\n    if (n > 200) n = 200;\n    snprintf(cmd, sizeof(cmd), \"AT+SEND=%%d:%%d:%%s\", port, n, text ? text : \"\");\n    return %s_AtCommand(cmd, \"OK\", confirmed ? 8000 : 3000, NULL, 0);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static int %s_LoRaWANReceive(uint8_t *buf, int max_len)\n{\n    if (!buf || max_len <= 0) return 0;\n    return tile_uart_recv(%s_g_uart, buf, max_len);\n}\n\n", prefix, prefix)
 	case "uwb":
-		fmt.Fprintf(b, "static int %s_Range(void)\n{\n    char resp[96];\n    int dist = -1;\n    if (%s_AtCommand(\"AT+RANGE\", \"OK\", 2000, resp, sizeof(resp))) {\n        if (sscanf(resp, \"%%*[^0-9-]%%d\", &dist) != 1) sscanf(resp, \"%%d\", &dist);\n    }\n    return dist;\n}\n\n", prefix, prefix)
+		/* updated 2026-12-26: 安信可 BU01-DB(UWB 系列模组 AT 指令集 V1.0) 无 AT+RANGE：
+		 * 距离由 Tag 开启 AT+switchdis=1 后异步输出；UWB 测距为主动上报而非命令应答。 */
+		fmt.Fprintf(b, "/* updated 2026-12-26: BU01-DB AT 指令集 V1.0: AT+anchor_tag/AT+interval/AT+switchdis，无 AT+RANGE */\n")
+		fmt.Fprintf(b, "static int %s_Range(void)\n{\n    char resp[96];\n    int dist = -1;\n    /* 兼容带距离应答的 UWB AT 固件；BU01-DB 请改用 _OnURC 接收持续上报的距离值 */\n    if (%s_AtCommand(\"AT+RANGE\", \"OK\", 2000, resp, sizeof(resp))) {\n        if (sscanf(resp, \"%%*[^0-9-]%%d\", &dist) != 1) sscanf(resp, \"%%d\", &dist);\n    }\n    return dist;\n}\n\n", prefix, prefix)
 	}
 }

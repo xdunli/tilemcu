@@ -6,18 +6,18 @@ import "strings"
 // is searchable by every listed model name and shares a concrete driver path
 // (see componentDriverAlias) so it generates init/read/write/power blocks.
 var extraComponentModels = map[string]string{
-	"th_i2c":              `SHT30|SHT31|SHT35|SHT40|SHT45|SHT20|SHT21|SHT25|SHT71|SHT75|SHT85|SHT90|AM2302|AM2315|AM2320|AM2321|DHT22|DHT12|HTU21D|HTU31D|SI7021|SI7006|HDC1080|HDC2080|AHT10|AHT15|AHT20|AHT25|AHT30|AHT35|SHTC3|SHTC1|CHTS01|CHTS02|WHT03|WHT04|WHT05|HIH4000|HIH5030|HIH6130|HIH7000|HIH9000|HS1101|HS230|HS3003`,
+	"th_i2c":              `SHT30|SHT31|SHT35|SHT40|SHT45|SHT20|SHT21|SHT25|SHT71|SHT75|SHT85|SHT90|AM2302|AM2315|AM2320|AM2321|HTU21D|HTU31D|SI7021|SI7006|HDC1080|HDC2080|AHT10|AHT15|AHT20|AHT25|AHT30|AHT35|SHTC3|SHTC1|CHTS01|CHTS02|WHT03|WHT04|WHT05|HIH4000|HIH5030|HIH6130|HIH7000|HIH9000|HS1101|HS230|HS3003`,
 	"env_pressure":        `BMP180|BMP085|BMP280|BMP380|BMP388|BMP390|BMP581|BME280|BME680|BME688|LPS22HB|LPS22HH|LPS25H|LPS25HB|LPS27HHW|LPS28DFW|MPL3115A2|MPL5011|MPL115A2|FXOS8700|ICP10100|ICP10111|ICP20100|MS5611|MS5607|MS5837|MS5805|MS5840|HP203B|HP206C|SPL06-007|SPL06|大气压力变送器4-20mA|微压气压传感器|绝压传感器|差压气压传感器|海拔高度气压模块|登山高度计模块|无人机高度气压传感器|防水气压水深传感器|潜水深度气压模块|矿井气压监测传感器|隧道大气压力变送器|实验室高精度气压传感器|无尘车间温湿度压差一体变送器|洁净室露点温湿度传感器|烘干房高温湿度传感器|桑拿房耐高温湿度探头|露点变送器|温湿度一体变送器RS485|壁挂温湿度4-20mA|管道温湿度探头|风管温湿度传感器|冷库温湿度传感器|机房温湿度变送器|档案馆温湿度记录仪|大棚温湿度传感器|农业大棚露点传感器|蘑菇房温湿度模块|温室无线温湿度LoRa|蓝牙温湿度计BLE-HUM|NB-IoT温湿度采集终端`,
 	"env_multi":           `BME280|BME680|BME688|AHT20+BMP280|SHT30+BMP280|SGP30+SHT30|PMS5003+SGP30|ZPHS01|ZPH02|ZPH03|ZP07|ZP14|ZE04B|ZE06A|ZE08|ZE10|ZE25|四合一气体模组|三合一气体模组|多合一空气模组|室内空气质量多合一模组|新风系统CO2+VOC模组|粮仓温湿度+CO2多合一模组|温湿度压差一体变送器|洁净室露点温湿度传感器|烘干房高温湿度传感器|桑拿房耐高温湿度探头`,
 	"co2_i2c":             `SGP30|SGP40|SGP41|SGP50|SGP60|CCS811|CCS805|SGC3|SCD30|SCD40|SCD41|ENS160|SGP30模块|SGP40模块|SCD41模块|SGC3模块`,
-	"co2_uart":            `MH-Z19B|MH-Z19C|MH-Z19D|MH-Z19E|MH-Z19S|MH-Z19A|MH-Z14|MH-Z14A|MH-Z14B|MH-Z16|MH-Z9041A|MH-411D|AN-100|AN-200|SenseAir S8|SenseAir S11|S8|S11|T6612|T6703|K30|K33|红外CO2传感器|激光甲烷传感器MH-Z9041A`,
+	"co2_uart":            `MH-Z19B|MH-Z19C|MH-Z19D|MH-Z19E|MH-Z19S|MH-Z19A|MH-Z14|MH-Z14A|MH-Z14B|MH-Z16|MH-Z9041A|MH-411D|AN-100|AN-200|SenseAir S8|SenseAir S11|S8|S11|T6612|T6703|K30|K33|JW01|JW01-CO2|JW01-CO2-V2.2|JW01-V2.2|JW01-3IN1|JW01三合一|红外CO2传感器|激光甲烷传感器MH-Z9041A`,
 	"dust_uart":           `PMS5003|PMS7003|PMS3003|PMSA003|PMS5005|PMS7003M|PMS1003|PMSA003|ZH03B|ZH06-I|ZH10-VHT|SDS011|SDS021|SDS031|SDS1983|DSM501A|DSM501B|HPD05|HPD08|HPD12|激光粉尘传感器|PM2.5激光传感器|粉尘传感器|颗粒物传感器`,
 	"dust_adc":            `GP2Y1010AU0F|GP2Y1014AU0F|PPD42NS|夏普粉尘传感器|红外粉尘传感器|Sharp GP2Y1010|Sharp GP2Y1014`,
 	"mq_gas":              `MQ-2|MQ-3|MQ-4|MQ-5|MQ-6|MQ-7|MQ-8|MQ-9|MQ-135|MQ-136|MQ-137|MQ-138|MQ-214|MQ-216|MQ-309A|MQ-309B|MQ-309C|MQ-309D|ZMQ-2|ZMQ-3|ZMQ-135|MQ-2烟雾|MQ-3酒精|MQ-4甲烷|MQ-5液化气|MQ-6燃气|MQ-7一氧化碳|MQ-8氢气|MQ-9可燃CO|MQ-135空气质量|MQ-136硫化氢|MQ-137氨气|MQ-138甲醛|MQ-214可燃气体|MQ-216酒精|MQ-309A燃气|MQ-309B一氧化碳|MQ-309C氨气|MQ-309D甲醛|烟雾传感器MQ-2|酒精蒸汽MQ-3|油烟传感器|可燃气体传感器|燃气泄漏传感器|瓦斯传感器|沼气甲烷传感器|燃气管道检漏传感器`,
 	"light_i2c":           `BH1790|BH1750FVI|BH1680|BH1721|BH1749|BH1750|TSL2561|TSL2591|TSL237|TSL238|TSL2550|VEML7700|VEML6030|VEML6040|VEML6075|VEML6070|LTR308|LTR420|LTR390UV|SI1145|SI1132|APDS9960|APDS9930|APDS9800|TCS3200|TCS230|TCS34725|TCS34727|TCS3414|TCS3900|ADJD-3800|OPR220|E3F-DS30C4|漫反射颜色传感器|光纤色标探头|印刷色差检测传感器|激光颜色识别传感器|可见光强度变送器|光照度4-20mA变送器|农业光照传感器PAR|光合有效辐射传感器|日照时数传感器|太阳总辐射传感器|GUVA-S12SD|GUVA-C32SM|UVI紫外线指数模块|UV-C紫外线强度传感器|UV-B紫外探头|VEML6075紫外线|紫外线传感器|紫外传感器|UV传感器|光强传感器|色温传感器|颜色识别模块`,
 	"light_adc":           `光敏电阻|GL5516|GL5528|光敏传感器|光照度传感器|可见光强度变送器|光照度4-20mA变送器|农业光照传感器PAR|光合有效辐射传感器|日照时数传感器|太阳总辐射传感器|GUVA-S12SD|GUVA-C32SM|UVI紫外线指数模块|UV-C紫外线强度传感器|UV-B紫外探头|紫外线传感器|光强变送器|照度变送器|光控开关`,
 	"photo_lm393":         `光敏电阻模块|光敏电阻传感器模块|LM393光敏模块|5516光敏模块|5528光敏模块|GL5516模块|GL5528模块|光敏检测模块|光电传感器模块|亮度传感器模块|光控开关模块|GY-30|BH1750模块`,
-	"temp_digital":        `SHT30|SHT31|SHT35|SHT40|SHT45|SHT20|SHT21|SHT25|SHT71|SHT75|SHT85|SHT90|AM2302|AM2315|AM2320|AM2321|DHT22|DHT12|HTU21D|HTU31D|BME280|BMP280|BMP390|BME680|BME688|TMP36|TMP37|TMP38|MCP9700|MCP9701|MCP9808|MCP9844|TSL2561|SI7021|SI7006|HDC1080|HDC2080|AHT10|AHT15|AHT20|AHT25|AHT30|AHT35|SHTC3|SHTC1|LTR-390UV|MAX31725|MAX31750|TSYS01|TMP102|TMP75|TMP32|AT30TS75|STM32内置TMP传感器|SMBus TMP05|TMP05|HIH4000|HIH5030|HIH6130|HIH7000|HIH9000|HS1101|HS230|HS3003|CHTS01|CHTS02|WHT03|WHT04|WHT05|HDC2010|HDC3020|TMP112|TMP117|TMP006|TMP007|TMP100|TMP101|TMP175|TMP275|LM75|LM75A|LM75B|LM95071|MCP9800|MCP9801|MCP9802|MCP9803|DS1621|DS1624|DS1631|DS1721|DS1775|DS7505|ADT7410|ADT7420|TMP411|MAX6639|MAX6642|MAX6654|MAX1617|MAX31875|LM73|STLM75|CAT34TS02|TSE2002`,
+	"temp_digital":        `SHT30|SHT31|SHT35|SHT40|SHT45|SHT20|SHT21|SHT25|SHT71|SHT75|SHT85|SHT90|AM2302|AM2315|AM2320|AM2321|HTU21D|HTU31D|BME280|BMP280|BMP390|BME680|BME688|TMP36|TMP37|TMP38|MCP9700|MCP9701|MCP9808|MCP9844|TSL2561|SI7021|SI7006|HDC1080|HDC2080|AHT10|AHT15|AHT20|AHT25|AHT30|AHT35|SHTC3|SHTC1|LTR-390UV|MAX31725|MAX31750|TSYS01|TMP102|TMP75|TMP32|AT30TS75|STM32内置TMP传感器|SMBus TMP05|TMP05|HIH4000|HIH5030|HIH6130|HIH7000|HIH9000|HS1101|HS230|HS3003|CHTS01|CHTS02|WHT03|WHT04|WHT05|HDC2010|HDC3020|TMP112|TMP117|TMP006|TMP007|TMP100|TMP101|TMP175|TMP275|LM75|LM75A|LM75B|LM95071|MCP9800|MCP9801|MCP9802|MCP9803|DS1621|DS1624|DS1631|DS1721|DS1775|DS7505|ADT7410|ADT7420|TMP411|MAX6639|MAX6642|MAX6654|MAX1617|MAX31875|LM73|STLM75|CAT34TS02|TSE2002`,
 	"temp_industrial":     `MAX31855|MAX31856|MAX6675|MAX31850|MAX31865|AD8495|AD8496|AD8497|AD595|AD594|AD592|AD590|WZP-PT100|WZPK-PT100|PT1000铂电阻|Cu50铜电阻|K型热电偶WRN-01|E型WRN-02|J型WRN-03|T型WRN-04|S型WRP-01|R型WRQ-01|B型WRR-01|热电偶模块K-AD|变送器SBWZ-PT100|一体化温度变送器4-20mA|防水PT100探头|贴片PT100|薄膜PT100|PT100转485模块|壁挂温度传感器RS485|管道温度探头|插入式温度变送器|贴片式温度变送器|高温型PT100|低温型PT100|铠装热电偶|压簧热电偶|端面热电偶|磁吸式温度探头|无线温度传感器NB-IoT|LoRa温度采集器|蓝牙温度传感器BLE-TMP|无线无源温度传感器|光纤温度传感器|光栅测温探头|半导体测温AD590|ANALOG DEVICES TMP传感器|水温传感器|油温传感器|轴承温度传感器|电机定子测温PT100|电机轴承热电偶|变压器绕组测温光纤|开关柜无源测温|电池模组NTC阵列|锂电池温度探头|动力电池光纤测温|充电桩温度传感器|储能柜测温模组|冷链温度记录仪探头|冷链无线温度传感器|粮仓测温电缆|多点测温电缆|光纤光栅阵列测温|分布式光纤测温DTS|接触式光纤测温|荧光光纤测温|蓝宝石光纤测温|超声波温度传感器|声学测温探头|微波测温传感器|毫米波测温模块|人体测温探头|额温枪红外探头|耳温枪传感器|地暖分水器温度传感器|锅炉管壁测温|烟气温度传感器|热风炉热电偶|热处理炉温探头|淬火介质温度传感器|冷却水温度变送器|土壤温度NTC|水箱温度NTC|地暖温度探头|空调管温探头|冰箱温度传感器|烤箱高温NTC|炉温跟踪传感器`,
 	"thermocouple":        `MAX31855|MAX31856|MAX6675|MAX31850|MAX31865|MAX6674|AD8495|AD8496|AD8497|AD595|AD594|AD592|AD590|WZP-PT100|WZPK-PT100|PT100|PT1000|Cu50|K型WRN-01|E型WRN-02|J型WRN-03|T型WRN-04|S型WRP-01|R型WRQ-01|B型WRR-01|K型热电偶|E型热电偶|J型热电偶|T型热电偶|S型热电偶|R型热电偶|B型热电偶|热电偶模块K-AD|SBWZ-PT100|一体化温度变送器4-20mA|防水PT100探头|贴片PT100|薄膜PT100|PT100转485模块|壁挂温度传感器RS485|管道温度探头|插入式温度变送器|贴片式温度变送器|高温型PT100|低温型PT100|铠装热电偶|压簧热电偶|端面热电偶|磁吸式温度探头|锅炉管壁测温|烟气温度传感器|热风炉热电偶|热处理炉温探头|淬火介质温度传感器|冷却水温度变送器|电机定子测温PT100|电机轴承热电偶|电池模组NTC阵列|锂电池温度探头|动力电池光纤测温|充电桩温度传感器|储能柜测温模组|冷链温度记录仪探头|粮仓测温电缆|多点测温电缆|光纤温度传感器|光栅测温探头`,
 	"ntc":                 `NTC热敏电阻模块|NTC温度模块|NTC 10K|NTC 100K|NTC 3950|NTC 3435|NTC 10K 3950|NTC 100K 3950|MF52|MF52AT|MF52B|MF52D|MF58|MF72|10K热敏电阻模块|100K热敏电阻模块|KY-013|热敏电阻传感器模块|NTC测温模块|NTC热敏电阻|5K热敏电阻|50K热敏电阻|温度传感器模块NTC|B25-50热敏电阻|3950NTC贴片|3435NTC|4100NTC|ON NCTG热敏|防水NTC探头|空气探头NTC|土壤温度NTC|水箱温度NTC|地暖温度探头|空调管温探头|冰箱温度传感器|烤箱高温NTC|炉温跟踪传感器|5K NTC|10K NTC|100K NTC|MF53|MF51|MF57|NCP15|NCP18|NTCG|ERT-J1|CMFB103`,
@@ -81,6 +81,10 @@ var componentDriverAlias = map[string]string{
 	"camera":              "biomed",
 	"encoder":             "input_hid",
 	"pressure_industrial": "liquid_level",
+	"air_quality":         "mq_gas",
+	"fan":                 "motor",
+	"pump":                "motor",
+	"humidifier":          "motor",
 }
 
 func splitExtraModels(raw string) []string {
@@ -153,6 +157,41 @@ func extendComponentCatalog(out []ComponentSpec) []ComponentSpec {
 		}
 		f.ReadChannels = "temperature / humidity / pressure / voltage / raw / value / state / distance"
 		f.WriteChannels = "threshold / calibrate / reset / gain / mode"
+		out = append(out, f)
+		index[f.ID] = len(out) - 1
+	}
+	// “芯片上板”直焊裸片族：保留显式默认总线/引脚/地址与装配提示，
+	// 不再套用上面按接口字符串粗略推断的默认值。
+	for _, f := range boardComponentFamilies() {
+		if _, dup := index[f.ID]; dup {
+			continue
+		}
+		f.Models = strings.Join(splitExtraModels(f.Models), " / ")
+		f.CanInit = true
+		if f.DefaultBus == "" || f.DefaultPin == "" || f.DefaultPin2 == "" || f.DefaultAddr == "" {
+			bus, pin, pin2, addr := componentDefaultInterface(f)
+			if f.DefaultBus == "" {
+				f.DefaultBus = bus
+			}
+			if f.DefaultPin == "" {
+				f.DefaultPin = pin
+			}
+			if f.DefaultPin2 == "" {
+				f.DefaultPin2 = pin2
+			}
+			if f.DefaultAddr == "" {
+				f.DefaultAddr = addr
+			}
+		}
+		if f.DefaultAddr == "" {
+			f.DefaultAddr = "-"
+		}
+		if f.ReadChannels == "" {
+			f.ReadChannels = "value / raw / temperature / humidity / pressure / voltage / state"
+		}
+		if f.WriteChannels == "" {
+			f.WriteChannels = "threshold / calibrate / mode / reset"
+		}
 		out = append(out, f)
 		index[f.ID] = len(out) - 1
 	}
