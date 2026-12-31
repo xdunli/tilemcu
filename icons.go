@@ -1,0 +1,444 @@
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// Remix Icon 4.9.1 (https://remixicon.com) line icons used across the native
+// UI. Only the icons the app actually needs are embedded; LICENSE sits beside
+// them in assets/icons/remix. Icons are parsed once and drawn natively as SVG
+// masks by mygo/ui — no webview, no icon font, no external network at runtime.
+//
+//go:embed assets/icons/remix/*.svg
+var remixIconFS embed.FS
+
+const remixIconDir = "assets/icons/remix"
+
+var (
+	remixOnce      sync.Once
+	remixIcons     map[string]*ui.SVG
+	remixMenuCache sync.Map // icon name -> *mygo.MenuIcon (or nil)
+)
+
+func loadRemixIcons() {
+	remixIcons = map[string]*ui.SVG{}
+	entries, err := fs.ReadDir(remixIconFS, remixIconDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".svg") {
+			continue
+		}
+		data, err := remixIconFS.ReadFile(remixIconDir + "/" + entry.Name())
+		if err != nil {
+			continue
+		}
+		svg, err := ui.ParseSVG(data)
+		if err != nil {
+			continue
+		}
+		remixIcons[strings.TrimSuffix(entry.Name(), ".svg")] = svg
+	}
+}
+
+// remixIcon returns the parsed SVG for a Remix Icon name (without .svg). Any
+// unexpected name falls back to a visible question mark rather than a blank
+// hole, so a missing asset can never break layout.
+func remixIcon(name string) *ui.SVG {
+	remixOnce.Do(loadRemixIcons)
+	if s := remixIcons[name]; s != nil {
+		return s
+	}
+	if s := remixIcons["question-line"]; s != nil {
+		return s
+	}
+	return remixIcons["close-line"]
+}
+
+func remixIconNames() []string {
+	remixOnce.Do(loadRemixIcons)
+	out := make([]string, 0, len(remixIcons))
+	for name := range remixIcons {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasRemixIcon(name string) bool {
+	remixOnce.Do(loadRemixIcons)
+	return remixIcons[name] != nil
+}
+
+// remixMenuIcon converts a Remix SVG into the native template menu icon format
+// (macOS template / Windows monochrome menu bitmap) so right-click and project
+// menus carry the same icon language as the in-window UI.
+func remixMenuIcon(name string) ui.MenuIcon {
+	if cached, ok := remixMenuCache.Load(name); ok {
+		if cached == nil {
+			return nil
+		}
+		return cached.(*mygo.MenuIcon)
+	}
+	icon, err := mygo.NewMenuIconSVG(remixIcon(name), true)
+	if err != nil {
+		remixMenuCache.Store(name, nil)
+		return nil
+	}
+	remixMenuCache.Store(name, icon)
+	return icon
+}
+
+// menuItem adds a Remix Icon to a native menu item.
+func menuItem(m *ui.Menu, iconName, label string) *ui.MenuItem {
+	it := m.Item(label)
+	if icon := remixMenuIcon(iconName); icon != nil {
+		it.Icon(icon)
+	}
+	return it
+}
+
+// iconElem makes a native vector icon element. Its color is inherited from the
+// parent element (button text color, heading color, selected state, …).
+func iconElem(c *ui.Context, name string, size float32) ui.Element {
+	if size <= 0 {
+		size = 15
+	}
+	return ui.Icon(c, remixIcon(name)).FontSize(size).Shrink(0)
+}
+
+// iconButton is the standard icon+label toolbar button.
+func iconButton(c *ui.Context, iconName, label, tip string) ui.Element {
+	b := ui.Button(c, "").Gap(6).Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	if tip != "" {
+		b = b.Tooltip(tip)
+	}
+	b.Children(func() {
+		iconElem(c, iconName, 15)
+		if label != "" {
+			ui.Text(c, label).FontSize(12).SingleLine()
+		}
+	})
+	return b
+}
+
+// primaryIconButton is the accent-colored primary action with an icon.
+func primaryIconButton(c *ui.Context, iconName, label, tip string) ui.Element {
+	b := ui.PrimaryButton(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	if tip != "" {
+		b = b.Tooltip(tip)
+	}
+	b.Children(func() {
+		iconElem(c, iconName, 15)
+		if label != "" {
+			ui.Text(c, label).FontSize(12).SingleLine()
+		}
+	})
+	return b
+}
+
+// iconButtonCompact is the smaller icon+label button used in sidebars,
+// inspector rows and dense toolbars.
+func iconButtonCompact(c *ui.Context, iconName, label, tip string) ui.Element {
+	b := ui.Button(c, "").Gap(5).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+	if tip != "" {
+		b = b.Tooltip(tip)
+	}
+	b.Children(func() {
+		iconElem(c, iconName, 13.5)
+		if label != "" {
+			ui.Text(c, label).FontSize(11.5).SingleLine()
+		}
+	})
+	return b
+}
+
+// iconButtonSmall is the smallest icon+label button for compact rows and
+// dialogs.
+func iconButtonSmall(c *ui.Context, iconName, label, tip string) ui.Element {
+	b := ui.Button(c, "").Gap(4).Padding(3, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
+	if tip != "" {
+		b = b.Tooltip(tip)
+	}
+	b.Children(func() {
+		iconElem(c, iconName, 12.5)
+		if label != "" {
+			ui.Text(c, label).FontSize(10.5).SingleLine()
+		}
+	})
+	return b
+}
+
+// iconOnlyButton is a pure icon toolbar button; the tooltip carries the label.
+func iconOnlyButton(c *ui.Context, iconName, tip string) ui.Element {
+	b := ui.Button(c, "").Padding(5, 7).Radius(7).Cursor(ui.CursorPointer)
+	if tip != "" {
+		b = b.Tooltip(tip)
+	}
+	b.Children(func() { iconElem(c, iconName, 16) })
+	return b
+}
+
+// iconHeadingRow is a section heading with a leading Remix Icon.
+func iconHeadingRow(c *ui.Context, p palette, iconName, title string) ui.Element {
+	row := ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0)
+	row.Children(func() {
+		ui.Icon(c, remixIcon(iconName)).FontSize(15).Shrink(0).TextColor(p.Accent)
+		ui.Text(c, title).FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+	})
+	return row
+}
+
+// iconBadge renders a compact status pill with a Remix Icon.
+func iconBadge(c *ui.Context, iconName, text string, fg, bg ui.Color) ui.Element {
+	e := ui.Row(c).AlignItems(ui.Center).Gap(3).Padding(1, 5).Radius(5).Background(bg).Shrink(0)
+	e.Children(func() {
+		ui.Icon(c, remixIcon(iconName)).FontSize(10.5).TextColor(fg).Shrink(0)
+		ui.Text(c, text).FontSize(9.5).TextColor(fg).SingleLine()
+	})
+	return e
+}
+
+// ---- Icon selection for domain objects ----
+
+func moduleIconName(cat string) string {
+	switch cat {
+	case "lora":
+		return "radar-line"
+	case "g24":
+		return "broadcast-line"
+	case "rf433":
+		return "radio-line"
+	case "uwb":
+		return "crosshair-2-line"
+	}
+	return "wifi-line"
+}
+
+func componentGroupIconName(group string) string {
+	switch group {
+	case "通信模组":
+		return "router-line"
+	case "传感器":
+		return "sensor-line"
+	case "执行器与显示":
+		return "lightbulb-line"
+	case "存储与接口":
+		return "database-2-line"
+	}
+	return "cpu-line"
+}
+
+func componentIconName(cs ComponentSpec) string {
+	switch cs.ID {
+	case "esp8266", "esp32_at":
+		return "wifi-line"
+	case "nbiot", "cat1":
+		return "signal-tower-line"
+	case "gsm_gprs":
+		return "smartphone-line"
+	case "ble_at":
+		return "bluetooth-line"
+	case "lora_uart":
+		return "radar-line"
+	case "gnss":
+		return "map-pin-line"
+	case "w5500":
+		return "router-line"
+	case "nrf24":
+		return "broadcast-line"
+	case "rfid":
+		return "qr-scan-line"
+	case "fingerprint":
+		return "fingerprint-line"
+	case "dht", "th_i2c", "ds18b20", "thermocouple", "ir_temp":
+		return "thermometer-line"
+	case "env_pressure", "co2_i2c", "co2_uart":
+		return "cloud-line"
+	case "mq_gas", "env_adc":
+		return "fire-line"
+	case "dust_uart", "dust_adc":
+		return "windy-line"
+	case "light_i2c", "light_adc":
+		return "sun-line"
+	case "pir", "hall", "touch", "input_hid", "ir":
+		return "radio-button-line"
+	case "ultrasonic", "tof":
+		return "radar-line"
+	case "imu":
+		return "compass-3-line"
+	case "soil":
+		return "water-flash-line"
+	case "power_i2c", "power_adc":
+		return "battery-charge-line"
+	case "weight":
+		return "scales-3-line"
+	case "biomed":
+		return "heart-pulse-line"
+	case "relay":
+		return "toggle-line"
+	case "servo", "stepper", "motor":
+		return "settings-5-line"
+	case "buzzer":
+		return "volume-up-line"
+	case "led":
+		return "lightbulb-line"
+	case "oled", "lcd_char", "tft":
+		return "tv-line"
+	case "eeprom", "spi_flash":
+		return "database-2-line"
+	case "sdcard":
+		return "sd-card-line"
+	case "rtc":
+		return "time-line"
+	case "io_expand":
+		return "shape-line"
+	case "dac_adc":
+		return "equalizer-line"
+	}
+	return componentGroupIconName(cs.Group)
+}
+
+func categoryIconName(cat string) string {
+	if strings.HasPrefix(cat, "module:") {
+		return moduleIconName(strings.TrimPrefix(cat, "module:"))
+	}
+	if strings.HasPrefix(cat, "component:") {
+		return componentGroupIconName(strings.TrimPrefix(cat, "component:"))
+	}
+	switch cat {
+	case CatBasic, "控制流程":
+		return "flow-chart"
+	case CatPeripheral, "GPIO / 外设", "通信总线":
+		return "cpu-line"
+	case CatTool:
+		return "tools-line"
+	case CatConfig:
+		return "settings-3-line"
+	case CatNative, "自定义代码":
+		return "braces-line"
+	case "无线模块":
+		return "radar-line"
+	}
+	return "code-line"
+}
+
+func blockIconName(def *BlockDef) string {
+	if def == nil {
+		return "code-line"
+	}
+	t := def.Type
+	switch t {
+	case "flow.loop", "flow.for":
+		return "loop-left-line"
+	case "flow.if", "flow.switch":
+		return "git-branch-line"
+	case "flow.break", "flow.continue":
+		return "arrow-right-s-line"
+	case "flow.return":
+		return "arrow-go-back-line"
+	case "flow.delay":
+		return "time-line"
+	case "flow.set", "flow.add":
+		return "edit-line"
+	case "call.routine":
+		return "function-line"
+	case "gpio.init", "gpio.write", "gpio.read", "gpio.toggle":
+		return "plug-line"
+	case "uart.init", "uart.send", "uart.recv", "uart.rx_isr":
+		return "arrow-left-right-line"
+	case "i2c.init", "i2c.read", "i2c.write":
+		return "git-commit-line"
+	case "spi.init", "spi.transfer":
+		return "git-branch-line"
+	case "adc.read":
+		return "equalizer-line"
+	case "pwm.output":
+		return "speed-line"
+	case "dma.init":
+		return "send-plane-2-line"
+	case "exti.attach", "module.on_irq", "component.on_irq":
+		return "lightbulb-flash-line"
+	case "cfg.clock":
+		return "time-line"
+	case "cfg.include":
+		return "file-code-line"
+	case "cfg.nvic":
+		return "shield-check-line"
+	case "cfg.pinmux":
+		return "git-commit-line"
+	case "macro.define":
+		return "file-text-line"
+	case "math.op":
+		return "calculator-line"
+	case "bit.op":
+		return "braces-line"
+	case "string.op":
+		return "file-text-line"
+	case "code.raw", "code.custom":
+		return "code-line"
+	case "code.function", "code.global":
+		return "file-code-line"
+	case "module.init", "module.send", "module.recv", "module.command", "module.on_receive":
+		return "radar-line"
+	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal":
+		return "radar-line"
+	case "lorawan.config", "lorawan.join", "lorawan.send", "lorawan.recv":
+		return "broadcast-line"
+	case "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc":
+		return "terminal-box-line"
+	case "uwb.range":
+		return "crosshair-2-line"
+	case "component.init", "component.read", "component.write":
+		return "sensor-line"
+	}
+	return categoryIconName(def.Category)
+}
+
+// blockIconForBlock refines generic block icons with the selected wireless
+// module or component so LoRa, 2.4G, Wi-Fi, display, motor, etc. each carry a
+// recognizable glyph on the canvas.
+func blockIconForBlock(b *Block) string {
+	if b == nil {
+		return "code-line"
+	}
+	switch {
+	case b.Type == "module.init" || strings.HasPrefix(b.Type, "module.") ||
+		strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan."):
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			return moduleIconName(m.Category)
+		}
+	case strings.HasPrefix(b.Type, "component."):
+		if cs := ComponentByID(b.Params["component"]); cs != nil {
+			return componentIconName(*cs)
+		}
+	}
+	return blockIconName(BlockDefByType(b.Type))
+}
+
+// paletteIconName resolves the icon for a palette row from the block type plus
+// any preset module / component.
+func paletteIconName(kind, presetModule, category string) string {
+	switch kind {
+	case "module.init":
+		if m := ModuleByName(presetModule); m != nil {
+			return moduleIconName(m.Category)
+		}
+	case "component.init":
+		if cs := ComponentByID(presetModule); cs != nil {
+			return componentIconName(*cs)
+		}
+	}
+	if def := BlockDefByType(kind); def != nil {
+		return blockIconName(def)
+	}
+	return categoryIconName(category)
+}

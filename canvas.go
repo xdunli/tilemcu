@@ -492,6 +492,8 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			return
 		}
 		selected := a.isBlockSelected(b.ID)
+		blockCol := categoryColor(def.Category, pal)
+		blockIcon := remixIcon(blockIconForBlock(b))
 		// The card shell (background, accent strip, ports) rotates with its
 		// orientation, while all text is drawn afterwards in screen space so
 		// it always stays upright and readable at every rotation.
@@ -524,12 +526,11 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			p.Stroke(card, borderCol, radius, borderW)
 
 			// Category accent strip on the leading edge.
-			catCol := categoryColor(def.Category, pal)
 			stripW := float32(4.5) * z
 			if stripW < 2.5 {
 				stripW = 2.5
 			}
-			p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, catCol, stripW/2)
+			p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, blockCol, stripW/2)
 
 			// Ports are drawn in the card's local coordinates; the painter
 			// transform rotates the circles together with the card shell.
@@ -645,14 +646,30 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				if typeSize < 6.5 {
 					typeSize = 6.5
 				}
+				// Remix Icon tile on the leading edge; the title starts after it
+				// so the glyph never collides with Chinese labels at any zoom.
+				iconTile := float32(22) * z
+				if iconTile < 12 {
+					iconTile = 12
+				}
+				iconX := sx + 13*z
+				iconY := sy + 11*z
+				p.Fill(ui.Rect{X: iconX, Y: iconY, W: iconTile, H: iconTile}, alphaColor(blockCol, 0.16), 6*z)
+				inner := iconTile * 0.68
+				p.Icon(blockIcon, ui.Rect{X: iconX + (iconTile-inner)/2, Y: iconY + (iconTile-inner)/2, W: inner, H: inner}, blockCol)
+				titleX := iconX + iconTile + 7*z
 				typeW := approxTextWidth(typeText, typeSize)
-				showType := sw > 140*z && sw-30*z-typeW > 70*z
-				titleMaxW := sw - 27*z
+				titleAreaW := (sx + sw - 12*z) - titleX
+				showType := sw > 140*z && titleAreaW-typeW-9*z > 64*z
+				titleMaxW := titleAreaW
 				if showType {
 					titleMaxW -= typeW + 9*z
 				}
+				if titleMaxW < 24*z {
+					titleMaxW = 24 * z
+				}
 				title = fitRunesWidth(title, titleMaxW, titleSize)
-				p.Text(sx+15*z, sy+12*z, title, titleSize, pal.Text)
+				p.Text(titleX, sy+12*z, title, titleSize, pal.Text)
 				if showType {
 					p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
 				}
@@ -688,6 +705,15 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			if sumSize < 7 {
 				sumSize = 7
 			}
+			iconTile := float32(20) * z
+			if iconTile < 12 {
+				iconTile = 12
+			}
+			iconX := centerX - iconTile/2
+			iconY := centerY - 45*z
+			p.Fill(ui.Rect{X: iconX, Y: iconY, W: iconTile, H: iconTile}, alphaColor(blockCol, 0.16), 6*z)
+			inner := iconTile * 0.68
+			p.Icon(blockIcon, ui.Rect{X: iconX + (iconTile-inner)/2, Y: iconY + (iconTile-inner)/2, W: inner, H: inner}, blockCol)
 			centerLine := func(text string, y, fontSize float32, color ui.Color) {
 				if text == "" {
 					return
@@ -696,14 +722,14 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				tw := approxTextWidth(fit, fontSize)
 				p.Text(centerX-tw/2, y, fit, fontSize, color)
 			}
-			centerLine(title, centerY-23*z, titleSize, pal.Text)
-			centerLine(summary, centerY+3*z, sumSize, pal.Text3)
+			centerLine(title, centerY-20*z, titleSize, pal.Text)
+			centerLine(summary, centerY+5*z, sumSize, pal.Text3)
 			if footer != "" {
 				fSize := float32(8.8) * z
 				if fSize < 6.8 {
 					fSize = 6.8
 				}
-				centerLine(footer, centerY+24*z, fSize, pal.Text4)
+				centerLine(footer, centerY+26*z, fSize, pal.Text4)
 			}
 			drawPortLabels(false)
 			drawPortLabels(true)
@@ -758,22 +784,24 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	if len(route.Blocks) == 0 {
 		cx := w / 2
 		cy := h/2 - 40
-		box := ui.Rect{X: cx - 230, Y: cy - 64, W: 460, H: 190}
+		box := ui.Rect{X: cx - 230, Y: cy - 76, W: 460, H: 214}
 		p.Fill(box, alphaColor(pal.Surface, 0.72), 16)
 		p.Stroke(box, pal.Border, 16, 1)
-		p.Text(cx-56, cy-40, "空画布", 20, pal.Text)
-		p.Text(cx-146, cy+4, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
-		p.Text(cx-170, cy+34, "或点击顶部「AI 版图」，用一句中文描述生成完整流程", 12.5, pal.Text2)
-		p.Text(cx-158, cy+64, "导入杂乱工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
-		p.Text(cx-190, cy+92, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移 · 选中积木按空格旋转 90°", 11, pal.Text3)
+		p.Icon(remixIcon("layout-grid-line"), ui.Rect{X: cx - 17, Y: cy - 66, W: 34, H: 34}, alphaColor(pal.Accent, 0.85))
+		p.Text(cx-30, cy-22, "空画布", 20, pal.Text)
+		p.Text(cx-146, cy+12, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
+		p.Text(cx-170, cy+40, "或点击顶部「AI 版图」，用一句中文描述生成完整流程", 12.5, pal.Text2)
+		p.Text(cx-158, cy+68, "导入杂乱工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
+		p.Text(cx-190, cy+96, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移 · 选中积木按空格旋转 90°", 11, pal.Text3)
 	}
 
 	// Drop target hint while dragging a palette item over the canvas.
 	if a.paletteDrag != nil && a.paletteDrag.Moved {
 		hint := "松开鼠标，把「" + a.paletteDrag.Label + "」放到画布"
-		p.Fill(ui.Rect{X: 14, Y: 12, W: 300, H: 30}, pal.AccentSoft, 8)
-		p.Stroke(ui.Rect{X: 14, Y: 12, W: 300, H: 30}, pal.Accent, 8, 1)
-		p.Text(26, 20, hint, 11.5, pal.Accent)
+		p.Fill(ui.Rect{X: 14, Y: 12, W: 320, H: 32}, pal.AccentSoft, 8)
+		p.Stroke(ui.Rect{X: 14, Y: 12, W: 320, H: 32}, pal.Accent, 8, 1)
+		p.Icon(remixIcon("add-line"), ui.Rect{X: 23, Y: 19, W: 18, H: 18}, pal.Accent)
+		p.Text(47, 20, hint, 11.5, pal.Accent)
 	}
 }
 

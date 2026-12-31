@@ -1,6 +1,10 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
 
 const uiFont = "Microsoft YaHei"
 const monoFont = "Consolas"
@@ -124,6 +128,22 @@ func (p palette) uiTheme() *ui.Theme {
 }
 
 func categoryColor(cat string, p palette) ui.Color {
+	if strings.HasPrefix(cat, "component:") {
+		switch strings.TrimPrefix(cat, "component:") {
+		case "通信模组":
+			return ui.Hex("#c084fc")
+		case "传感器":
+			return ui.Hex("#3ddc97")
+		case "执行器与显示":
+			return ui.Hex("#f6b94d")
+		case "存储与接口":
+			return ui.Hex("#38bdf8")
+		}
+		return p.Accent
+	}
+	if strings.HasPrefix(cat, "module:") {
+		cat = strings.TrimPrefix(cat, "module:")
+	}
 	switch cat {
 	case CatBasic, "控制流程":
 		return ui.Hex("#f6b94d")

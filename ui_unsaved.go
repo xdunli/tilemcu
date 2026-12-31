@@ -126,12 +126,15 @@ func (a *App) unsavedDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.54))
 		modalCard(panel, p, 640, 320)
 		panel.Children(func() {
-			dialogHeader(c, p, "当前工程有未保存修改",
+			dialogHeader(c, p, "error-warning-line", "当前工程有未保存修改",
 				"继续操作会替换当前画布。请确认先保存，避免丢失刚刚编辑的积木、连线、参数、源码或业务代码。",
 				func() { a.cancelUnsavedAction() })
 			ui.Column(c).Grow(1).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
 				ui.Column(c).FillWidth().Padding(10, 12).Radius(9).Background(p.WarnSoft).Border(1, alphaColor(p.Warn, 0.45)).Gap(4).Children(func() {
-					ui.Text(c, "即将执行："+a.unsavedLabel).FontSize(12.3).Bold().TextColor(p.Warn).Wrap()
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, remixIcon("error-warning-line")).FontSize(14).TextColor(p.Warn).Shrink(0)
+						ui.Text(c, "即将执行："+a.unsavedLabel).FontSize(12.3).Bold().TextColor(p.Warn).Wrap()
+					})
 					ui.Text(c, "当前工程存在尚未写入磁盘的修改。").FontSize(11).TextColor(p.Text2).Wrap()
 				})
 				pathLine := "当前工程尚未保存为 .tilemcu 文件（新建 / AI 生成 / 导入 / 恢复版本）"
@@ -143,17 +146,20 @@ func (a *App) unsavedDialog(c *ui.Context, p palette) {
 				ui.Text(c, "选择「保存并继续」会先保存当前工程；未保存的新工程会弹出另存为窗口。选择「不保存，继续」后仍可用 Ctrl+Z 撤销替换，但建议保存以防丢失。").FontSize(10.6).TextColor(p.Text3).Wrap()
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "未保存修改").FontSize(10.5).TextColor(p.Warn).SingleLine()
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Icon(c, remixIcon("error-warning-line")).FontSize(13).TextColor(p.Warn).Shrink(0)
+					ui.Text(c, "未保存修改").FontSize(10.5).TextColor(p.Warn).SingleLine()
+				})
 				ui.Box(c).Grow(1)
-				cancel := ui.Button(c, "取消").Padding(6, 13).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				cancel := iconButton(c, "close-line", "取消", "取消当前操作，返回工程")
 				if cancel.Clicked() {
 					a.cancelUnsavedAction()
 				}
-				discard := ui.Button(c, "不保存，继续").Padding(6, 13).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("丢弃当前未保存的修改并继续")
+				discard := iconButton(c, "delete-bin-line", "不保存，继续", "丢弃当前未保存的修改并继续")
 				if discard.Clicked() {
 					a.discardUnsavedAndContinue()
 				}
-				saveBtn := ui.PrimaryButton(c, "保存并继续").Padding(6, 15).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("保存当前工程后继续")
+				saveBtn := primaryIconButton(c, "save-line", "保存并继续", "保存当前工程后继续")
 				if saveBtn.Clicked() {
 					a.saveAndContinueUnsaved()
 				}

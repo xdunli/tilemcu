@@ -329,37 +329,37 @@ func (a *App) startRestoreVersion(path string) {
 func (a *App) projectMenu(c *ui.Context) {
 	ui.MenuButton(c, "工程 ▾", func(m *ui.Menu) {
 		m.MaxWidth(300)
-		if m.Item("新建 / 模板…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "file-add-line", "新建 / 模板…").Disabled(a.dialogBusy).Chosen() {
 			a.startTemplates()
 		}
-		if m.Item("打开工程 (.tilemcu)…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "folder-open-line", "打开工程 (.tilemcu)…").Disabled(a.dialogBusy).Chosen() {
 			a.startOpenProject()
 		}
 		m.Separator()
-		if m.Item("保存").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "save-line", "保存").Disabled(a.dialogBusy).Chosen() {
 			a.startSaveProject(false)
 		}
-		if m.Item("另存为…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "file-copy-line", "另存为…").Disabled(a.dialogBusy).Chosen() {
 			a.startSaveProject(true)
 		}
 		m.Separator()
-		if m.Item("版本历史 / 快照…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "history-line", "版本历史 / 快照…").Disabled(a.dialogBusy).Chosen() {
 			a.startVersions()
 		}
 		m.Separator()
-		if m.Item("导入工程文件夹…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "folder-3-line", "导入工程文件夹…").Disabled(a.dialogBusy).Chosen() {
 			a.startImport()
 		}
-		if m.Item("导入单个 C/H 文件…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "file-upload-line", "导入单个 C/H 文件…").Disabled(a.dialogBusy).Chosen() {
 			a.startImportFile()
 		}
 		m.Separator()
 		if a.proj.ExportDir != "" {
-			if m.Item("立即更新导出（" + ExportTargetLabel(EffectiveExportTarget(a.proj)) + "）").Disabled(a.dialogBusy).Chosen() {
+			if menuItem(m, "export-line", "立即更新导出（"+ExportTargetLabel(EffectiveExportTarget(a.proj))+"）").Disabled(a.dialogBusy).Chosen() {
 				a.startExport()
 			}
 		}
-		if m.Item("导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+		if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
 			a.openExportDialog()
 		}
 	})
@@ -374,7 +374,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 920, 680)
 		panel.Children(func() {
-			dialogHeader(c, p, "新建工程 · 选择模板", "内置模板全部由真实可编译积木组成；创建后可撤销返回当前工程，当前路径会切换为未保存状态。", func() { a.templateOpen = false })
+			dialogHeader(c, p, "file-add-line", "新建工程 · 选择模板", "内置模板全部由真实可编译积木组成；创建后可撤销返回当前工程，当前路径会切换为未保存状态。", func() { a.templateOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 18, 14, 18).Gap(10).Children(func() {
 					for i := 0; i < len(templates); i += 2 {
@@ -394,7 +394,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 									ui.Box(c).Grow(1)
 									ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Grow(1)
-										btn := ui.PrimaryButton(c, "使用此模板").Padding(4, 12).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+										btn := primaryIconButton(c, "check-line", "使用此模板", "用所选模板创建工程")
 										if btn.Clicked() {
 											a.newFromTemplate(t)
 										}
@@ -407,7 +407,10 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Text(c, fmt.Sprintf("共 %d 个模板 · 覆盖 GPIO / UART / I2C / SPI / ADC / LoRa / UWB", len(templates))).FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
-				ui.Button(c, "取消").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).OnClick(func() { a.templateOpen = false })
+				cancel := iconButton(c, "close-line", "取消", "关闭模板选择")
+				if cancel.Clicked() {
+					a.templateOpen = false
+				}
 			})
 		})
 	})
@@ -431,18 +434,18 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 860, 620)
 		panel.Children(func() {
-			dialogHeader(c, p, "版本历史 · "+filepath.Base(a.projectPath),
+			dialogHeader(c, p, "history-line", "版本历史 · "+filepath.Base(a.projectPath),
 				"每次保存覆盖已有 .tilemcu 文件前，TileMCU 会自动把上一版本归档到同目录的 .tilemcu_versions 文件夹（保留最近 12 份）；也可以随时手动创建快照或恢复任意历史版本。",
 				func() { a.versionOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
 				ui.Text(c, "当前工程："+a.projectPath).FontSize(10.6).TextColor(p.Text3).Wrap().Selectable()
 				ui.Text(c, "归档目录："+ProjectVersionsDir(a.projectPath)).FontSize(10.2).TextColor(p.Text4).Wrap().Selectable()
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					backupBtn := ui.PrimaryButton(c, "为当前内容创建快照").Padding(5, 12).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer)
+					backupBtn := primaryIconButton(c, "history-line", "为当前内容创建快照", "把当前工程内容保存为一个历史版本")
 					if backupBtn.Clicked() {
 						a.backupCurrentVersion()
 					}
-					refreshBtn := ui.Button(c, "刷新列表").Padding(5, 10).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer)
+					refreshBtn := iconButton(c, "refresh-line", "刷新列表", "重新扫描历史版本目录")
 					if refreshBtn.Clicked() {
 						a.refreshVersions()
 					}
@@ -476,7 +479,7 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 								})
 								ui.Text(c, ver.Path).FontSize(10).TextColor(p.Text4).SingleLine().Selectable()
 							})
-							restore := ui.Button(c, "恢复此版本").Padding(5, 10).Radius(7).FontSize(11.3).Cursor(ui.CursorPointer).Tooltip("载入该历史版本到画布（不会立即覆盖当前 .tilemcu，需要保存才写入磁盘）")
+							restore := iconButton(c, "history-line", "恢复此版本", "载入该历史版本到画布（不会立即覆盖当前 .tilemcu，需要保存才写入磁盘）")
 							if a.versionRestoring {
 								restore = restore.Disabled(true)
 							}
@@ -489,7 +492,10 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Text(c, "提示：恢复版本后可用 Ctrl+Z 撤销恢复操作。").FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
-				ui.Button(c, "关闭").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).OnClick(func() { a.versionOpen = false })
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭版本历史")
+				if closeBtn.Clicked() {
+					a.versionOpen = false
+				}
 			})
 		})
 	})

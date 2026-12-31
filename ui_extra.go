@@ -597,8 +597,9 @@ func (a *App) symbolSection(c *ui.Context, p palette) {
 	}
 	ui.Column(c).FillWidth().Gap(6).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, remixIcon("braces-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, "实时符号表").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
-			badge(c, p, fmt.Sprintf("%d 项", sym.SymbolCount()), p.Accent, p.AccentSoft)
+			iconBadge(c, "node-tree", fmt.Sprintf("%d 项", sym.SymbolCount()), p.Accent, p.AccentSoft)
 		})
 		ui.Text(c, fmt.Sprintf("变量 %d · 函数 %d · 子程序 %d · 宏 %d · 模块 %d · 引脚 %d", len(sym.Variables), len(sym.Functions), len(sym.Routines), len(sym.Macros), len(sym.Modules), len(sym.Pins))).FontSize(10.6).TextColor(p.Text3).Wrap()
 		row := func(label, value string) {
@@ -635,7 +636,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 760, 700)
 		panel.Children(func() {
-			dialogHeader(c, p, "工程设置 · 统一工程模型",
+			dialogHeader(c, p, "settings-3-line", "工程设置 · 统一工程模型",
 				"设置统一工程模型信息；导出时只生成当前选定的一个目标平台（Keil / CMake / 裸机 Makefile），并自动带编译器、宏、头文件路径、链接脚本与启动文件。",
 				func() { a.settingsOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -653,8 +654,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
 							ui.Text(c, "目标芯片 chip").FontSize(11).TextColor(p.Text3).SingleLine()
-							chipBtn := ui.Button(c, fitRunes(a.settingsChip, 28)+"  ▾").FillWidth().Padding(5, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer).
-								Tooltip("打开芯片选择器：搜索 1 万+ MCU，按厂商 / 内核 / 系列分类筛选")
+							chipBtn := iconButton(c, "cpu-line", fitRunes(a.settingsChip, 26)+"  ▾", "打开芯片选择器：搜索 1 万+ MCU，按厂商 / 内核 / 系列分类筛选").FillWidth()
 							if chipBtn.Clicked() {
 								a.openChipPicker("settings")
 							}
@@ -698,16 +698,16 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				reset := ui.Button(c, "恢复默认").Padding(5, 12).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).Tooltip("恢复当前芯片的默认工程设置")
+				reset := iconButton(c, "refresh-line", "恢复默认", "恢复当前芯片的默认工程设置")
 				if reset.Clicked() {
 					a.resetSettingsDraft()
 				}
 				ui.Box(c).Grow(1)
-				cancel := ui.Button(c, "取消").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+				cancel := iconButton(c, "close-line", "取消", "放弃修改并关闭工程设置")
 				if cancel.Clicked() {
 					a.settingsOpen = false
 				}
-				save := ui.PrimaryButton(c, "保存并应用").Padding(5, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				save := primaryIconButton(c, "save-line", "保存并应用", "保存工程设置并应用到当前工程")
 				if save.Clicked() {
 					a.applySettingsDraft()
 				}

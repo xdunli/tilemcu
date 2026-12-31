@@ -106,8 +106,8 @@ func chipPickerScopeName(kind, group string) string {
 // is "常用" and is the default view when the dialog opens.
 func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 	ui.Column(c).Width(226).FillHeight().Shrink(0).Gap(4).Padding(0, 0, 4, 0).Children(func() {
-		sideButton := func(label string, count int, active bool, onClick func()) {
-			item := ui.ButtonBase(c).FillWidth().Height(30).Padding(3, 8).Radius(7).
+		sideButton := func(iconName, label string, count int, active bool, onClick func()) {
+			item := ui.ButtonBase(c).FillWidth().Height(31).Padding(3, 8).Radius(7).
 				Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
 			if active {
 				item = item.Border(1, p.Accent).Background(p.AccentSoft)
@@ -123,7 +123,8 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 					if active {
 						tc = p.Accent
 					}
-					ui.Text(c, fitRunes(label, 22)).FontSize(11.2).TextColor(tc).Grow(1).SingleLine().Tooltip(label)
+					ui.Icon(c, remixIcon(iconName)).FontSize(13.5).TextColor(tc).Shrink(0)
+					ui.Text(c, fitRunes(label, 17)).FontSize(11.2).TextColor(tc).Grow(1).SingleLine().Tooltip(label)
 					ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10).TextColor(p.Text4).SingleLine()
 				})
 			})
@@ -139,31 +140,34 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 		if commonCount == 0 {
 			commonCount = chipCommonLimit()
 		}
-		sideButton("常用", commonCount, a.chipPickerKind == chipPickerKindCommon, func() {
+		sideButton("history-line", "常用", commonCount, a.chipPickerKind == chipPickerKindCommon, func() {
 			selectKind(chipPickerKindCommon, "")
 		})
-		sideButton("全部芯片", CatalogChipCount(), a.chipPickerKind == chipPickerKindAll, func() {
+		sideButton("stack-line", "全部芯片", CatalogChipCount(), a.chipPickerKind == chipPickerKindAll, func() {
 			selectKind(chipPickerKindAll, "")
 		})
-		sideButton("精选芯片", len(chipDB), a.chipPickerKind == chipPickerKindCurated, func() {
+		sideButton("sparkling-line", "精选芯片", len(chipDB), a.chipPickerKind == chipPickerKindCurated, func() {
 			selectKind(chipPickerKindCurated, "")
 		})
 		ui.Box(c).Width(1).FillWidth().Height(1).Background(p.Border)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 4, 0).Children(func() {
-				section := func(title string, groups []ChipPickerGroup, kind string) {
-					ui.Text(c, fmt.Sprintf("%s · %d", title, len(groups))).FontSize(10).Bold().TextColor(p.Text4).SingleLine().Padding(2, 6, 2, 2).Margin(4, 0, 0, 0)
+				section := func(iconName, title string, groups []ChipPickerGroup, kind, itemIcon string) {
+					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Padding(2, 6, 2, 2).Margin(4, 0, 0, 0).Children(func() {
+						ui.Icon(c, remixIcon(iconName)).FontSize(12.5).TextColor(p.Text4).Shrink(0)
+						ui.Text(c, fmt.Sprintf("%s · %d", title, len(groups))).FontSize(10).Bold().TextColor(p.Text4).SingleLine()
+					})
 					for _, g := range groups {
 						g := g
 						active := a.chipPickerKind == kind && a.chipPickerGroup == g.ID
-						sideButton(g.Label, g.Count, active, func() {
+						sideButton(itemIcon, g.Label, g.Count, active, func() {
 							selectKind(kind, g.ID)
 						})
 					}
 				}
-				section("厂商分类", chipVendorGroups, chipPickerKindVendor)
-				section("内核分类", chipCoreGroups, chipPickerKindCore)
-				section("系列分类", chipFamilyGroups, chipPickerKindFamily)
+				section("folder-3-line", "厂商分类", chipVendorGroups, chipPickerKindVendor, "folder-3-line")
+				section("cpu-line", "内核分类", chipCoreGroups, chipPickerKindCore, "cpu-line")
+				section("node-tree", "系列分类", chipFamilyGroups, chipPickerKindFamily, "node-tree")
 			})
 		})
 	})
@@ -184,15 +188,18 @@ func (a *App) chipPickerRow(c *ui.Context, p palette, b chipBrief, currentName s
 	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Box(c).Width(30).Height(30).Radius(8).Background(alphaColor(p.Accent, 0.12)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, remixIcon("cpu-line")).FontSize(16).TextColor(p.Accent)
+			})
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 						ui.Text(c, b.Name).FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
 						if isCurrent {
-							badge(c, p, "当前", p.Text2, p.Surface)
+							iconBadge(c, "check-line", "当前", p.Text2, p.Surface)
 						}
 						if b.Curated {
-							badge(c, p, "精选", p.Accent, p.AccentSoft)
+							iconBadge(c, "sparkling-line", "精选", p.Accent, p.AccentSoft)
 						}
 					})
 				})
@@ -209,7 +216,10 @@ func (a *App) chipPickerRow(c *ui.Context, p palette, b chipBrief, currentName s
 				}
 				ui.Text(c, spec).FontSize(10.2).TextColor(p.Text4).SingleLine()
 				if selected {
-					ui.Text(c, "✓ 已选中").FontSize(10).TextColor(p.Accent).SingleLine()
+					ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, remixIcon("check-line")).FontSize(11).TextColor(p.Accent).Shrink(0)
+						ui.Text(c, "已选中").FontSize(10).TextColor(p.Accent).SingleLine()
+					})
 				}
 			})
 		})
@@ -227,11 +237,12 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 			totalAll := CatalogChipCount()
 			curatedN, catalogN, vendorN := CatalogStats()
 			_ = catalogN
-			dialogHeader(c, p, "选择目标芯片",
+			dialogHeader(c, p, "cpu-line", "选择目标芯片",
 				fmt.Sprintf("共 %d 款芯片（%d 款精选 + STM32CubeMX 6.17 全量目录，覆盖 %d 个厂商分类）。左侧直接按分类浏览，第一个分类「常用」未使用时展示精选，使用过的芯片会按上次使用时间排序并逐步替换精选；搜索框会自动搜索全库。", totalAll, curatedN, vendorN),
 				a.closeChipPicker)
 
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, remixIcon("search-line")).FontSize(16).TextColor(p.Text3).Shrink(0)
 				search := ui.TextInput(c, &a.chipPickerQuery).Grow(1).FontSize(12.5).Label("搜索芯片").
 					Placeholder("输入型号或厂商，例如 ESP8266、STM32F103、STM32L4、兆易、乐鑫、沁恒、NXP…")
 				search.OnChange(func() {
@@ -239,7 +250,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 					a.chipPickerChoice = ""
 				})
 				if a.chipPickerQuery != "" {
-					clear := ui.Button(c, "清空").Padding(4, 10).Radius(7).FontSize(11).Cursor(ui.CursorPointer).Tooltip("清空搜索关键词")
+					clear := iconButtonSmall(c, "close-circle-line", "清空", "清空搜索关键词")
 					if clear.Clicked() {
 						a.chipPickerQuery = ""
 						a.chipPickerPage = 0
@@ -272,15 +283,36 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 						summary += fmt.Sprintf(" · 当前显示第 %d–%d 款", first, last)
 					}
 					ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+						scopeIcon := "stack-line"
+						switch filterKind {
+						case chipPickerKindCommon:
+							scopeIcon = "history-line"
+						case chipPickerKindCurated:
+							scopeIcon = "sparkling-line"
+						case chipPickerKindVendor:
+							scopeIcon = "folder-3-line"
+						case chipPickerKindCore:
+							scopeIcon = "cpu-line"
+						case chipPickerKindFamily:
+							scopeIcon = "node-tree"
+						}
+						if query != "" {
+							scopeIcon = "search-line"
+						}
+						ui.Icon(c, remixIcon(scopeIcon)).FontSize(13.5).TextColor(p.Text3).Shrink(0)
 						ui.Text(c, summary).FontSize(10.8).TextColor(p.Text3).Grow(1).SingleLine().Tooltip(summary)
 						if a.chipPickerChoice != "" {
-							ui.Text(c, "已选："+fitRunes(a.chipPickerChoice, 24)).FontSize(10.8).TextColor(p.Accent).SingleLine().Shrink(0)
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+								ui.Icon(c, remixIcon("check-line")).FontSize(12).TextColor(p.Accent).Shrink(0)
+								ui.Text(c, "已选："+fitRunes(a.chipPickerChoice, 24)).FontSize(10.8).TextColor(p.Accent).SingleLine()
+							})
 						}
 					})
 					ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 						ui.Column(c).FillWidth().Gap(4).Padding(0, 0, 4, 0).Children(func() {
 							if len(items) == 0 {
 								ui.Column(c).FillWidth().Padding(34, 18).Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Icon(c, remixIcon("search-line")).FontSize(34).TextColor(alphaColor(p.Text3, 0.75)).Shrink(0)
 									ui.Text(c, "没有找到匹配的芯片").FontSize(14).Bold().TextColor(p.Text2).SingleLine()
 									ui.Text(c, "试试型号前缀（如 STM32F4、ESP32、GD32）、厂商中文名（兆易 / 乐鑫 / 沁恒 / 宏晶 / 雅特力）；搜索会自动覆盖全部 10,000+ 款芯片，不局限于当前左侧分类。").FontSize(11.2).TextColor(p.Text3).Wrap()
 								})
@@ -304,7 +336,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 					}
 				}
 				ui.Text(c, choiceText).FontSize(10.8).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(choiceText)
-				prev := ui.Button(c, "‹ 上一页").Padding(4, 9).Radius(7).FontSize(11).Cursor(ui.CursorPointer)
+				prev := iconButtonSmall(c, "arrow-left-s-line", "上一页", "上一页芯片")
 				if page <= 0 {
 					prev = prev.Disabled(true)
 				}
@@ -317,7 +349,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 					pageLabel = "0 / 0"
 				}
 				ui.Text(c, pageLabel).FontSize(10.8).TextColor(p.Text3).Width(54).SingleLine()
-				next := ui.Button(c, "下一页 ›").Padding(4, 9).Radius(7).FontSize(11).Cursor(ui.CursorPointer)
+				next := iconButtonSmall(c, "arrow-right-s-line", "下一页", "下一页芯片")
 				if pages == 0 || page >= pages-1 {
 					next = next.Disabled(true)
 				}
@@ -325,7 +357,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 					a.chipPickerPage = page + 1
 					a.chipPickerChoice = ""
 				}
-				cancel := ui.Button(c, "取消").Padding(5, 13).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+				cancel := iconButton(c, "close-line", "取消", "关闭芯片选择器")
 				if cancel.Clicked() {
 					a.closeChipPicker()
 				}
@@ -333,7 +365,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				if a.chipPickerTarget == "settings" {
 					confirmLabel = "设为工程芯片"
 				}
-				confirm := ui.PrimaryButton(c, confirmLabel).Padding(5, 15).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+				confirm := primaryIconButton(c, "check-line", confirmLabel, "确认选择并应用芯片")
 				if choice == "" || lookupChip(choice) == nil {
 					confirm = confirm.Disabled(true)
 				}

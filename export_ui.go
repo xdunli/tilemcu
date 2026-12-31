@@ -153,18 +153,18 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 		modalCard(panel, p, 760, 560)
 		panel.Children(func() {
 			cur := normalizeExportTargetChoice(a.exportTargetDraft)
-			dialogHeader(c, p, "导出工程 · 选择目标与目录",
+			dialogHeader(c, p, "export-line", "导出工程 · 选择目标与目录",
 				"每次只导出工程设置里选定的一个目标平台，不再同时生成 Keil / CMake / Makefile；导出成功后会记住目录，以后点击顶部「导出工程」或按 Ctrl+E 直接一键更新。",
 				func() { a.exportOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(12).Children(func() {
 					ui.Text(c, "导出目标平台").FontSize(11.8).Bold().TextColor(p.Text2).SingleLine()
 					targets := []struct {
-						key, title, desc string
+						key, title, desc, icon string
 					}{
-						{"keil", "Keil MDK-ARM", "生成 .uvprojx + armasm 启动文件 + 分散加载 .sct"},
-						{"cmake", "CMake", "生成 CMakeLists.txt + cmake/ 工具链文件"},
-						{"makefile", "裸机 Makefile", "生成 GNU Arm GCC Makefile + 启动文件 + .ld"},
+						{"keil", "Keil MDK-ARM", "生成 .uvprojx + armasm 启动文件 + 分散加载 .sct", "cpu-line"},
+						{"cmake", "CMake", "生成 CMakeLists.txt + cmake/ 工具链文件", "tools-line"},
+						{"makefile", "裸机 Makefile", "生成 GNU Arm GCC Makefile + 启动文件 + .ld", "terminal-line"},
 					}
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						for _, t := range targets {
@@ -183,9 +183,10 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 							}
 							card.Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Icon(c, remixIcon(target.icon)).FontSize(16).TextColor(p.Accent).Shrink(0)
 									ui.Text(c, target.title).FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
 									if selected {
-										badge(c, p, "当前目标", p.Accent, p.AccentSoft)
+										iconBadge(c, "check-line", "当前目标", p.Accent, p.AccentSoft)
 									}
 								})
 								ui.Text(c, target.desc).FontSize(10.4).TextColor(p.Text3).Wrap()
@@ -204,7 +205,7 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 						if a.exportPicking {
 							chooseLabel = "选择中…"
 						}
-						choose := ui.Button(c, chooseLabel).Padding(6, 12).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer)
+						choose := iconButton(c, "folder-open-line", chooseLabel, "选择导出目录")
 						if a.exportPicking {
 							choose = choose.Disabled(true)
 						}
@@ -217,11 +218,11 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Text(c, "将同步保存到工程设置：目标平台 = "+cur).FontSize(10.8).TextColor(p.Text3).Grow(1).SingleLine()
-				cancel := ui.Button(c, "取消").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				cancel := iconButton(c, "close-line", "取消", "关闭导出设置")
 				if cancel.Clicked() {
 					a.exportOpen = false
 				}
-				doExport := ui.PrimaryButton(c, "保存并导出").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				doExport := primaryIconButton(c, "export-line", "保存并导出", "记住目标和目录并导出当前工程")
 				if doExport.Clicked() {
 					dir := strings.TrimSpace(a.exportDirDraft)
 					if dir == "" {

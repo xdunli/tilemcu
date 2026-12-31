@@ -104,7 +104,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 900, 690)
 		panel.Children(func() {
-			dialogHeader(c, p, "编译检查 · 本地编译器联动",
+			dialogHeader(c, p, "terminal-box-line", "编译检查 · 本地编译器联动",
 				"不依赖 Keil 工程也能检查：TileMCU 会把当前工程生成到临时目录，调用本机 armclang / arm-none-eabi-gcc / gcc 做语法检查；每条错误通过源映射标记定位回对应的积木块，映射标记不会写入导出代码。",
 				func() { a.compileOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
@@ -129,7 +129,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 							ui.Text(c, "本机可用编译器："+strings.Join(names, "、")).FontSize(10.5).TextColor(p.Text3).SingleLine()
 						}
 					})
-					runBtn := ui.PrimaryButton(c, "重新检查").Padding(6, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer)
+					runBtn := primaryIconButton(c, "refresh-line", "重新检查", "重新生成临时工程并调用本地编译器检查")
 					if a.compileRunning {
 						runBtn = runBtn.Disabled(true)
 					}
@@ -172,7 +172,14 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						} else if res.Warnings > 0 {
 							title = fmt.Sprintf("通过（%d 条警告）", res.Warnings)
 						}
-						ui.Text(c, title).FontSize(14).Bold().TextColor(bannerFg).SingleLine()
+						iconName := "error-warning-line"
+						if res.OK {
+							iconName = "check-line"
+						}
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, remixIcon(iconName)).FontSize(18).TextColor(bannerFg).Shrink(0)
+							ui.Text(c, title).FontSize(14).Bold().TextColor(bannerFg).SingleLine().Grow(1)
+						})
 						if res.Message != "" {
 							ui.Text(c, res.Message).FontSize(11).TextColor(p.Text2).Wrap()
 						}
@@ -210,7 +217,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 											target += " · 子程序：" + d.RoutineName
 										}
 										ui.Text(c, target).FontSize(10.6).TextColor(p.Accent).SingleLine().Grow(1)
-										jump := ui.PrimaryButton(c, "定位到积木").Padding(3, 10).Radius(6).FontSize(10.6).Cursor(ui.CursorPointer)
+										jump := primaryIconButton(c, "layout-grid-line", "定位到积木", "关闭编译结果并定位到对应的 Tile 积木")
 										if jump.Clicked() {
 											a.jumpToBlock(d)
 										}
@@ -227,11 +234,13 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 					}
 
 					if strings.TrimSpace(res.Output) != "" {
-						label := "查看完整编译器输出 ▾"
+						toggleIcon := "arrow-down-s-line"
+						label := "查看完整编译器输出"
 						if a.compileShowOutput {
-							label = "收起完整编译器输出 ▴"
+							toggleIcon = "arrow-up-s-line"
+							label = "收起完整编译器输出"
 						}
-						toggle := ui.Button(c, label).Padding(4, 10).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+						toggle := iconButtonSmall(c, toggleIcon, label, "展开或收起编译器原始输出")
 						if toggle.Clicked() {
 							a.compileShowOutput = !a.compileShowOutput
 						}
@@ -248,7 +257,10 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Text(c, "映射标记仅用于定位，不会出现在导出代码中；临时编译目录检查完会自动删除。").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
-				ui.Button(c, "关闭").Padding(5, 14).Radius(7).FontSize(11.8).Cursor(ui.CursorPointer).OnClick(func() { a.compileOpen = false })
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭编译检查窗口")
+				if closeBtn.Clicked() {
+					a.compileOpen = false
+				}
 			})
 		})
 	})

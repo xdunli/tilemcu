@@ -13,15 +13,18 @@ func modalCard(panel ui.Element, p palette, width, height float32) ui.Element {
 	return e
 }
 
-func dialogHeader(c *ui.Context, p palette, title, hint string, close func()) {
+func dialogHeader(c *ui.Context, p palette, iconName, title, hint string, close func()) {
 	ui.Row(c).FillWidth().Shrink(0).Padding(14, 20, 8, 20).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Box(c).Width(36).Height(36).Radius(9).Background(p.AccentSoft).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+			ui.Icon(c, remixIcon(iconName)).FontSize(20).TextColor(p.Accent)
+		})
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(16).Bold().TextColor(p.Text).SingleLine()
 			if hint != "" {
 				ui.Text(c, hint).FontSize(11.3).TextColor(p.Text3).Wrap()
 			}
 		})
-		closeBtn := ui.Button(c, "关闭").Padding(5, 10).Radius(7).FontSize(11.5).Cursor(ui.CursorPointer)
+		closeBtn := iconOnlyButton(c, "close-line", "关闭")
 		if closeBtn.Clicked() {
 			close()
 		}
@@ -180,7 +183,7 @@ func (a *App) pinoutDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 960, 650)
 		panel.Children(func() {
-			dialogHeader(c, p, "引脚图 · "+chip.Name,
+			dialogHeader(c, p, "map-pin-line", "引脚图 · "+chip.Name,
 				fmt.Sprintf("%s · %s · %d 个引脚 · 点击左侧引脚查看说明、占用与冲突修复方案（左大图，右信息）", chip.Package, chip.Core, len(chip.Pins)),
 				func() { a.pinoutOpen = false })
 			ui.Row(c).Grow(1).FillWidth().Children(func() {
@@ -220,7 +223,7 @@ func (a *App) pinoutDialog(c *ui.Context, p palette) {
 					})
 					ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "共 "+fmt.Sprintf("%d", len(chip.Pins))+" 个引脚").FontSize(10.5).TextColor(p.Text4).Grow(1).SingleLine()
-						done := ui.PrimaryButton(c, "完成").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+						done := primaryIconButton(c, "check-line", "完成", "关闭引脚图")
 						if done.Clicked() {
 							a.pinoutOpen = false
 						}
@@ -373,7 +376,10 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 
 	if len(issues) > 0 {
 		ui.Column(c).FillWidth().Gap(6).Padding(9).Radius(9).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.45)).Children(func() {
-			ui.Text(c, "检测到引脚冲突").FontSize(11.8).Bold().TextColor(p.Danger).SingleLine()
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, remixIcon("error-warning-line")).FontSize(14).TextColor(p.Danger).Shrink(0)
+				ui.Text(c, "检测到引脚冲突").FontSize(11.8).Bold().TextColor(p.Danger).SingleLine()
+			})
 			for _, is := range issues {
 				ui.Text(c, is.Message).FontSize(10.8).TextColor(p.Text).Wrap()
 				for _, fix := range is.Fixes {
@@ -390,6 +396,7 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 						a.applyFix(fix)
 					}
 					btn.Children(func() {
+						ui.Icon(c, remixIcon("tools-line")).FontSize(12).TextColor(fg).Shrink(0)
 						ui.Text(c, "修复").FontSize(10).Bold().TextColor(fg).Shrink(0)
 						ui.Text(c, fix.Label).FontSize(11).TextColor(p.Text2).Grow(1).SingleLine().Tooltip(fix.Label)
 					})
@@ -416,7 +423,7 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 			})
 			ui.Text(c, use.RoutineName+" · "+use.BlockLabel).FontSize(10.6).TextColor(p.Text3).Wrap()
 			if use.BlockID != "" {
-				loc := ui.Button(c, "在画布定位此代码块").Padding(4, 8).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+				loc := iconButtonSmall(c, "layout-grid-line", "在画布定位此代码块", "关闭引脚图并定位到对应代码块")
 				if loc.Clicked() {
 					a.pinoutOpen = false
 					a.gotoBlock(use.RoutineID, use.BlockID)
@@ -436,7 +443,7 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 800, 700)
 		panel.Children(func() {
-			dialogHeader(c, p, "AI 生成版图",
+			dialogHeader(c, p, "robot-2-line", "AI 生成版图",
 				"用中文描述想要的工程功能，AI 返回积木与连线并自动排版。需求里写明芯片（如 ESP8266 / ESP32-S3 / STM32F407）会自动切换目标芯片；未写明则沿用当前工程芯片。",
 				func() { a.aiOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -507,11 +514,11 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 							})
 						})
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							saveBtn := ui.Button(c, "保存为默认设置").Padding(4, 9).Radius(6).FontSize(11).Cursor(ui.CursorPointer).Tooltip("写入本机用户配置，下次启动自动加载")
+							saveBtn := iconButtonSmall(c, "save-line", "保存为默认设置", "写入本机用户配置，下次启动自动加载")
 							if saveBtn.Clicked() {
 								a.saveAISettings()
 							}
-							resetBtn := ui.Button(c, "恢复内置接口").Padding(4, 9).Radius(6).FontSize(11).Cursor(ui.CursorPointer)
+							resetBtn := iconButtonSmall(c, "refresh-line", "恢复内置接口", "恢复默认的内置 AI 接口")
 							if resetBtn.Clicked() {
 								a.aiDraft.Endpoint = DefaultAIEndpoint
 								a.aiDraft.Model = DefaultAIModel
@@ -534,18 +541,18 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 			dialogFooterRow(c, p, func() {
 				if a.aiGenerating {
 					ui.Text(c, "AI 正在生成版图，请稍候…").FontSize(11.5).TextColor(p.Accent).Grow(1).SingleLine()
-					stop := ui.Button(c, "停止等待").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+					stop := iconButton(c, "close-circle-line", "停止等待", "停止等待 AI 返回")
 					if stop.Clicked() {
 						a.cancelAIGeneration()
 					}
 					return
 				}
 				ui.Text(c, "快捷键 Ctrl+B 打开本窗口").FontSize(10.5).TextColor(p.Text4).Grow(1).SingleLine()
-				cancel := ui.Button(c, "取消").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				cancel := iconButton(c, "close-line", "取消", "关闭 AI 版图弹窗")
 				if cancel.Clicked() {
 					a.aiOpen = false
 				}
-				genBtn := ui.PrimaryButton(c, "生成版图").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				genBtn := primaryIconButton(c, "sparkling-line", "生成版图", "调用 AI 生成积木版图（Ctrl+Enter）")
 				if genBtn.Clicked() {
 					a.runAILayout()
 				}
@@ -589,7 +596,7 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 1000, 720)
 		panel.Children(func() {
-			dialogHeader(c, p, path, hint, func() { a.sourceOpen = false })
+			dialogHeader(c, p, "file-code-line", path, hint, func() { a.sourceOpen = false })
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 20, 8, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				if isExtra {
 					badge(c, p, "新增源码", p.Accent, p.AccentSoft)
@@ -624,7 +631,7 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 			}
 			dialogFooterRow(c, p, func() {
 				if isExtra {
-					del := ui.Button(c, "从工程移除").Padding(6, 12).Radius(7).FontSize(12).Cursor(ui.CursorPointer).Tooltip("从工程中删除这个新增源码文件（可撤销）")
+					del := iconButton(c, "delete-bin-line", "从工程移除", "从工程中删除这个新增源码文件（可撤销）")
 					if del.Clicked() {
 						a.deleteExtraSourceFile(path)
 					}
@@ -634,11 +641,11 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 					ui.Text(c, "二进制 / 非 UTF-8 文件不可编辑，导出时原样保留").FontSize(10.8).TextColor(p.Text4).SingleLine()
 					return
 				}
-				closeBtn := ui.Button(c, "关闭").Padding(6, 14).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭源码窗口")
 				if closeBtn.Clicked() {
 					a.sourceOpen = false
 				}
-				saveBtn := ui.PrimaryButton(c, "保存修改").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				saveBtn := primaryIconButton(c, "save-line", "保存修改", "保存当前源码修改")
 				if !changed {
 					saveBtn = saveBtn.Disabled(true)
 				}
@@ -689,7 +696,7 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(panel, p, 780, 720)
 		panel.Children(func() {
-			dialogHeader(c, p, "上手指南 · TileMCU（测试用例上手指南）",
+			dialogHeader(c, p, "book-open-line", "上手指南 · TileMCU（测试用例上手指南）",
 				"原生 GPU 界面，无 WebView。覆盖 5 大类积木、双向转换引擎（图形↔C，逆向无法识别时原生 C 兜底）、实时符号表、多选框选/封装子程序、统一工程模型与 Keil/CMake/Makefile 导出、文件级与工程级导入。",
 				func() { a.guideOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -705,7 +712,7 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Text(c, "提示：右上角随时可再次打开本指南").FontSize(10.8).TextColor(p.Text4).Grow(1).SingleLine()
-				ok := ui.PrimaryButton(c, "知道了，开始使用").Padding(6, 16).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+				ok := primaryIconButton(c, "check-line", "知道了，开始使用", "关闭上手指南")
 				if ok.Clicked() {
 					a.guideOpen = false
 				}
