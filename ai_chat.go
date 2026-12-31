@@ -158,7 +158,7 @@ func aiAppendMessage(p *Project, role, content, kind string, card *AIChatCard) *
 // EnsureAIChatGreeting keeps a stable greeting available without polluting the
 // persisted transcript or dirty state.
 func AIChatGreeting() string {
-	return "你好，我是 TileMCU 对话式工程助手。直接告诉我芯片和外设需求，例如「用 STM32 做 OLED 显示 123」或「用 8051 做 OLED 显示 XXX」。我会逐步确认具体型号、接口、显示内容和字库后再生成，也可以在已有工程上增删改块、创建子程序、切换芯片或整理布局。"
+	return "你好，直接说需求即可，例如「用 STM32 做 OLED 显示 123」。我会先确认型号与细节，再生成可编辑工程。"
 }
 
 func aiChipSummaryLine(p *Project) string {
@@ -649,10 +649,29 @@ func aiReconfirmCard(op *AIChatPendingOp) *AIChatCard {
 	if op != nil && strings.TrimSpace(op.ConfirmLabel) != "" {
 		label = op.ConfirmLabel
 	}
+	hasReplace := false
+	if op != nil {
+		for _, a := range op.Actions {
+			if strings.EqualFold(aiChatActionType(aiChatAction(a)), "replace_project") {
+				hasReplace = true
+				break
+			}
+		}
+	}
+	title := "高危操作确认（需要手动点击）"
+	if hasReplace {
+		title = "确认重建工程（需要手动点击）"
+	}
+	options := []AIChatOption{{Label: label, Value: "__confirm__"}}
+	options = append(options,
+		AIChatOption{Label: "立即保存当前工程", Value: "__save__"},
+		AIChatOption{Label: "取消", Value: "__cancel__"},
+	)
+	prompt := "直接输入文字不会执行；请点击下方按钮确认。"
 	return &AIChatCard{
-		ID: "confirm-" + aiPendingID(op), Title: "高危操作确认（需要手动点击）",
-		Prompt:  "直接输入文字不会执行；请点击下方按钮确认。",
-		Options: []AIChatOption{{Label: label, Value: "__confirm__"}, {Label: "立即保存当前工程", Value: "__save__"}, {Label: "取消", Value: "__cancel__"}},
+		ID: "confirm-" + aiPendingID(op), Title: title,
+		Prompt:  prompt,
+		Options: options,
 	}
 }
 
@@ -929,7 +948,7 @@ func aiHandleQuestionStage(p *Project, flow *AIChatFlow, text string) AIChatResu
 	case "font":
 		f := aiDetectFont(raw)
 		if f == "" {
-			card := &AIChatCard{Title: "请选择字库大小", Prompt: "中文字库自动生成：8x8 紧凑、16x16 清晰，选择哪种？", Options: []AIChatOption{{Label: "16x16 字库（清晰，中英文）", Value: "16x16"}, {Label: "8x8 字库（紧凑小字）", Value: "8x8"}}, AllowInput: true, Placeholder: "输入 8x8 或 16x16"}
+			card := &AIChatCard{Title: "请选择字库大小", Prompt: "中文字库自动生成：8x8 紧凑、16x16 清晰，选择哪种？", Options: []AIChatOption{{Label: "8x8 字库（紧凑小字，中文可能看不清）", Value: "8x8"}, {Label: "16x16 字库（清晰，中英文）", Value: "16x16"}}, AllowInput: true, Placeholder: "输入 8x8 或 16x16"}
 			return aiReply(p, "请选择字库尺寸。", card, "card")
 		}
 		flow.Font = f
@@ -1001,7 +1020,7 @@ func aiAdvanceAfterChip(p *Project, flow *AIChatFlow) AIChatResult {
 		}
 		if flow.Font == "" {
 			flow.Stage = "font"
-			card := &AIChatCard{Title: "选择点阵字库", Prompt: "会自动导入生成中英文字库，选择 8x8 还是 16x16？", Options: []AIChatOption{{Label: "16x16 字库（清晰）", Value: "16x16"}, {Label: "8x8 字库（紧凑）", Value: "8x8"}}}
+			card := &AIChatCard{Title: "选择点阵字库", Prompt: "会自动导入生成中英文字库，选择 8x8 还是 16x16？（8x8 显示中文可能看不清，建议 16x16）", Options: []AIChatOption{{Label: "16x16 字库（清晰）", Value: "16x16"}, {Label: "8x8 字库（紧凑，中文可能看不清）", Value: "8x8"}}}
 			p.AIChatFlow = flow
 			return aiReply(p, "请选择 8x8 还是 16x16 字库。", card, "card")
 		}
@@ -1136,6 +1155,10 @@ func aiExecuteGenerateProject(p *Project, flow *AIChatFlow, oled bool) AIChatRes
 		return AIChatResult{Reply: "生成失败：芯片型号无效。"}
 	}
 	SyncProjectHistory(p)
+	backupID := ""
+	if p.History != nil {
+		backupID = p.History.Current
+	}
 	oldHistory, oldChat := p.History, p.AIChat
 	*p = *candidate
 	p.History = oldHistory
@@ -1147,8 +1170,14 @@ func aiExecuteGenerateProject(p *Project, flow *AIChatFlow, oled bool) AIChatRes
 	var reply string
 	if oled {
 		reply = fmt.Sprintf("已生成 %s 的 %s OLED 工程：显示内容「%s」，%s 字库，第 %s 行，接口 %s%s。已自动生成并导入中英文点阵字库（8x8 / 16x16），可在右侧属性面板继续修改或直接导出。", flow.Chip, flow.Interface, flow.Content, flow.Font, flow.Line, flow.Interface, aiBusName(flow.Interface))
+		if flow.Font == "8x8" && oledTextContainsCJK(flow.Content) {
+			reply += "\n\n提示：8x8 字库显示中文时笔画过密，实际屏幕上可能看不清，建议改用 16x16 字库。"
+		}
 	} else {
 		reply = fmt.Sprintf("已生成 %s 的 %s 工程，输出内容「%s」。", flow.Chip, flow.Peripheral, flow.Content)
+	}
+	if backupID != "" {
+		reply += "\n\n已自动保留替换前快照（操作历史节点 " + backupID + "），可在「操作历史」中恢复。"
 	}
 	return AIChatResult{Reply: reply, ProjectChanged: true, Replaced: true, HistoryNodeID: hid, RoutineID: p.MainRoutine, Summary: reply}
 }
@@ -1201,6 +1230,8 @@ func aiBuildProjectFromFlow(old *Project, flow *AIChatFlow, oled bool) *Project 
 		initB.Params["width"] = "128"
 		initB.Params["height"] = "64"
 		initID = initB.ID
+		fontB := np.AddBlock(main, "oled.font_ascii", 240, 120)
+		fontB.Label = "导入全部 ASCII 字库"
 		showB := np.AddBlock(main, "oled.show", 400, 120)
 		showB.Label = "OLED 显示：" + flow.Content
 		showB.Params["text"] = flow.Content
@@ -1209,7 +1240,8 @@ func aiBuildProjectFromFlow(old *Project, flow *AIChatFlow, oled bool) *Project 
 		showB.Params["line"] = flow.Line
 		showB.Params["col"] = "0"
 		showID = showB.ID
-		np.AddEdge(main, initID, "out", showID, "in")
+		np.AddEdge(main, initID, "out", fontB.ID, "in")
+		np.AddEdge(main, fontB.ID, "out", showID, "in")
 	} else if flow.Peripheral == "UART" {
 		initB := np.AddBlock(main, "uart.init", 80, 120)
 		initB.Label = "串口初始化"
@@ -1227,6 +1259,8 @@ func aiBuildProjectFromFlow(old *Project, flow *AIChatFlow, oled bool) *Project 
 		initB := np.AddBlock(main, "oled.init", 80, 120)
 		initB.Label = "屏幕初始化"
 		initID = initB.ID
+		fontB := np.AddBlock(main, "oled.font_ascii", 240, 120)
+		fontB.Label = "导入全部 ASCII 字库"
 		showB := np.AddBlock(main, "oled.show", 400, 120)
 		showB.Label = "显示：" + flow.Content
 		showB.Params["text"] = flow.Content
@@ -1234,7 +1268,8 @@ func aiBuildProjectFromFlow(old *Project, flow *AIChatFlow, oled bool) *Project 
 		showB.Params["font"] = "16x16"
 		showB.Params["line"] = "1"
 		actionID = showB.ID
-		np.AddEdge(main, initID, "out", actionID, "in")
+		np.AddEdge(main, initID, "out", fontB.ID, "in")
+		np.AddEdge(main, fontB.ID, "out", actionID, "in")
 	}
 	np.AutoLayout(main)
 	return np
@@ -1331,7 +1366,7 @@ func aiHandleDeleteRequest(p *Project, text string) AIChatResult {
 	targets := []*Block{}
 	for _, b := range r.Blocks {
 		lbl := strings.ToLower(b.Label + " " + aiBlockLabelForType(b.Type) + " " + b.Params["text"] + " " + b.Params["channel"])
-		if strings.Contains(low, "oled") && (b.Type == "oled.show" || b.Type == "oled.clear" || ComponentIDFromChoice(b.Params["component"]) == "oled") {
+		if strings.Contains(low, "oled") && (b.Type == "oled.show" || b.Type == "oled.clear" || blockIsOLEDComponent(b)) {
 			targets = append(targets, b)
 			continue
 		}
@@ -1378,7 +1413,7 @@ func aiHandleModifyRequest(p *Project, text string) (AIChatResult, bool) {
 	var targetRoutine *Routine
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
-			if b.Type == "oled.show" || (b.Type == "component.write" && ComponentIDFromChoice(b.Params["component"]) == "oled") {
+			if oledEffectiveShowBlock(b) != nil {
 				target = b
 				targetRoutine = r
 			}
@@ -1403,7 +1438,7 @@ func aiHandleModifyRequest(p *Project, text string) (AIChatResult, bool) {
 	if iface := aiDetectInterface(text); iface != "" {
 		for _, r := range p.Routines {
 			for _, b := range r.Blocks {
-				if b.Type == "oled.init" {
+				if oledEffectiveInitBlock(b) != nil {
 					b.Params["interface"] = iface
 					if strings.EqualFold(iface, "SPI") {
 						b.Params["bus"] = "SPI1"
@@ -1630,7 +1665,7 @@ func AttachRoutineAfterOLED(p *Project, routineID string) *Block {
 	}
 	var anchor *Block
 	for _, b := range main.Blocks {
-		if b.Type == "oled.show" || (b.Type == "component.write" && ComponentIDFromChoice(b.Params["component"]) == "oled") {
+		if oledEffectiveShowBlock(b) != nil {
 			anchor = b
 		}
 	}
@@ -1687,11 +1722,11 @@ func aiHandleLoopDisplayRequest(p *Project, text string) AIChatResult {
 	// Inherit OLED settings from the existing show block when available.
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
-			if b.Type == "oled.show" {
-				if f := strings.TrimSpace(b.Params["font"]); f != "" && aiDetectFont(text) == "" {
+			if show := oledEffectiveShowBlock(b); show != nil {
+				if f := strings.TrimSpace(show.Params["font"]); f != "" && aiDetectFont(text) == "" {
 					font = f
 				}
-				if l := strings.TrimSpace(b.Params["line"]); l != "" && aiDetectLineNumber(text) == "" {
+				if l := strings.TrimSpace(show.Params["line"]); l != "" && aiDetectLineNumber(text) == "" {
 					line = l
 				}
 			}

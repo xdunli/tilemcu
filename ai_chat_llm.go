@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // AIChatMeta carries UI-side context that is not part of the persisted project
@@ -203,6 +204,29 @@ func aiParseCardMap(v any) *AIChatCard {
 	if len(rawOpts) == 0 {
 		rawOpts, _ = m["choices"].([]any)
 	}
+	if len(rawOpts) == 0 {
+		// Tolerate object maps like {"A":"时间","B":"温湿度"} for options.
+		if optMap, ok := m["options"].(map[string]any); ok && len(optMap) > 0 {
+			keys := make([]string, 0, len(optMap))
+			for k := range optMap {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				val := strings.TrimSpace(jsonScalarToString(optMap[k]))
+				label := strings.TrimSpace(k)
+				if label == "" {
+					label = val
+				}
+				if val == "" {
+					val = label
+				}
+				if label != "" {
+					rawOpts = append(rawOpts, map[string]any{"label": label, "value": val})
+				}
+			}
+		}
+	}
 	for _, item := range rawOpts {
 		switch t := item.(type) {
 		case map[string]any:
@@ -272,9 +296,10 @@ func aiParseChatResponse(raw string) (*aiChatParsedResponse, error) {
 			return rec, nil
 		}
 		// Not JSON: keep it as a plain assistant reply instead of failing the
-		// whole turn. This covers reasoning models that emit prose after the
-		// JSON or simple conversational answers.
-		return &aiChatParsedResponse{Reply: strings.TrimSpace(raw), Raw: raw}, nil
+		// whole turn. Recover clickable options when the model wrote a prose
+		// question/list, and strip any echoed internal prompt annotations.
+		reply, card := aiNormalizePlainReply(raw)
+		return &aiChatParsedResponse{Reply: reply, Card: card, Raw: raw}, nil
 	}
 	resp := &aiChatParsedResponse{
 		Reply:   strings.TrimSpace(firstAnyString(obj, "reply", "message", "content", "answer")),
@@ -295,7 +320,7 @@ func aiParseChatResponse(raw string) (*aiChatParsedResponse, error) {
 	}
 	// decodeJSONObject may successfully decode a standard tool-call object
 	// like {"name":"card","arguments":{...}}; unwrap/recover it.
-	if resp.Card == nil && len(resp.Actions) == 0 && resp.Proposal == nil && aiLooksLikeToolCallText(raw) {
+	if resp.Card == nil && len(resp.Actions) == 0 && resp.Proposal == nil && resp.Reply == "" && aiIsToolCallPayload(raw, obj) {
 		if rec := aiRecoverToolCallResponse(raw); rec != nil {
 			return rec, nil
 		}
@@ -322,8 +347,18 @@ func aiParseChatResponse(raw string) (*aiChatParsedResponse, error) {
 			resp.Proposal = &aiChatProposal{Title: "高危操作确认", Summary: "AI 请求执行需要确认的操作", Actions: list}
 		}
 	}
+	resp.Reply = aiStripChatContextArtifacts(resp.Reply)
+	if resp.Card == nil && resp.Proposal == nil && len(resp.Actions) == 0 && resp.Reply != "" {
+		if cleaned, card := aiNormalizePlainReply(resp.Reply); card != nil {
+			resp.Reply, resp.Card = cleaned, card
+		}
+	}
 	if resp.Reply == "" && resp.Card == nil && len(resp.Actions) == 0 && resp.Proposal == nil {
-		resp.Reply = strings.TrimSpace(raw)
+		cleaned, card := aiNormalizePlainReply(raw)
+		resp.Reply, resp.Card = cleaned, card
+		if resp.Reply == "" && resp.Card == nil {
+			resp.Reply = aiStripChatContextArtifacts(raw)
+		}
 	}
 	return resp, nil
 }
@@ -427,6 +462,63 @@ func aiChatBlockCatalogForPrompt() string {
 	return b.String()
 }
 
+func aiChatBlockCatalogCompactForPrompt() string {
+	var b strings.Builder
+	for _, d := range blockDefs {
+		if d.Hidden {
+			continue
+		}
+		b.WriteString(d.Type + " | " + d.Name + " | params:")
+		if len(d.Params) == 0 {
+			b.WriteString(" none")
+		}
+		for _, p := range d.Params {
+			b.WriteString(" " + p.Key + "=" + p.Default)
+			if len(p.Options) > 0 && len(p.Options) <= 8 {
+				b.WriteString("[" + strings.Join(p.Options, "|") + "]")
+			}
+			if p.Kind == "module" {
+				b.WriteString("[module]")
+			}
+			if p.Kind == "component" {
+				b.WriteString("[component]")
+			}
+			b.WriteString(";")
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func aiTruncateUTF8Bytes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	cut := s[:max]
+	for len(cut) > 0 {
+		r, size := utf8.DecodeLastRuneInString(cut)
+		if r != utf8.RuneError || size != 1 {
+			break
+		}
+		cut = cut[:len(cut)-1]
+	}
+	return cut
+}
+
+func aiTruncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "…"
+}
+
 func aiChatProjectSnapshot(p *Project) string {
 	if p == nil {
 		return "{}"
@@ -507,68 +599,42 @@ func aiChatSystemPrompt(p *Project, meta AIChatMeta, candidateText string) strin
 	}
 	dirtyNote := "当前工程没有未保存提示。"
 	if meta.ProjectDirty {
-		dirtyNote = "⚠ 当前工程有未保存修改。涉及重建工程、切换芯片、删除块等高危操作前，必须在回复和确认摘要里明确提醒用户先保存工程。"
+		dirtyNote = "⚠ 当前工程有未保存修改：界面会在确认卡片里自动提醒用户先保存。你仍必须正常推进流程——该提问就返回 card，信息齐全就返回 proposal；绝不能只回复“好的。”或只重复“当前工程有未保存修改”而不带 card/proposal/actions。"
 	}
 	modules := strings.Join(ModuleNamesForCategory(""), ", ")
-	system := fmt.Sprintf(`你是 TileMCU 图形化 MCU 开发软件的对话式 AI 工程助手（Agent）。你要用自然语言理解用户目标，自主规划并调用动作修改当前工程；不要依赖固定关键词规则，也不要编造不存在的芯片型号或积木类型。
-
-# 当前状态
-- 当前工程芯片：%s
-- 当前工程快照（JSON，包含 routineId/blockId、积木类型、标签、参数和连线，引用真实 ID）：
-%s
-- 本轮候选芯片（来自完整芯片目录检索，优先从中选，也可让用户自由输入）：
-%s
-- %s
-- 可用无线模组名称：%s
-- OLED 字库支持 16x16 / 8x16 / 8x8，中英文点阵由生成器自动生成并导入。
-- 导出工程会按目标芯片附带对应的厂商 SDK / CMSIS 设备支持与启动文件，并生成 Keil/CMake/Makefile 可编译工程。
-
-# 对话与交互规则
-1. 直接理解用户的自然语言，不要要求用户必须使用特定格式。一次只问一个最关键的问题，用 card 提供 2-8 个可点击选项；需要用户自由输入时设置 allowInput=true。
-2. 当需求信息不完整时必须先追问，绝不能擅自把芯片换成当前工程的芯片：
-   - 用户说“用 ESP 做显示屏/工程”但没说具体型号时，先返回 card 问具体完整型号（例如从 ESP8266EX / ESP32 / ESP32-S3 等候选中选，allowInput=true）。用户只说“STM32 / 8051 / STC”同理，必须先给出具体型号选项并允许输入。
-   - 新建显示屏工程时按需依次确认：芯片具体型号 → 外设（OLED/LCD/串口等）→ 接口（I2C/SPI）→ 显示内容（选择常见值或 allowInput 自定义输入）→ 字库（16x16/8x8）→ 行号。用户已经明确给出的信息不要再重复问。
-   - 信息齐全后，用 proposal 提交 replace_project 整工程替换（高危），由界面弹出确认卡片；回复中清楚说明芯片、外设、接口、内容、字库、行号，并询问是否有需要调整。若当前工程非空且用户没有明确说“新建/重建/替换工程”，先返回 card 和用户商量“重建当前工程 / 在当前工程上继续添加 / 取消”，用户确认重建后再提交 proposal。
-3. 用户说“用 8051 做 OLED 显示 XXX”必须使用 8051 具体型号（如 STC89C52RC）生成，不能沿用 STM32F103C8T6，也绝不能擅自把显示内容改成“时间”。
-4. 在已有工程上修改时，优先使用真实 routineId/blockId：
-   - 修改参数/标签：update_block（低危，直接放 actions）。
-   - 添加积木到末尾或指定块之后：add_blocks（低危，直接放 actions）；用 afterBlockId 指定要接在哪块之后，或用 attachAfterOled=true 接在 OLED 显示块后。
-   - 新建子程序：add_routine（低危）；需要自动接在 OLED 显示后时设置 attachAfterOled=true。
-   - 用户要求轮播（如“我要轮播，创建数组{123,456,789}，显示123，延时5秒...”）时优先使用 create_loop_display，它会创建子程序 loop_display_numbers（数组变量、变量 i、while 循环、OLED 显示 nums[i]、延时、i+=2、if(i>2) i-=3）并自动接在 OLED 显示块之后，显示顺序由生成器完成。
-   - 自动整理布局：layout（低危）。
-   - 修改工程名称/描述：update_project_meta（低危）。
-   - 删除积木或子程序、切换芯片、替换工程都是高危操作，必须放在 proposal 中由用户点击卡片确认，绝不能放进 actions 直接执行。
-5. 每个动作执行后系统都会写入可回溯的操作历史；对话内容会随 .tilemcu 工程文件一起保存。不要声称你已执行没有对应 action 的改动。
-6. 高危确认卡片由界面渲染；你只需要返回 proposal.title / summary / confirmLabel / actions。当前工程有未保存修改时，在 reply 和 summary 里提醒用户先保存。
-
-# 返回格式（严格只返回一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释）
-重要：card 不是工具，不要输出 <tool_call>、function_call、<param_key>、<param_value> 或任何 XML/伪代码；必须直接输出合法 JSON 对象，所有 key 和字符串使用英文双引号，禁止使用中文引号、单引号或圆括号代替花括号。
-{
-  "reply": "给用户看的中文回复；可以说明你的理解、下一步或已执行的动作",
-  "card": {"title":"", "prompt":"", "options":[{"label":"","value":"","description":""}], "allowInput":false, "placeholder":""},
-  "actions": [ {"type":"...", ...} ],
-  "proposal": {"title":"高危操作确认", "summary":"", "confirmLabel":"确认执行", "actions":[ {"type":"...", ...} ]}
-}
-card / actions / proposal 均可省略；普通聊天只需返回 {"reply":"..."}。
-正确示例（需要弹出选择卡片时必须像这样返回，而不是工具调用标记）：
-{"reply":"你选择了 ESP8266EX。接下来确认外设和接口：","card":{"title":"外设与接口选择","prompt":"请选择显示屏外设和接口类型","options":[{"label":"OLED(I2C)","value":"OLED:I2C","description":"SSD1306 OLED 屏幕，I2C 接口"},{"label":"OLED(SPI)","value":"OLED:SPI","description":"SSD1306 OLED 屏幕，SPI 接口"}],"allowInput":true,"placeholder":"或输入其他外设/接口组合"}}
-
-# 动作 schema
-- replace_project: {"type":"replace_project","name":"项目名","description":"说明","chip":"完整芯片型号","blocks":[{"type":"积木类型","label":"中文标签","params":{"键":"值"}}],"edges":[[fromIndex,toIndex,"out","in"]]}
-- switch_chip: {"type":"switch_chip","chip":"完整芯片型号"}
-- add_blocks: {"type":"add_blocks","routineId":"main 或 routineId","routineName":"可选","afterBlockId":"可选 blockId","attachAfterOled":false,"blocks":[{"type":"积木类型","label":"","params":{}}],"edges":[[fromIndex,toIndex,"fromPort","toPort"]]}
-- update_block: {"type":"update_block","blockId":"真实 blockId","routineId":"可选","label":"可选新标签","params":{"键":"新值"}}
-- delete_blocks: {"type":"delete_blocks","routineId":"可选","blockIds":["blockId1"]}
-- add_routine: {"type":"add_routine","name":"my_func","signature":"void my_func(void)","blocks":[...],"edges":[...],"attachAfterOled":false}
-- delete_routine: {"type":"delete_routine","routineId":"或","routineName":"名称"}
-- create_loop_display: {"type":"create_loop_display","values":["123","456","789"],"delayMs":5000,"font":"16x16","line":"1","routineName":"loop_display_numbers","attachAfterOled":true}
-- layout: {"type":"layout","routineId":"main 或 routineId"}
-- update_project_meta: {"type":"update_project_meta","name":"可选","description":"可选"}
-
-动作里的 blocks 与 edges 使用上面 BLOCK CATALOG 中真实存在的积木类型与参数名。edges 下标对应本次动作 blocks 数组的 0-based 下标；add_blocks / add_routine 省略 edges 时后端按顺序自动连线。flow.loop 的循环体用 fromPort="body"，flow.if 分支用 "true"/"false"/"next"，flow.for 用 "body"/"exit"，普通块用 "out"→"in"。建议给 add_blocks 设置 "layout": true。
-
-BLOCK CATALOG (type | 名称 | 分类 | 说明 | params):
-%s`, chipLine, aiChatProjectSnapshot(p), cand.String(), dirtyNote, modules, aiChatBlockCatalogForPrompt())
+	tpl := lazyChunkString(lazyAssetKindAIPrompts, "ai_chat_system")
+	snapshot := aiChatProjectSnapshot(p)
+	if len(snapshot) > 16000 {
+		snapshot = aiTruncateUTF8Bytes(snapshot, 16000) + "\n…（工程快照已截断）"
+	}
+	// The EdgeOne AI gateway rejects a single message longer than 60,000
+	// characters ("单条对话内容过长"). The full block catalog + system prompt is
+	// already ~64k chars, so fall back to a compact catalog and enforce a safe
+	// byte budget before sending the request.
+	const maxSystemBytes = 58000
+	system := fmt.Sprintf(tpl, chipLine, snapshot, cand.String(), dirtyNote, modules, aiChatBlockCatalogForPrompt())
+	if len(system) <= maxSystemBytes {
+		return system
+	}
+	system = fmt.Sprintf(tpl, chipLine, snapshot, cand.String(), dirtyNote, modules, aiChatBlockCatalogCompactForPrompt())
+	if len(system) <= maxSystemBytes {
+		return system
+	}
+	base := fmt.Sprintf(tpl, chipLine, snapshot, cand.String(), dirtyNote, modules, "")
+	room := maxSystemBytes - len(base)
+	if room < 256 {
+		return aiTruncateUTF8Bytes(base, maxSystemBytes)
+	}
+	compact := aiChatBlockCatalogCompactForPrompt()
+	cut := aiTruncateUTF8Bytes(compact, room-80)
+	if idx := strings.LastIndex(cut, "\n"); idx > 0 {
+		cut = cut[:idx]
+	}
+	cut += "\n…（积木目录已按上下文长度截断）\n"
+	system = fmt.Sprintf(tpl, chipLine, snapshot, cand.String(), dirtyNote, modules, cut)
+	if len(system) > maxSystemBytes {
+		system = aiTruncateUTF8Bytes(system, maxSystemBytes)
+	}
 	return system
 }
 
@@ -583,46 +649,62 @@ func AIChatBuildRequestMessages(p *Project, meta AIChatMeta) []map[string]string
 			break
 		}
 	}
-	msgs := []map[string]string{{"role": "system", "content": aiChatSystemPrompt(p, meta, lastUser)}}
+	systemContent := aiChatSystemPrompt(p, meta, lastUser)
+	msgs := []map[string]string{{"role": "system", "content": systemContent}}
 	start := 0
 	if len(p.AIChat) > 30 {
 		start = len(p.AIChat) - 30
 	}
+	history := make([]map[string]string, 0, len(p.AIChat)-start)
 	for _, m := range p.AIChat[start:] {
 		role := m.Role
 		if role != "user" && role != "assistant" {
 			role = "user"
 		}
-		content := strings.TrimSpace(m.Content)
-		if len(content) > 3000 {
-			content = content[:3000] + "…"
+		content := aiStripChatContextArtifacts(strings.TrimSpace(m.Content))
+		if role == "assistant" {
+			content = aiStripPendingOpHistorySuffix(content)
 		}
-		if m.Role == "assistant" && m.Card != nil && len(m.Card.Options) > 0 {
-			var opts []string
-			for _, o := range m.Card.Options {
-				if o.Label == o.Value || o.Value == "" {
-					opts = append(opts, o.Label)
-				} else {
-					opts = append(opts, fmt.Sprintf("%s(%s)", o.Label, o.Value))
-				}
+		if len([]rune(content)) > 3000 {
+			content = aiTruncateRunes(content, 3000)
+		}
+		history = append(history, map[string]string{"role": role, "content": content})
+	}
+	// Keep the gateway's total request under 120k chars: our byte budget is
+	// deliberately conservative (Chinese UTF-8 is 3 bytes per JS char).
+	const maxRequestBytes = 114000
+	budget := maxRequestBytes - len(systemContent)
+	kept := make([]map[string]string, 0, len(history))
+	for i := len(history) - 1; i >= 0; i-- {
+		item := history[i]
+		if len(kept) >= 34 {
+			break
+		}
+		need := len(item["content"])
+		if need > budget {
+			if len(kept) > 0 {
+				break
 			}
-			content += "\n[上一条卡片选项: " + strings.Join(opts, " / ") + "]"
+			item["content"] = aiTruncateUTF8Bytes(item["content"], budget-32)
+			need = len(item["content"])
+			if need <= 0 {
+				continue
+			}
 		}
-		msgs = append(msgs, map[string]string{"role": role, "content": content})
+		kept = append(kept, item)
+		budget -= need
+	}
+	for i := len(kept) - 1; i >= 0; i-- {
+		msgs = append(msgs, kept[i])
 	}
 	return msgs
 }
 
 func aiChatLatestCardLabel(p *Project, value string) string {
-	if p != nil {
-		for i := len(p.AIChat) - 1; i >= 0; i-- {
-			if p.AIChat[i].Card != nil {
-				for _, opt := range p.AIChat[i].Card.Options {
-					if opt.Value == value {
-						return opt.Label
-					}
-				}
-				break
+	if _, card := aiChatLatestActionableCard(p); card != nil {
+		for _, opt := range card.Options {
+			if opt.Value == value {
+				return opt.Label
 			}
 		}
 	}
@@ -632,6 +714,7 @@ func aiChatLatestCardLabel(p *Project, value string) string {
 // ---- Finalization / history helpers ----
 
 func aiChatFinalize(p *Project, reply string, card *AIChatCard, kind string, base AIChatResult) AIChatResult {
+	reply = aiStripChatContextArtifacts(reply)
 	if kind == "" {
 		kind = "text"
 	}
@@ -639,6 +722,15 @@ func aiChatFinalize(p *Project, reply string, card *AIChatCard, kind string, bas
 		kind = "card"
 		if card.ID == "" {
 			card.ID = fmt.Sprintf("card-%d", len(p.AIChat)+1)
+		}
+		if aiReplyIsBareAck(reply) || strings.TrimSpace(reply) == "" {
+			if strings.HasPrefix(card.ID, "confirm-") {
+				reply = "请点击下方确认卡片中的按钮继续执行。"
+			} else if strings.TrimSpace(card.Title) != "" {
+				reply = "请在下方卡片中选择或确认：" + card.Title
+			} else {
+				reply = "请点击下方卡片继续。"
+			}
 		}
 	}
 	msg := AIChatMessage{
@@ -692,7 +784,7 @@ func aiFindAnchorBlock(r *Routine, afterID string, afterOLED bool) *Block {
 	if afterOLED || strings.EqualFold(afterID, "oled") {
 		for i := len(r.Blocks) - 1; i >= 0; i-- {
 			b := r.Blocks[i]
-			if b.Type == "oled.show" || (b.Type == "component.write" && ComponentIDFromChoice(b.Params["component"]) == "oled") {
+			if oledEffectiveShowBlock(b) != nil {
 				return b
 			}
 		}
@@ -877,7 +969,13 @@ func aiCreateBlocksInRoutine(p *Project, r *Routine, entries []aiBlockEntry) []*
 				b.Params[k] = v
 			}
 		}
+		if b.Type == "oled.show" && strings.TrimSpace(ent.Plan.Params["text"]) == "" {
+			if v := strings.TrimSpace(ent.Plan.Params["value"]); v != "" {
+				b.Params["text"] = v
+			}
+		}
 		NormalizeBlockParams(b, chip, p, r)
+		p.assignBlockAutomation(b)
 		blocks = append(blocks, b)
 	}
 	return blocks
@@ -931,7 +1029,7 @@ func aiExecuteReplaceProject(p *Project, a aiChatAction) (changed, replaced bool
 		p.Name = "ai_project"
 	}
 	_ = oldName
-	return true, true, p.MainRoutine, fmt.Sprintf("生成新工程 %s（%s，%d 个积木）", p.Name, p.Chip, len(p.Main().Blocks)), nil
+	return true, true, p.MainRoutine, fmt.Sprintf("生成新工程 %s（%s，%d 个积木%s）", p.Name, p.Chip, len(p.Main().Blocks), aiFallbackNotice(res.Warnings)), nil
 }
 
 func aiExecuteAddBlocks(p *Project, a aiChatAction, confirmed bool) (bool, string, string, *Routine, error) {
@@ -957,10 +1055,11 @@ func aiExecuteAddBlocks(p *Project, a aiChatAction, confirmed bool) (bool, strin
 		// Default append after the tail block when no explicit anchor was given.
 		aiAttachBlocksAfterAnchor(p, r, anchor, created[0], created[len(created)-1])
 	}
+	normalizeOLEDFontBlockOrder(p, r)
 	if aiActionBool(a, "layout", true) {
 		p.AutoLayout(r)
 	}
-	summary := fmt.Sprintf("向 %s 添加 %d 个积木", r.Name, len(created))
+	summary := fmt.Sprintf("向 %s 添加 %d 个积木%s", r.Name, len(created), aiFallbackNotice(warnings))
 	if edges == 0 && len(created) > 1 {
 		summary += "（顺序连线）"
 	}
@@ -999,16 +1098,50 @@ func aiExecuteUpdateBlock(p *Project, a aiChatAction) (bool, string, string, err
 			}
 		}
 	}
+	if len(params) == 0 {
+		return false, "", "", fmt.Errorf("update_block 缺少要修改的参数")
+	}
+	def := BlockDefByType(b.Type)
+	known := map[string]bool{}
+	if def != nil {
+		for _, pd := range def.Params {
+			known[pd.Key] = true
+		}
+	}
+	canonical := make(map[string]string, len(params))
+	for k, v := range params {
+		ck := aiCanonicalParamKey(k)
+		if def != nil && !known[ck] {
+			if aiLooksLikePinParamKey(k) {
+				return false, "", "", fmt.Errorf("积木 %s 不支持引脚参数 %s", b.Type, k)
+			}
+			// Ignore unknown non-pin fields instead of silently writing unused parameters.
+			continue
+		}
+		canonical[ck] = v
+	}
+	if len(canonical) == 0 {
+		return false, "", "", fmt.Errorf("update_block 没有可应用到积木 %s 的有效参数", b.Type)
+	}
 	chip := lookupChip(p.Chip)
 	if chip == nil {
 		chip = ChipByName(DefaultChipName)
 	}
-	for k, v := range params {
+	changed := false
+	for k, v := range canonical {
+		v = strings.TrimSpace(v)
 		if v == "" {
-			delete(b.Params, k)
-		} else {
+			if b.Params[k] != "" {
+				delete(b.Params, k)
+				changed = true
+			}
+		} else if b.Params[k] != v {
 			b.Params[k] = v
+			changed = true
 		}
+	}
+	if !changed {
+		return false, r.ID, fmt.Sprintf("积木 %s 参数未变化", BlockLabel(b, p)), nil
 	}
 	NormalizeBlockParams(b, chip, p, r)
 	p.AutoLayout(r)
@@ -1097,6 +1230,7 @@ func aiExecuteAddRoutine(p *Project, a aiChatAction) (bool, string, string, erro
 		return false, "", strings.Join(warnings, "；"), fmt.Errorf("子程序没有有效积木")
 	}
 	aiApplyEdgesToRoutine(p, r, created, a["edges"])
+	normalizeOLEDFontBlockOrder(p, r)
 	attach := aiActionBool(a, "attachAfterOled", false) || aiActionBool(a, "attachAfterOLED", false) || aiActionBool(a, "callAfterOled", false)
 	if attach {
 		if call := AttachRoutineAfterOLED(p, r.ID); call != nil {
@@ -1166,11 +1300,11 @@ func aiExecuteCreateLoopDisplay(p *Project, a aiChatAction) (bool, string, strin
 	if strings.TrimSpace(firstAnyString(map[string]any(a), "font", "fontSize", "font_size")) == "" || strings.TrimSpace(firstAnyString(map[string]any(a), "line", "row")) == "" {
 		for _, r := range p.Routines {
 			for _, b := range r.Blocks {
-				if b.Type == "oled.show" {
-					if f := strings.TrimSpace(b.Params["font"]); f != "" && strings.TrimSpace(firstAnyString(map[string]any(a), "font", "fontSize", "font_size")) == "" {
+				if show := oledEffectiveShowBlock(b); show != nil {
+					if f := strings.TrimSpace(show.Params["font"]); f != "" && strings.TrimSpace(firstAnyString(map[string]any(a), "font", "fontSize", "font_size")) == "" {
 						font = f
 					}
-					if l := strings.TrimSpace(b.Params["line"]); l != "" && strings.TrimSpace(firstAnyString(map[string]any(a), "line", "row")) == "" {
+					if l := strings.TrimSpace(show.Params["line"]); l != "" && strings.TrimSpace(firstAnyString(map[string]any(a), "line", "row")) == "" {
 						line = l
 					}
 				}
@@ -1325,16 +1459,30 @@ func aiValidateConfirmedActions(p *Project, actions []aiChatAction) error {
 	return nil
 }
 
+func aiActionsHaveReplaceProject(actions []aiChatAction) bool {
+	for _, a := range actions {
+		if aiChatActionType(a) == "replace_project" {
+			return true
+		}
+	}
+	return false
+}
+
 func aiBuildPendingProposal(p *Project, prop *aiChatProposal, meta AIChatMeta) (*AIChatPendingOp, *AIChatCard) {
 	if prop == nil || len(prop.Actions) == 0 {
 		return nil, nil
 	}
+	hasReplace := aiActionsHaveReplaceProject(prop.Actions)
 	title := strings.TrimSpace(prop.Title)
 	if title == "" {
 		title = "高危操作确认"
 	}
 	if title == "高危操作确认" {
-		title = "确认执行：" + truncateText(aiDescribeActions(prop.Actions), 46)
+		if hasReplace {
+			title = "确认重建工程"
+		} else {
+			title = "确认执行：" + truncateText(aiDescribeActions(prop.Actions), 46)
+		}
 	}
 	summary := strings.TrimSpace(prop.Summary)
 	if summary == "" {
@@ -1343,9 +1491,20 @@ func aiBuildPendingProposal(p *Project, prop *aiChatProposal, meta AIChatMeta) (
 	if meta.ProjectDirty {
 		summary += "\n⚠ 当前工程有未保存修改，建议先点击「立即保存当前工程」再确认。"
 	}
+	if hasReplace {
+		summary += "\n替换前会自动保留当前工程快照（可在操作历史中恢复）。"
+	}
 	confirmLabel := strings.TrimSpace(prop.ConfirmLabel)
 	if confirmLabel == "" {
-		confirmLabel = "确认执行"
+		if hasReplace {
+			confirmLabel = "确认替换"
+		} else {
+			confirmLabel = "确认执行"
+		}
+	}
+	cardTitle := "高危操作确认（需要手动点击）"
+	if hasReplace {
+		cardTitle = "确认重建工程（需要手动点击）"
 	}
 	op := &AIChatPendingOp{
 		ID:           fmt.Sprintf("op-%d", len(p.AIChat)+1),
@@ -1362,11 +1521,16 @@ func aiBuildPendingProposal(p *Project, prop *aiChatProposal, meta AIChatMeta) (
 	flow.Stage = "confirm"
 	flow.Pending = op
 	flow.Intent = "llm_proposal"
+	options := []AIChatOption{{Label: confirmLabel, Value: "__confirm__"}}
+	options = append(options,
+		AIChatOption{Label: "立即保存当前工程", Value: "__save__"},
+		AIChatOption{Label: "取消", Value: "__cancel__"},
+	)
 	card := &AIChatCard{
 		ID:      "confirm-" + op.ID,
-		Title:   "高危操作确认（需要手动点击）",
+		Title:   cardTitle,
 		Prompt:  summary + "\n\n直接输入文字不会执行；请点击下方按钮确认。",
-		Options: []AIChatOption{{Label: confirmLabel, Value: "__confirm__"}, {Label: "立即保存当前工程", Value: "__save__"}, {Label: "取消", Value: "__cancel__"}},
+		Options: options,
 	}
 	return op, card
 }
@@ -1374,6 +1538,11 @@ func aiBuildPendingProposal(p *Project, prop *aiChatProposal, meta AIChatMeta) (
 func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult {
 	if p == nil {
 		return AIChatResult{Reply: "当前没有打开的工程。"}
+	}
+	if aiChatCompletionIsDeadEnd(raw) {
+		if fb, ok := aiChatLocalFallbackResult(p, meta, raw); ok {
+			return fb
+		}
 	}
 	resp, err := aiParseChatResponse(raw)
 	if err != nil {
@@ -1388,6 +1557,35 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 	actions := append([]aiChatAction(nil), resp.Actions...)
 	proposal := resp.Proposal
 
+	// The model sometimes ends the clarification flow with prose such as
+	// "请选择操作方式" and omits both options and the replace_project proposal.
+	// When the confirmed OLED requirements are already in the transcript, build
+	// the real proposal so the user gets a working manual confirmation card.
+	if card == nil && proposal == nil && len(actions) == 0 && aiReplyRequestsRebuildConfirmation(reply) {
+		if rr, ok := aiChatGenericRebuildProposalResult(p, meta); ok {
+			return rr
+		}
+	}
+
+	// Safety net: if the model returned plain prose claiming a pending
+	// confirmation but no structured card/proposal, never leave the user
+	// without clickable controls. Offer a deterministic regenerate card.
+	if card == nil && proposal == nil && len(actions) == 0 && aiReplyClaimsPendingConfirmation(reply) {
+		cleaned := aiStripPendingConfirmationClaim(reply)
+		note := "上一条方案只包含文字“待确认操作”，没有返回可执行的积木数据和确认卡片，所以系统没有执行任何操作。请点击下方「重新生成可执行方案」，让 AI 返回带可点击确认卡片的完整方案。"
+		if cleaned != "" {
+			note = cleaned + "\n\n" + note
+		}
+		recoveryCard := &AIChatCard{
+			Title:       "方案缺少可执行数据",
+			Prompt:      "未生成确认卡片，当前工程没有改动。点击下方按钮重新生成带真实积木的工程方案。",
+			Options:     []AIChatOption{{Label: "重新生成可执行方案", Value: "重新生成可执行方案"}, {Label: "取消", Value: "__cancel__"}},
+			AllowInput:  true,
+			Placeholder: "或直接说明需要调整的内容",
+		}
+		return aiChatFinalize(p, note, recoveryCard, "card", AIChatResult{Reply: note, Card: recoveryCard, NeedsSave: meta.ProjectDirty})
+	}
+
 	// High-risk actions in actions are always moved to a proposal; the model
 	// can never bypass the manual confirmation gate.
 	if proposal == nil {
@@ -1400,10 +1598,14 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 			}
 		}
 		if len(high) > 0 {
+			confirmLabel := "确认执行"
+			if aiActionsHaveReplaceProject(high) {
+				confirmLabel = "确认替换"
+			}
 			proposal = &aiChatProposal{
 				Title:        "高危操作确认",
 				Summary:      "AI 准备执行以下操作：\n- " + strings.Join(strings.Split(aiDescribeActions(high), "；"), "\n- "),
-				ConfirmLabel: "确认执行",
+				ConfirmLabel: confirmLabel,
 				Actions:      high,
 			}
 			actions = low
@@ -1435,8 +1637,15 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 	routineID := ""
 	historyID := ""
 	summaries := []string{}
-	if len(actions) > 0 {
+	lastUserText := aiChatLastUserText(p)
+	_, _, pinRequested := aiExtractI2CPinChange(lastUserText)
+	pinApplied := false
+	pinSummary := ""
+	var pinErr error
+	if len(actions) > 0 || pinRequested {
 		SyncProjectHistory(p)
+	}
+	if len(actions) > 0 {
 		for _, a := range actions {
 			c, rep, rid, sum, err := aiExecuteSingleAction(p, a, false)
 			if err != nil {
@@ -1456,15 +1665,40 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 				}
 			}
 		}
-		if changed {
-			label := "AI 助手：" + truncateText(strings.Join(summaries, "；"), 52)
-			if label == "AI 助手：" {
-				label = "AI 助手修改工程"
-			}
-			historyID = RecordHistoryNode(p, "ai", label, strings.Join(summaries, "\n"))
+	}
+	if pinRequested {
+		pinApplied, pinSummary, pinErr = aiApplyI2CPinChange(p, lastUserText)
+		if pinErr != nil {
+			warnings = append(warnings, "修改引脚失败："+pinErr.Error())
+		} else if pinApplied {
+			changed = true
+			summaries = append(summaries, pinSummary)
 		}
 	}
+	if changed {
+		label := "AI 助手：" + truncateText(strings.Join(summaries, "；"), 52)
+		if label == "AI 助手：" {
+			label = "AI 助手修改工程"
+		}
+		historyID = RecordHistoryNode(p, "ai", label, strings.Join(summaries, "\n"))
+	}
 
+	if pinRequested {
+		if pinErr != nil && !changed && aiReplyClaimsActualModification(reply) {
+			reply = "未能修改引脚：" + pinErr.Error() + "。"
+		}
+		if pinApplied {
+			scl, sda, _ := aiExtractI2CPinChange(lastUserText)
+			up := strings.ToUpper(reply)
+			if !strings.Contains(up, strings.ToUpper(scl)) || !strings.Contains(up, strings.ToUpper(sda)) {
+				if strings.TrimSpace(reply) == "" {
+					reply = "已修改：" + pinSummary + "。"
+				} else {
+					reply += "\n\n已修改：" + pinSummary + "。"
+				}
+			}
+		}
+	}
 	if reply == "" {
 		if len(summaries) > 0 {
 			reply = "已完成：" + strings.Join(summaries, "；") + "。"
@@ -1474,6 +1708,9 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 			reply = "好的。"
 		}
 	}
+	if !changed && proposal == nil && len(actions) == 0 && aiReplyClaimsActualModification(reply) {
+		warnings = append(warnings, "没有执行任何工程修改动作，当前工程保持不变")
+	}
 	if proposal != nil {
 		if err := aiValidateConfirmedActions(p, proposal.Actions); err != nil {
 			warnings = append(warnings, err.Error())
@@ -1481,6 +1718,9 @@ func AIChatApplyCompletion(p *Project, raw string, meta AIChatMeta) AIChatResult
 		} else {
 			op, confCard := aiBuildPendingProposal(p, proposal, meta)
 			if op != nil {
+				if aiReplyIsBareAck(reply) || strings.TrimSpace(reply) == "" {
+					reply = "已生成待确认方案「" + op.Title + "」，请点击下方卡片按钮确认后执行。"
+				}
 				if meta.ProjectDirty && !strings.Contains(reply, "未保存") {
 					reply += "\n\n⚠ 当前工程有未保存修改，建议先保存再确认执行。"
 				}
@@ -1525,12 +1765,15 @@ func AIChatApplyCompletionError(p *Project, err error, meta AIChatMeta) AIChatRe
 		return aiChatFinalize(p, reply, nil, "text", AIChatResult{Reply: reply, NeedsSave: meta.ProjectDirty, NeedsAISettings: true})
 	}
 	reply := "AI 请求失败：" + msg
+	if !strings.Contains(msg, "aiDebug") {
+		reply += "\n\n本次 AI 请求的原始返回、HTTP 状态与代理尝试已记录到工程 aiDebug 字段，保存工程后可查看或发给开发者分析。"
+	}
 	return aiChatFinalize(p, reply, nil, "text", AIChatResult{Reply: reply, NeedsSave: meta.ProjectDirty})
 }
 
 // ---- Pending high-risk confirmation interception ----
 
-func AIChatHandlePendingText(p *Project, text string) (AIChatResult, bool) {
+func AIChatHandlePendingText(p *Project, text string, meta AIChatMeta) (AIChatResult, bool) {
 	if p == nil || p.AIChatFlow == nil || p.AIChatFlow.Stage != "confirm" || p.AIChatFlow.Pending == nil {
 		return AIChatResult{}, false
 	}
@@ -1546,8 +1789,13 @@ func AIChatHandlePendingText(p *Project, text string) (AIChatResult, bool) {
 		card := aiReconfirmCard(flow.Pending)
 		return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, NeedsSave: true, RequestSave: true, Card: card}), true
 	}
+	if strings.Contains(low, "预览") {
+		if res, ok := aiChatPreviewPendingOp(p, meta); ok {
+			return res, true
+		}
+	}
 	trimmed := strings.Trim(low, "!！。.，, ")
-	if trimmed == "确认" || trimmed == "确定" || trimmed == "执行" || trimmed == "确认执行" || trimmed == "确认生成" || trimmed == "确认生成工程" || trimmed == "确认替换" || trimmed == "开始生成" || trimmed == "生成工程" || strings.HasPrefix(trimmed, "确认") || strings.HasPrefix(trimmed, "确定") {
+	if trimmed == "确认" || trimmed == "确定" || trimmed == "执行" || trimmed == "确认执行" || trimmed == "确认生成" || trimmed == "确认生成工程" || trimmed == "确认替换" || trimmed == "开始生成" || trimmed == "生成工程" || strings.HasPrefix(trimmed, "确认") || strings.HasPrefix(trimmed, "确定") || aiIsAffirmativeReply(text) {
 		reply := "这是高危操作，需要你手动点击下方卡片里的确认按钮后才会执行，直接输入文字不会生效。"
 		card := aiReconfirmCard(flow.Pending)
 		return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, NeedsSave: true, Card: card}), true
@@ -1555,6 +1803,78 @@ func AIChatHandlePendingText(p *Project, text string) (AIChatResult, bool) {
 	// A different request cancels the pending operation and continues normally.
 	aiClearFlow(p)
 	return AIChatResult{}, false
+}
+
+// aiChatPreviewPendingOp previews a pending high-risk replace without touching
+// the real project: it executes the actions on a clone, generates files, and
+// shows chip/pin/file summary. The pending operation stays active.
+func aiChatPreviewPendingOp(p *Project, meta AIChatMeta) (AIChatResult, bool) {
+	if p == nil || p.AIChatFlow == nil || p.AIChatFlow.Pending == nil {
+		return AIChatResult{}, false
+	}
+	op := p.AIChatFlow.Pending
+	clone, err := projectFromJSON(ProjectContentSnapshot(p))
+	if clone == nil || err != nil {
+		reply := "无法创建预览副本，请取消后重试。"
+		card := aiReconfirmCard(op)
+		return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, Card: card, NeedsSave: meta.ProjectDirty}), true
+	}
+	var warnings []string
+	if op.Kind == "llm_actions" {
+		for _, m := range op.Actions {
+			a := aiChatAction(m)
+			if _, _, _, _, err := aiExecuteSingleAction(clone, a, true); err != nil {
+				warnings = append(warnings, err.Error())
+			}
+		}
+	}
+	built := previewProjectInMemory(clone)
+	if built == nil {
+		built = &GeneratedProject{}
+	}
+	blocks, edges := 0, 0
+	if clone.Main() != nil {
+		blocks = len(clone.Main().Blocks)
+		edges = len(clone.Main().Edges)
+	}
+	lines := []string{
+		"预览（尚未修改当前工程）",
+		"",
+		"芯片：" + clone.Chip,
+		"工程名：" + clone.Name,
+		fmt.Sprintf("积木：%d 块 / 连线：%d 条", blocks, edges),
+		aiProjectPinSummary(clone, 16),
+	}
+	paths := make([]string, 0, len(built.Files))
+	for _, f := range built.Files {
+		if strings.TrimSpace(f.Path) != "" {
+			paths = append(paths, f.Path)
+		}
+	}
+	sort.Strings(paths)
+	if len(paths) > 0 {
+		lines = append(lines, "生成文件（"+fmt.Sprintf("%d 个", len(paths))+"）：")
+		limit := len(paths)
+		if limit > 24 {
+			limit = 24
+		}
+		for _, path := range paths[:limit] {
+			lines = append(lines, "  - "+path)
+		}
+		if len(paths) > limit {
+			lines = append(lines, fmt.Sprintf("  … 其余 %d 个文件", len(paths)-limit))
+		}
+	}
+	if len(built.Warnings) > 0 {
+		lines = append(lines, "⚠ "+strings.Join(built.Warnings, "；"))
+	}
+	if len(warnings) > 0 {
+		lines = append(lines, "⚠ 预览动作问题："+strings.Join(warnings, "；"))
+	}
+	lines = append(lines, "", "确认无误后点击「确认替换」才会真正修改当前工程；点击「取消」放弃。")
+	reply := strings.Join(lines, "\n")
+	card := aiReconfirmCard(op)
+	return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, Card: card, NeedsSave: meta.ProjectDirty}), true
 }
 
 // AIChatConfirmPending executes a high-risk operation after the user clicked
@@ -1576,6 +1896,10 @@ func aiExecutePendingOp(p *Project) AIChatResult {
 		return AIChatResult{Reply: "待确认的操作内容为空，已取消。"}
 	}
 	SyncProjectHistory(p)
+	backupID := ""
+	if p.History != nil {
+		backupID = p.History.Current
+	}
 	changed := false
 	replaced := false
 	routineID := ""
@@ -1605,6 +1929,9 @@ func aiExecutePendingOp(p *Project) AIChatResult {
 		hid = RecordHistoryNode(p, "ai", "AI 助手："+truncateText(strings.Join(summaries, "；"), 52), strings.Join(summaries, "\n"))
 	}
 	reply := "已执行：" + strings.Join(summaries, "；") + "。"
+	if replaced && backupID != "" {
+		reply += "\n已自动保留替换前快照（操作历史节点 " + backupID + "），可在「操作历史」中恢复。"
+	}
 	if len(warnings) > 0 {
 		if len(summaries) == 0 {
 			reply = "操作没有完成：" + strings.Join(warnings, "；")
@@ -1629,23 +1956,29 @@ func AIChatSendWithLLM(ctx context.Context, p *Project, text string, cfg AIConfi
 		return AIChatResult{}
 	}
 	aiAppendMessage(p, "user", text, "text", nil)
-	if res, handled := AIChatHandlePendingText(p, text); handled {
+	if res, ok := aiChatPreflightSend(p, text, meta); ok {
 		return res
 	}
 	if complete == nil {
 		complete = aiChatDefaultCompletion
 	}
 	cfg = NormalizeAIConfig(cfg)
-	if strings.TrimSpace(cfg.APIKey) == "" {
+	if aiNeedsAPIKey(cfg) {
 		return AIChatApplyCompletionError(p, errors.New("未配置 AI API Key"), meta)
 	}
 	msgs := AIChatBuildRequestMessages(p, meta)
-	raw, err := complete(ctx, cfg, msgs)
+	rec := newAIDebugRecorder("send", text, cfg)
+	tracked := rec.wrap(complete)
+	raw, err := tracked(ctx, cfg, msgs)
 	if err != nil {
-		return AIChatApplyCompletionError(p, err, meta)
+		res := AIChatApplyCompletionError(p, err, meta)
+		rec.finish(p, res, err)
+		return res
 	}
-	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, complete)
-	return AIChatApplyCompletion(p, raw, meta)
+	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, tracked)
+	res := AIChatApplyCompletion(p, raw, meta)
+	rec.finish(p, res, nil)
+	return res
 }
 
 func AIChatChooseWithLLM(ctx context.Context, p *Project, value string, cfg AIConfig, meta AIChatMeta, complete aiChatCompletionFunc) AIChatResult {
@@ -1662,31 +1995,52 @@ func AIChatChooseWithLLM(ctx context.Context, p *Project, value string, cfg AICo
 		content += "（" + value + "）"
 	}
 	aiAppendMessage(p, "user", content, "choice", nil)
-	if res, handled := aiChatHandleSpecialChoice(p, value); handled {
+	if res, ok := aiChatPreflightChoice(p, value, meta); ok {
 		return res
 	}
 	if complete == nil {
 		complete = aiChatDefaultCompletion
 	}
 	cfg = NormalizeAIConfig(cfg)
-	if strings.TrimSpace(cfg.APIKey) == "" {
+	if aiNeedsAPIKey(cfg) {
 		return AIChatApplyCompletionError(p, errors.New("未配置 AI API Key"), meta)
 	}
 	msgs := AIChatBuildRequestMessages(p, meta)
-	raw, err := complete(ctx, cfg, msgs)
+	rec := newAIDebugRecorder("choose", content, cfg)
+	tracked := rec.wrap(complete)
+	raw, err := tracked(ctx, cfg, msgs)
 	if err != nil {
-		return AIChatApplyCompletionError(p, err, meta)
+		res := AIChatApplyCompletionError(p, err, meta)
+		rec.finish(p, res, err)
+		return res
 	}
-	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, complete)
-	return AIChatApplyCompletion(p, raw, meta)
+	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, tracked)
+	res := AIChatApplyCompletion(p, raw, meta)
+	rec.finish(p, res, nil)
+	return res
 }
 
 // aiChatHandleSpecialChoice handles card clicks that must not reach the LLM:
 // manual confirmation, save-before-confirm, cancel, and re-prompting while a
 // confirmation card is still active. It assumes the user choice message has
 // already been appended to the transcript.
-func aiChatHandleSpecialChoice(p *Project, value string) (AIChatResult, bool) {
+func aiChatHandleSpecialChoice(p *Project, value string, meta AIChatMeta) (AIChatResult, bool) {
 	flow := aiEnsureFlow(p)
+	if strings.HasPrefix(value, "__template__:") {
+		id := strings.TrimPrefix(value, "__template__:")
+		if tpl := TemplateByID(id); tpl != nil {
+			return aiChatTemplateProposalResult(p, meta, tpl), true
+		}
+		if !templateCatalogAvailable() {
+			if isBrowserRuntime() {
+				requestLazyAsset(lazyAssetKindProjectTemplates, nil)
+			}
+			reply := "预设模板目录正在加载，请稍后重试。"
+			return aiChatFinalize(p, reply, nil, "text", AIChatResult{Reply: reply}), true
+		}
+		reply := "找不到所选模板，请重新选择。"
+		return aiChatFinalize(p, reply, nil, "text", AIChatResult{Reply: reply}), true
+	}
 	switch value {
 	case "__cancel__":
 		aiClearFlow(p)
@@ -1696,6 +2050,17 @@ func aiChatHandleSpecialChoice(p *Project, value string) (AIChatResult, bool) {
 		reply := "请先保存当前工程；保存完成后，再点击卡片中的确认按钮继续。"
 		card := aiReconfirmCard(flow.Pending)
 		return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, NeedsSave: true, RequestSave: true, Card: card}), true
+	case "__preview__":
+		if flow.Pending == nil {
+			reply := "当前没有可预览的待确认方案。"
+			return aiChatFinalize(p, reply, nil, "text", AIChatResult{Reply: reply}), true
+		}
+		if res, ok := aiChatPreviewPendingOp(p, meta); ok {
+			return res, true
+		}
+		reply := "当前方案无法预览，请取消后重试。"
+		card := aiReconfirmCard(flow.Pending)
+		return aiChatFinalize(p, reply, card, "confirm", AIChatResult{Reply: reply, Card: card, NeedsSave: meta.ProjectDirty}), true
 	case "__confirm__":
 		if flow.Pending == nil {
 			reply := "当前没有待确认的操作。"

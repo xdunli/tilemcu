@@ -389,7 +389,7 @@ func TestAIChat8051NeverFallsBackToSTM32(t *testing.T) {
 
 func TestAIChatMissingKeyReturnsSettingsHint(t *testing.T) {
 	p := NewProject("p", "STM32F103C8T6")
-	res := AIChatSendWithLLM(context.Background(), p, "用ESP做显示屏", AIConfig{APIKey: ""}, AIChatMeta{}, func(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+	res := AIChatSendWithLLM(context.Background(), p, "用ESP做显示屏", AIConfig{Endpoint: "https://example.invalid/v1", APIKey: ""}, AIChatMeta{}, func(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
 		t.Fatalf("completion should not be called without API key")
 		return "{}", nil
 	})
