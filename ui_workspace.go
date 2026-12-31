@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen
+	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -28,6 +28,9 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 		a.markProjectUnsavedNew()
 	}
 	a.syncRememberedExportDir()
+	if path != "" {
+		a.rememberRecentProject()
+	}
 	main := p.Main()
 	a.curRoutineID = main.ID
 	a.clearSelection()
@@ -217,6 +220,7 @@ func (a *App) saveProjectTo(path string) bool {
 	a.projectPath = path
 	a.lastProjectDir = filepath.Dir(path)
 	a.markProjectSaved()
+	a.rememberRecentProject()
 	if !changed {
 		a.status = "工程内容未变化，已确认保存：" + path
 		a.toast("工程内容未变化")
@@ -332,9 +336,16 @@ func (a *App) projectMenu(c *ui.Context) {
 		if menuItem(m, "file-add-line", "新建 / 模板…").Disabled(a.dialogBusy).Chosen() {
 			a.startTemplates()
 		}
+		if menuItem(m, "search-line", "工程搜索与替换…").Disabled(a.dialogBusy).Chosen() {
+			a.openSearchDialog()
+		}
+		if menuItem(m, "lightbulb-flash-line", "命令面板…").Disabled(a.dialogBusy).Chosen() {
+			a.openCommandPalette()
+		}
 		if menuItem(m, "folder-open-line", "打开工程 (.tilemcu)…").Disabled(a.dialogBusy).Chosen() {
 			a.startOpenProject()
 		}
+		a.recentProjectsMenu(m)
 		m.Separator()
 		if menuItem(m, "save-line", "保存").Disabled(a.dialogBusy).Chosen() {
 			a.startSaveProject(false)
@@ -345,6 +356,12 @@ func (a *App) projectMenu(c *ui.Context) {
 		m.Separator()
 		if menuItem(m, "history-line", "版本历史 / 快照…").Disabled(a.dialogBusy).Chosen() {
 			a.startVersions()
+		}
+		if menuItem(m, "lightbulb-flash-line", "烧录固件（使用已编译产物）…").Disabled(a.dialogBusy).Chosen() {
+			a.openFlashDialog()
+		}
+		if menuItem(m, "terminal-box-line", "串口监视器…").Disabled(a.dialogBusy).Chosen() {
+			a.openSerialDialog()
 		}
 		m.Separator()
 		if menuItem(m, "folder-3-line", "导入工程文件夹…").Disabled(a.dialogBusy).Chosen() {

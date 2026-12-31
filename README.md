@@ -18,6 +18,12 @@ TileMCU 是一个原生 Go 桌面应用：桌面端界面完全由 [mygo](https:
 - **本地编译检查与错误定位到积木**：顶部「编译」按钮调用本机已安装的 `armclang`（Keil MDK AC6）、`arm-none-eabi-gcc` 或主机 `gcc` 对生成代码做语法检查（自动探测常见安装路径，也支持 `TILEMCU_ARMCLANG` / `TILEMCU_ARM_GCC` / `CC` 环境变量），编译器诊断按隐藏源映射还原到具体子程序与积木，可一键跳转定位；导出文件不包含任何映射标记。
 - **真实厂商 SDK / HAL 插件（`sdks/`）**：真实 ST HAL / CMSIS 源码不封装进 exe，而是作为外部插件包放在软件旁的 `sdks/` 目录随软件分发；导出时按芯片匹配插件并把真实源文件、官方启动文件、链接脚本 / 分散加载文件拷贝进工程。当前已接入 `sdks/stm32f1-hal`（19 MB，221 个文件）与 `sdks/stm32f4-hal`（37 MB，299 个文件），覆盖 STM32F1 / F4 主流型号；导出工程不含伪造的 `tile_hal`，可直接用 Keil AC6 或 Arm GNU GCC 构建（已实测 F1 的 GCC / Keil 和 F4 的 GCC 构建通过）。没有已安装 SDK 插件的芯片会回退到可移植骨架并给出明确 warning。
 - **卡片显示真实配置意图**：所有已配置参数的积木卡片与摘要直接显示真实含义，例如 `延时 500ms`、`OLED 初始化（I2C · 0x3C · 128x64）`、`OLED 显示：123（16x16 · 第 1 行）`、`UART 发送：hello`，不再显示「指定毫秒数」这类参数占位文字。
+- **工程搜索与替换（Ctrl+F / Ctrl+H）**：搜索范围覆盖子程序名、积木标题、积木参数、业务代码和全部工程源码；结果可点击跳转到对应积木 / 源码位置，支持单条替换与全部替换（保留撤销记录）。
+- **积木块剪贴板**：画布上 Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D / Ctrl+A，右键菜单同步提供入口；多选复制会保留块间连线，并支持跨子程序粘贴。
+- **命令面板与快速打开（Ctrl+P / Ctrl+Shift+P）**：输入关键词筛选全部常用命令，也可直接输入子程序名或源码文件名快速跳转。
+- **最近打开的工程**：打开 / 保存过的 `.tilemcu` 工程记录在「工程 ▾ → 最近打开的工程」子菜单（最多 10 个，可一键清空）。
+- **真实固件烧录**：编译产出 `.elf/.bin/.hex` 后可打开烧录窗口，自动探测并调用本机 STM32CubeProgrammer / ST-LINK Utility / st-flash / OpenOCD / pyOCD / esptool，真实执行并显示输出；未安装工具时会明确提示，不伪造成功。
+- **串口监视器（Ctrl+Shift+M）**：枚举本机 COM 串口并以 8N1 打开，实时显示 MCU 串口输出，支持发送文本 / AT 指令、CRLF/LF/CR 行尾、刷新串口、复制与清空日志、收发字节计数；关闭窗口自动释放串口（Windows 桌面版；浏览器版提示不可用）。
 - **真实 LLM 对话式 AI 助手 + 显眼 AI 设置**：画布右下角 AI 图标打开对话面板，请求直接交给 OpenAI 兼容大模型（提示词携带当前工程快照、候选芯片、积木目录与未保存状态），不再用本地写死规则冒充 AI；支持自然语言多轮追问并反弹选项卡片（如「用 ESP 做显示屏」会先确认 ESP8266EX/ESP32 等具体型号、外设、OLED 接口、显示内容、字库与行号），再生成工程、加块、改参数、删块、加子程序、自动布局、切芯片等。高危操作（重建工程 / 切换芯片 / 删除块或子程序）只在 `proposal` 中返回，必须用户手动点击确认卡片才执行；自由文本输入「确认」不会执行。每次 AI / 手动修改都写入可溯源历史节点，可回退与回到最新，修改后自动分叉。对话记录与历史随 `.tilemcu` 工程保存。顶部栏和 AI 面板都有显眼的「AI 设置」按钮，可配置 Endpoint / Model / API Key。
 - **无头启动 + 浏览器链接访问（mygo Web / WASM）**：运行 `tilemcu.exe --headless`（或 `.\build.ps1 -Headless`）会启动本地 HTTP 服务并打开默认浏览器；界面是 `GOOS=js GOARCH=wasm` 编译的 mygo 原生 WebGL 2 页面，资源在 `web/` 目录（`index.html`、`wasm_exec.js`、`tilemcu.wasm`、图标）。链接同时写入 `%APPDATA%\TileMCU\web-url.txt`，支持 `--port`、`--host`、`--web-dir`、`--no-open`。
 - **23 个 Ai-Thinker 无线模块组件**：
@@ -110,6 +116,11 @@ tilemcu/
 ├─ web_server_test.go # 无头模式静态资源、MIME 与端口测试
 ├─ ai_chat_llm_test.go # 真实 LLM 协议 mock 测试：ESP 追问、高危确认、8051、加块/子程序、缺 Key
 ├─ ui_dialogs.go    # 原生弹窗：引脚图（左图右信息）、源码编辑、上手指南等
+├─ search_replace.go # 全局工程搜索与替换：子程序/积木/业务代码/源码文件，可撤销替换
+├─ clipboard.go     # 积木块剪贴板：保留连线、跨子程序粘贴、剪切与原地复制
+├─ recent.go        # 最近打开的工程持久化（最多 10 条）与工程菜单子菜单
+├─ flash.go / ui_flash.go # 真实烧录工具探测、参数构造、执行与烧录对话框
+├─ serial.go / serial_windows.go / serial_stub.go / ui_serial.go # 串口监视器：COM 枚举、8N1 读写、发送与日志
 ├─ ui_unsaved.go    # 未保存脏状态、确认弹窗、保存/放弃/取消流程
 ├─ chip.go          # 精选芯片（手工引脚表/系统引脚）与提示词芯片识别（DetectChipFromPrompt / ResolveAIChip）
 ├─ chip_catalog.go  # 全量 10,411 款芯片目录：嵌入 TSV、按需实例化、轻量索引、搜索评分与厂商/内核/系列分类

@@ -76,6 +76,7 @@ type App struct {
 	selectedBlockID  string
 	selectedEdgeID   string
 	selectedBlockIDs map[string]bool
+	clipboard        *BlockClipboard
 
 	marqueeArmed   bool
 	marqueeActive  bool
@@ -228,6 +229,52 @@ type App struct {
 	busyText  string
 	status    string
 
+	// Project-wide search/replace modal.
+	searchOpen      bool
+	searchQuery     string
+	searchReplace   string
+	searchMatchCase bool
+	searchBlocks    bool
+	searchBusiness  bool
+	searchSources   bool
+	searchHits      []SearchHit
+	searchTruncated bool
+
+	// Quick command palette (Ctrl+Shift+P).
+	commandOpen  bool
+	commandQuery string
+
+	// Firmware flashing dialog.
+	flashOpen         bool
+	flashArtifacts    []FirmwareArtifact
+	flashTools        []FlashTool
+	flashArtifactName string
+	flashToolID       string
+	flashToolChoice   string
+	flashPort         string
+	flashBaud         string
+	flashResult       *FlashResult
+	flashRunning      bool
+	flashGen          int
+
+	// Serial monitor dialog.
+	serialPanelOpen bool
+	serialPorts     []string
+	serialPort      string
+	serialBaud      string
+	serialEOL       string
+	serialInput     string
+	serialData      string
+	serialError     string
+	serialConnected bool
+	serialDev       SerialDevice
+	serialRX        int
+	serialTX        int
+	serialScroll    ui.ScrollState
+
+	// Recently opened .tilemcu files (persisted in AppData).
+	recentProjects []RecentProjectEntry
+
 	dialogBusy    bool
 	lastImportDir string
 	lastExportDir string
@@ -254,6 +301,13 @@ func newApp() *App {
 		lastExportDir:   defaultExportDir(),
 		lastProjectDir:  defaultStartDir(),
 		compileCompiler: "auto",
+		searchBlocks:    true,
+		searchBusiness:  true,
+		searchSources:   true,
+		flashBaud:       "460800",
+		serialBaud:      "115200",
+		serialEOL:       "\\r\\n (CRLF)",
+		recentProjects:  LoadRecentProjects(),
 	}
 	a.aiDraft = a.aiCfg
 	a.selectedBlockIDs = map[string]bool{}

@@ -18,6 +18,9 @@ func (a *App) currentPalette() palette {
 }
 
 func (a *App) view(c *ui.Context) {
+	if !a.serialPanelOpen && a.serialDev != nil {
+		a.closeSerialPort()
+	}
 	p := a.currentPalette()
 	c.SetTheme(p.uiTheme())
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -49,6 +52,21 @@ func (a *App) view(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyK) && !a.anyModalOpen() {
 		a.openChipPicker("header")
 	}
+	if c.Shortcut(ui.Cmd, ui.KeyF) && !a.anyModalOpen() {
+		a.openSearchDialog()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyH) && !a.anyModalOpen() {
+		a.openSearchDialog()
+	}
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyP) && !a.anyModalOpen() {
+		a.openCommandPalette()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyP) && !a.anyModalOpen() {
+		a.openCommandPalette()
+	}
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) && !a.anyModalOpen() {
+		a.openSerialDialog()
+	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyS) && !a.anyModalOpen() {
 		a.startSaveProject(true)
 	} else if c.Shortcut(ui.Cmd, ui.KeyS) {
@@ -65,6 +83,25 @@ func (a *App) view(c *ui.Context) {
 	// block. Guarded by the modal check so dialogs keep their own editing keys.
 	if !a.anyModalOpen() && (c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace)) {
 		a.deleteSelectionAction()
+	}
+	// Block clipboard shortcuts only on the canvas and while a text field is
+	// not focused, so editing parameter/source text keeps normal edit keys.
+	if !a.anyModalOpen() && a.centerTab == 0 && !c.FocusTakesText() {
+		if c.Shortcut(ui.Cmd, ui.KeyC) {
+			a.copySelectedBlocks(false)
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyX) {
+			a.cutSelectedBlocks()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyV) {
+			a.pasteClipboard(false, 0, 0)
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyD) {
+			a.duplicateSelectedBlock()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyA) {
+			a.selectAllCanvasBlocks()
+		}
 	}
 
 	root := ui.Column(c).Fill().Background(p.Bg).Font(uiFont).FontSize(13).TextColor(p.Text)
@@ -110,6 +147,10 @@ func (a *App) view(c *ui.Context) {
 	a.chipPickerDialog(c, p)
 	a.renameDialog(c, p)
 	a.aiSettingsDialog(c, p)
+	a.searchDialog(c, p)
+	a.commandPaletteDialog(c, p)
+	a.flashDialog(c, p)
+	a.serialDialog(c, p)
 }
 
 // ---- Header ----
@@ -230,6 +271,12 @@ func (a *App) header(c *ui.Context, p palette) {
 		compileBtn = compileBtn.ContextMenu(func(m *ui.Menu) {
 			if menuItem(m, "terminal-box-line", "编译固件（输出 .elf/.bin/.hex）").Disabled(a.dialogBusy).Chosen() {
 				a.startCompile()
+			}
+			if menuItem(m, "lightbulb-flash-line", "烧录固件（使用上次编译产物）…").Chosen() {
+				a.openFlashDialog()
+			}
+			if menuItem(m, "terminal-box-line", "串口监视器（查看日志 / 发送指令）…").Chosen() {
+				a.openSerialDialog()
 			}
 			if menuItem(m, "settings-3-line", "打开工程设置（编译器 / 工具链）…").Chosen() {
 				a.openSettingsDialog()
@@ -1280,6 +1327,14 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 			}
 		}
 
+		searchBtn := iconOnlyButton(c, "search-line", "工程搜索与替换（Ctrl+F）")
+		if searchBtn.Clicked() && !a.dialogBusy {
+			a.openSearchDialog()
+		}
+		cmdBtn := iconOnlyButton(c, "lightbulb-flash-line", "命令面板（Ctrl+Shift+P）")
+		if cmdBtn.Clicked() && !a.dialogBusy {
+			a.openCommandPalette()
+		}
 		zoomOut := iconOnlyButton(c, "zoom-out-line", "缩小")
 		if zoomOut.Clicked() {
 			w, h := a.canvasW, a.canvasH

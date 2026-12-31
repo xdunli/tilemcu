@@ -204,7 +204,13 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 						}
 						if len(res.Firmware) > 0 {
 							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Text(c, fmt.Sprintf("固件产物（%d 个，可直接烧录；使用 .bin 或 .hex，.elf 可用于调试）", len(res.Firmware))).FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, fmt.Sprintf("固件产物（%d 个，可直接烧录；使用 .bin 或 .hex，.elf 可用于调试）", len(res.Firmware))).FontSize(11).Bold().TextColor(p.Text2).SingleLine().Grow(1)
+									flashBtn := primaryIconButton(c, "lightbulb-flash-line", "烧录固件…", "打开烧录窗口，调用本机真实烧录工具写入芯片")
+									if flashBtn.Clicked() {
+										a.openFlashDialog()
+									}
+								})
 								for _, art := range res.Firmware {
 									art := art
 									ui.Row(c).FillWidth().Height(30).Gap(8).AlignItems(ui.Center).Padding(2, 6).Radius(6).Background(p.Surface2).Border(1, p.Border).Children(func() {

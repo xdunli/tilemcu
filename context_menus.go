@@ -450,7 +450,21 @@ func (a *App) canvasSelectionMenu(m *ui.Menu) {
 			}
 		}
 	}
-	if menuItem(m, "file-copy-line", dupTitle).Disabled(selCount == 0).Chosen() {
+	if menuItem(m, "file-copy-line", "复制到块剪贴板（Ctrl+C）").Disabled(selCount == 0).Chosen() {
+		a.copySelectedBlocks(false)
+	}
+	if menuItem(m, "delete-bin-line", "剪切所选代码块（Ctrl+X）").Disabled(selCount == 0).Chosen() {
+		a.cutSelectedBlocks()
+	}
+	pasteLabel := "粘贴块剪贴板（Ctrl+V）"
+	if a.clipboard != nil && len(a.clipboard.Blocks) > 0 {
+		pasteLabel = fmt.Sprintf("粘贴 %d 个代码块（Ctrl+V）", len(a.clipboard.Blocks))
+	}
+	if menuItem(m, "file-add-line", pasteLabel).Disabled(a.clipboard == nil || len(a.clipboard.Blocks) == 0).Chosen() {
+		a.pasteClipboard(false, 0, 0)
+	}
+	m.Separator()
+	if menuItem(m, "file-copy-line", dupTitle+"（副本）").Disabled(selCount == 0).Chosen() {
 		a.duplicateSelectedBlock()
 	}
 	if menuItem(m, "function-line", "封装所选为子程序（C 函数）").Disabled(selCount == 0).Chosen() {
