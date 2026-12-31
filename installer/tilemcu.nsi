@@ -73,9 +73,6 @@ Section "安装 ${APP_NAME}" SecMain
   SetOutPath "$INSTDIR"
 
   File "..\tilemcu.exe"
-  ; 外部界面语言包（运行时按需从程序目录 i18n 读取，不内嵌进 exe）
-  SetOutPath "$INSTDIR\i18n"
-  File /nonfatal "..\i18n\*.json"
   SetOutPath "$INSTDIR"
   ; 清理旧版本安装的重复 CLI 主程序
   Delete "$INSTDIR\tilemcu-cli.exe"

@@ -9,6 +9,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+if (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
+    $OutputDir = Join-Path $PSScriptRoot $OutputDir
+}
 $env:Path = "$env:LOCALAPPDATA\Programs\go\bin;$env:Path"
 
 if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
