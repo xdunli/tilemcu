@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,12 +15,18 @@ import (
 )
 
 const (
-	DefaultAIEndpoint = "https://go.tilemcu.com/api/ai/chat"
-	DefaultAIModel    = "Xing4.1-Preview"
+	DefaultAIEndpoint      = "https://go.tilemcu.com/api/ai/chat"
+	DefaultAIModel         = "Xing4.1-Preview"
+	DefaultAIProxyEndpoint = "https://go.tilemcu.com/api/ai/chat"
 )
 
-// aiLocalDefaults stays empty when no local AI service override is bundled.
-var aiLocalDefaults []byte
+// aiProxyEndpoint is a variable so tests can point built-in proxy flows at a
+// local httptest server; production always uses DefaultAIProxyEndpoint.
+var aiProxyEndpoint = DefaultAIProxyEndpoint
+
+// Built-in AI traffic is always relayed through the protected same-origin /
+// EdgeOne proxy. Neither browser WASM nor desktop binaries embed the upstream
+// API key; the key only lives in the server-side proxy environment.
 
 // AIConfig stores customizable OpenAI-compatible chat-completions settings.
 type AIConfig struct {
@@ -75,22 +77,11 @@ func aiUserConfigPath() string {
 }
 
 // builtinAIConfig returns the service configuration shipped with the app. It
-// is only used while the user has not configured their own service, and its
-// fields are never copied into the settings form or exposed as editable text.
+// carries no API key: both the browser and desktop clients relay built-in AI
+// requests through DefaultAIProxyEndpoint, whose server-side environment holds
+// the real upstream key.
 func builtinAIConfig() AIConfig {
-	cfg := AIConfig{Endpoint: DefaultAIEndpoint, Model: DefaultAIModel}
-	if len(aiLocalDefaults) == 0 {
-		return NormalizeAIConfig(cfg)
-	}
-	var local AIConfig
-	if json.Unmarshal(aiLocalDefaults, &local) != nil {
-		return NormalizeAIConfig(cfg)
-	}
-	return NormalizeAIConfig(AIConfig{
-		Endpoint: firstNonEmpty(local.Endpoint, cfg.Endpoint),
-		Model:    firstNonEmpty(local.Model, cfg.Model),
-		APIKey:   strings.TrimSpace(local.APIKey),
-	})
+	return NormalizeAIConfig(AIConfig{Endpoint: DefaultAIEndpoint, Model: DefaultAIModel})
 }
 
 func normalizeCustomAIConfig(cfg AIConfig) AIConfig {
@@ -109,9 +100,19 @@ func normalizeCustomAIConfig(cfg AIConfig) AIConfig {
 }
 
 func readSavedUserAIConfig() (AIConfig, bool) {
-	raw, err := os.ReadFile(aiUserConfigPath())
-	if err != nil {
-		return AIConfig{}, false
+	var raw []byte
+	if isBrowserRuntime() {
+		b, ok := browserConfigGet("ai.json")
+		if !ok {
+			return AIConfig{}, false
+		}
+		raw = b
+	} else {
+		var err error
+		raw, err = os.ReadFile(aiUserConfigPath())
+		if err != nil {
+			return AIConfig{}, false
+		}
 	}
 	var saved AIConfig
 	if json.Unmarshal(raw, &saved) != nil {
@@ -221,12 +222,15 @@ func SaveAIConfig(cfg AIConfig) error {
 	if strings.TrimSpace(cfg.APIKey) != "" && strings.TrimSpace(cfg.APIKey) == strings.TrimSpace(builtin.APIKey) {
 		return errors.New("自定义配置不能复用内置 API Key，请填写你自己的 API Key")
 	}
-	path := aiUserConfigPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
+		return err
+	}
+	if isBrowserRuntime() {
+		return browserConfigSet("ai.json", raw)
+	}
+	path := aiUserConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o600)
@@ -235,6 +239,10 @@ func SaveAIConfig(cfg AIConfig) error {
 // ClearUserAIConfig removes the saved override so the app returns to the
 // built-in AI configuration.
 func ClearUserAIConfig() error {
+	if isBrowserRuntime() {
+		browserConfigRemove("ai.json")
+		return nil
+	}
 	err := os.Remove(aiUserConfigPath())
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -298,42 +306,7 @@ func buildAIMessages(prompt string, chipName string) []map[string]string {
 	}
 	modules := strings.Join(ModuleNamesForCategory(""), ", ")
 	atProtocols := "ESP8266/ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT、LoRa 串口 AT"
-	system := fmt.Sprintf(`你是 TileMCU 图形化 MCU 开发软件的 AI 版图设计师。
-把用户的中文/英文需求转换为一个可生成 C 代码的混合硬件模块+代码块流程图。
-只返回一个 JSON 对象，不要 Markdown 代码围栏，不要解释文字。
-
-JSON schema:
-{"name":"snake_case_name","description":"一句话中文说明","chip":"%s","blocks":[{"type":"block.type","label":"中文短标签","params":{"key":"value"}}],"edges":[[fromIndex,toIndex,"fromPort","toPort"]]}
-
-规则：
-- 目标芯片为 %s（%s，封装 %s，%dKB Flash / %dKB RAM）。必须严格使用该芯片的引脚与外设，不要更换为其他芯片；JSON 的 "chip" 字段填写 "%s"。
-- 只能使用下面 BLOCK CATALOG 中的 type，不能发明新类型。
-- blocks 数量 1 到 14 个，按执行顺序排列；每个 block 的 params 必须覆盖关键参数并取合法值。
-- 引脚必须从该芯片可用引脚中选择：%s
-- 可用外设：UART=%s；I2C=%s；SPI=%s；TIMER=%s；ADC=%s
-- 无线模块只能用这些精确名称：%s
-  当需求提到 LoRa / LoRaWAN / 2.4G / WiFi AT / NB-IoT / 4G Cat.1 / GSM / 蓝牙 / GNSS / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G（SPI）用 GPIO 的 SPI+CS/IRQ/RST（2.4G 用 CE）引脚，LoRa UART 模组 / LoRaWAN / WiFi / NB-IoT / Cat.1 / GSM / 蓝牙 / GNSS / RF433 / UWB 用 UART 实例与 baud/tx/rx。软件界面还提供每个具体型号的独立积木（如 Ra-01 初始化、Ra-08 LoRaWAN 入网、ESP-01S 连接 WiFi 热点、DHT11 读取温度、MQ-2 读取气体浓度），AI 生成的通用积木与型号积木等价。
-- LoRa / LoRaWAN 完整能力：lora.config（frequency/bandwidth/sf/cr/power/sync/crc/preamble）→ lora.start_receive（mode/timeout_ms，连续或单次）→ lora.read_signal（rssi_var/snr_var）→ lora.sleep（mode）；lorawan.config（region/activation/dev_eui/join_eui/app_key/dev_addr/nwk_skey/app_skey/adr/data_rate）→ lorawan.join（timeout_ms/variable）→ lorawan.send（data/port/confirmed/variable）→ lorawan.recv（variable）。以上积木 params.module 写模块名（如 "Ra-01"）。
-- 无线消息监听与模块中断：module.on_receive（out 端口继续主流程，isr 端口连“收到消息时”的回调积木，回调内可用 module.recv 或 lorawan.recv 读取内容）；module.on_irq（params.event 取 接收完成/发送完成/接收超时/CRC 错误/入网成功/任意中断，isr 端口连中断回调积木）。edges 里回调连接写 [fromIndex, toIndex, "isr", "in"]。
-- 串口接收中断与 AT 指令工程（%s）：uart.init 后用 uart.rx_isr（params.instance/mode，isr 端口连“收到数据时”的回调，回调里内联 C 代码可直接使用 data/len）或 at.on_urc（params.instance/keyword，监听 URC / 任意数据，isr 端口连回调）；AT 收发用 at.command（instance/command/expect/timeout_ms/variable/response）、at.wifi_join（ssid/password/timeout_ms/variable）、at.tcp_connect（host/port/timeout_ms/variable）、at.tcp_send（data/variable）、at.mqtt_publish（topic/payload/qos/timeout_ms/variable）。params.instance 必须用芯片的 UART 实例。
-- OLED 自定义显示必须优先使用专用积木 oled.init（interface=I2C/SPI，bus，address=0x3C，driver=SSD1306，width=128，height=64）→ oled.show（text=用户要显示的内容或表达式，mode=文本/数字/动态文本，font=16x16/8x8，line=第几行从 1 开始，col=0，可加 oled.clear 清屏）。生成器会自动导入并生成中英文 8x8/16x16 点阵字库。用户说“显示 XXX / 123 / Hello”时必须显示对应内容，除非用户明确要求显示时间，否则不要擅自改成“显示时间”或实时时钟工程。
-- 用户明确说出芯片家族或型号（如 8051/STC89C52RC/STM32/ESP8266）时，必须按用户指定芯片生成，不能因为信息不完整就沿用当前工程的 STM32F103C8T6；输出 JSON 的 chip 必须与目标芯片一致。
-- 传感器/元器件库：component.init（component/pin/bus/address）→ component.read（component/channel/variable）→ component.write（component/channel/value）→ component.on_irq（component/event，isr 端口连事件回调）。params.component 填元件 ID 或名称，可用 ID：%s。
-- 若需要持续运行，使用 flow.loop（condition 默认 "1"），把循环体第一个块连到 flow.loop 的 "body" 端口，退出流程连 "exit"。
-- 条件分支使用 flow.if，true 分支连 "true" 端口，false 分支连 "false" 端口，分支结束后的公共后续流程连 flow.if 的 "next" 端口。
-- for 循环使用 flow.for（params: init/condition/step），循环体第一个块连 "body"，循环结束后走 "exit"。
-- 多路分支使用 flow.switch（params: expression/case1/case2），三个分支分别连 "case1"/"case2"/"default"，switch 结束后走 "next"。
-- 循环内跳出/继续使用 flow.break / flow.continue（无输出端口）；提前返回使用 flow.return（params.value 留空表示 return;）。
-- 位操作使用 bit.op（variable/op 取 "置位"/"清位"/"翻转"/bit），数学运算使用 math.op（variable/a/op 取 "+"/"-"/"*"/"/"/"%%"/"=" 等/b），缓冲区操作使用 string.op（target/op 取 "memset 清零"/"strcpy 复制"/"strcat 拼接"/"strlen 长度"/value/variable）。
-- DMA 初始化使用 dma.init（instance 如 DMA1_Channel4 / channel / direction: 外设到内存/内存到外设/内存到内存 / length）；时钟配置用 cfg.clock（source/sysclk 如 HSE/PLLCLK）；引脚复用用 cfg.pinmux（pin/af）；中断优先级用 cfg.nvic（irq/preempt/sub）；宏定义用 macro.define（name/value）；全局头文件用 cfg.include（header）。
-- 需要内联原生 C 代码时可用 code.custom（单块）、code.global（全局变量区）、code.function（独立函数定义，params: signature/code/source）。
-- 普通块按顺序连线："out" -> "in"。UART 写寄存器/I2C/SPI 等参数要合理。
-- edges 使用 blocks 数组的 0-based 下标：[fromIndex, toIndex, fromPort, toPort]；fromPort 默认 "out"，toPort 默认 "in"。
-- 例：LED 闪烁 = gpio.init(<引脚>) -> flow.loop("1") -> [1,"body"] gpio.toggle(<引脚>) -> flow.delay(500)。示例中的 <引脚> 必须替换为该芯片的合法引脚。
-- 不要输出与流程无关的说明；description 用用户语言简短描述。
-
-BLOCK CATALOG (type | label | category | params):
-%s`, chip.Name, chip.Name, chip.Core, chip.Package, chip.FlashKB, chip.RAMKB, chip.Name, pins,
+	system := fmt.Sprintf(lazyChunkString(lazyAssetKindAIPrompts, "ai_layout_system"), chip.Name, chip.Name, chip.Core, chip.Package, chip.FlashKB, chip.RAMKB, chip.Name, pins,
 		strings.Join(chip.UART, ", "), strings.Join(chip.I2C, ", "), strings.Join(chip.SPI, ", "),
 		strings.Join(chip.Timers, ", "), strings.Join(chip.ADC, ", "), modules, atProtocols, componentIDsForPrompt(), cat.String())
 	return []map[string]string{
@@ -353,7 +326,7 @@ type aiChatRequest struct {
 
 // aiRequestTimeout is generous on purpose: reasoning-style models may keep
 // thinking for a long time before returning a non-streaming response.
-const aiRequestTimeout = 240 * time.Second
+const aiRequestTimeout = 1000 * time.Second
 
 // aiHTTPStatusError carries a non-2xx response so callers can decide whether to
 // retry with a simplified request payload.
@@ -428,29 +401,17 @@ func buildAIChatPayload(cfg AIConfig, messages []map[string]string, mode int) ([
 	return json.Marshal(reqBody)
 }
 
-func doAIChatRequest(reqCtx context.Context, client *http.Client, cfg AIConfig, messages []map[string]string, mode int) (string, error) {
-	payload, err := buildAIChatPayload(cfg, messages, mode)
+func sendAIChatPOST(reqCtx context.Context, endpoint, apiKey string, payload []byte, viaProxy bool) (int, []byte, error) {
+	status, body, err := aiChatHTTPPost(reqCtx, endpoint, apiKey, payload, viaProxy)
 	if err != nil {
-		return "", err
+		return status, body, err
 	}
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return "", fmt.Errorf("读取 AI 响应失败：%w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &aiHTTPStatusError{Status: resp.StatusCode, Body: string(body)}
+	return status, body, nil
+}
+
+func parseAIChatContent(body []byte, status int) (string, error) {
+	if status < 200 || status >= 300 {
+		return "", &aiHTTPStatusError{Status: status, Body: string(body)}
 	}
 	var parsed aiChatResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
@@ -469,14 +430,233 @@ func doAIChatRequest(reqCtx context.Context, client *http.Client, cfg AIConfig, 
 	return content, nil
 }
 
+func doAIChatRequest(reqCtx context.Context, cfg AIConfig, messages []map[string]string, mode int) (string, error) {
+	payload, err := buildAIChatPayload(cfg, messages, mode)
+	if err != nil {
+		return "", err
+	}
+	started := time.Now()
+	status, body, err := sendAIChatPOST(reqCtx, cfg.Endpoint, cfg.APIKey, payload, false)
+	attempt := AIDebugAttempt{
+		Transport:  aiDebugDirectTransport(),
+		URL:        cfg.Endpoint,
+		Mode:       mode,
+		Status:     status,
+		DurationMs: time.Since(started).Milliseconds(),
+		Body:       aiDebugBodySnippet(body),
+		Error:      aiDebugErrString(err),
+	}
+	if err != nil {
+		attempt.Note = "请求失败"
+		aiDebugRecordAttempt(reqCtx, attempt)
+		return "", err
+	}
+	content, parseErr := parseAIChatContent(body, status)
+	if parseErr != nil {
+		attempt.Error = aiDebugErrString(parseErr)
+		attempt.Note = "响应解析失败或非 2xx"
+	} else {
+		attempt.Note = "成功"
+	}
+	aiDebugRecordAttempt(reqCtx, attempt)
+	return content, parseErr
+}
+
+func aiDebugDirectTransport() string {
+	if isBrowserRuntime() {
+		return "browser-direct"
+	}
+	return "desktop-http"
+}
+
+type aiProxyTarget struct {
+	Path      string
+	Transport string
+}
+
+var aiBrowserProxyPaths = []aiProxyTarget{
+	{Path: "/api/ai/chat", Transport: "browser-proxy"},
+	{Path: "ai-proxy.php", Transport: "browser-php-proxy"},
+}
+
+func aiDesktopProxyTargets() []aiProxyTarget {
+	return []aiProxyTarget{{Path: aiProxyEndpoint, Transport: "desktop-proxy"}}
+}
+
+var errAIBrowserProxyMissing = errors.New("内置 AI 服务暂不可用，请在 AI 设置中改用你自己的 API 服务后重试")
+
+func looksLikeProxyFallbackPage(body []byte) bool {
+	s := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
+	return strings.HasPrefix(s, "<?php") || strings.HasPrefix(s, "<!DOCTYPE") || strings.HasPrefix(s, "<!doctype") || strings.HasPrefix(s, "<html") || strings.HasPrefix(s, "<HTML")
+}
+
+type aiBrowserChatPostFunc func(ctx context.Context, endpoint, apiKey string, payload []byte, viaProxy bool) (int, []byte, error)
+
+// callAIBrowserChat routes the built-in service through a same-origin helper.
+// The upstream API reflects CORS headers on POST but rejects browser preflight
+// (OPTIONS) with 401 because no API key can be sent there, so a direct browser
+// fetch always fails with "TypeError: Failed to fetch". Same-origin /api/ai/chat
+// (local headless server / Nginx) and ai-proxy.php (shared PHP hosting) avoid
+// the preflight entirely.
+func callAIBrowserChat(reqCtx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+	return callAIBrowserChatWith(reqCtx, cfg, messages, browserPageURL(), sendAIChatPOST, browserAbsoluteURL)
+}
+
+// callAIDesktopChat relays the desktop build's built-in service through the
+// public proxy as well, so desktop installers never need to embed an upstream
+// API key. Custom user endpoints still go directly to the user's own service.
+func callAIDesktopChat(reqCtx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+	return callAIProxyChatWith(reqCtx, cfg, messages, aiDesktopProxyTargets(), aiProxyEndpoint, sendAIChatPOST, nil, aiDesktopProxyMissingError)
+}
+
+func aiDesktopProxyMissingError(attempts []AIDebugAttempt) error {
+	msg := errAIBrowserProxyMissing.Error()
+	if detail := aiDebugAttemptsSummary(attempts); detail != "" {
+		msg += "（尝试结果：" + detail + "；详细请求/返回诊断已写入工程 aiDebug 字段）"
+	}
+	return errors.New(msg)
+}
+
+const aiMaxChatAttempts = 10
+
+var (
+	aiRetryBackoffBase = 180 * time.Millisecond
+	aiRetryBackoffMax  = 1200 * time.Millisecond
+)
+
+// waitAIRetryBackoff sleeps briefly before a retry and returns false if the
+// request context was cancelled meanwhile. Tests may set aiRetryBackoffBase=0.
+func waitAIRetryBackoff(ctx context.Context, attempt int) bool {
+	if aiRetryBackoffBase <= 0 || attempt <= 0 {
+		return ctx.Err() == nil
+	}
+	delay := aiRetryBackoffBase * time.Duration(attempt)
+	if delay > aiRetryBackoffMax {
+		delay = aiRetryBackoffMax
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func aiChatAttemptMode(attempt int) int {
+	if attempt <= 0 {
+		return 0
+	}
+	return attempt % 3
+}
+
+func callAIBrowserChatWith(reqCtx context.Context, cfg AIConfig, messages []map[string]string, pageURL string, post aiBrowserChatPostFunc, resolveURL func(string) string) (string, error) {
+	return callAIProxyChatWith(reqCtx, cfg, messages, aiBrowserProxyPaths, pageURL, post, resolveURL, func(attempts []AIDebugAttempt) error {
+		return aiBrowserProxyMissingError(pageURL, attempts)
+	})
+}
+
+func callAIProxyChatWith(reqCtx context.Context, cfg AIConfig, messages []map[string]string, targets []aiProxyTarget, pageURL string, post aiBrowserChatPostFunc, resolveURL func(string) string, missingErr func([]AIDebugAttempt) error) (string, error) {
+	var lastErr error
+	var attempts []AIDebugAttempt
+	for _, target := range targets {
+		proxyPath := target.Path
+		proxyTransport := target.Transport
+		endpoint := proxyPath
+		if resolveURL != nil {
+			endpoint = resolveURL(proxyPath)
+		}
+		proxyMissing := false
+		for attempt := 0; attempt < aiMaxChatAttempts; attempt++ {
+			mode := aiChatAttemptMode(attempt)
+			payload, err := buildAIChatPayload(cfg, messages, mode)
+			if err != nil {
+				return "", err
+			}
+			started := time.Now()
+			status, body, err := post(reqCtx, endpoint, cfg.APIKey, payload, true)
+			attemptRec := AIDebugAttempt{
+				Transport:  proxyTransport,
+				Path:       proxyPath,
+				URL:        endpoint,
+				Mode:       mode,
+				Status:     status,
+				DurationMs: time.Since(started).Milliseconds(),
+				Body:       aiDebugBodySnippet(body),
+				Error:      aiDebugErrString(err),
+			}
+			if err != nil {
+				if reqCtx.Err() != nil {
+					return "", formatAIRequestError(reqCtx, err)
+				}
+				attemptRec.Note = "请求失败"
+				aiDebugRecordAttempt(reqCtx, attemptRec)
+				attempts = append(attempts, attemptRec)
+				lastErr = errAIBrowserProxyMissing
+				proxyMissing = true
+				break
+			}
+			trimmedBody := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
+			if status == 404 || status == 405 || status == 501 || looksLikeProxyFallbackPage(body) || (status == 200 && !strings.HasPrefix(trimmedBody, "{")) {
+				attemptRec.Note = "代理接口不可用（404/405/501、静态 HTML/PHP 原文或非 JSON 页面）"
+				aiDebugRecordAttempt(reqCtx, attemptRec)
+				attempts = append(attempts, attemptRec)
+				lastErr = errAIBrowserProxyMissing
+				proxyMissing = true
+				break
+			}
+			content, parseErr := parseAIChatContent(body, status)
+			if parseErr == nil {
+				if attempt == 0 {
+					attemptRec.Note = "成功"
+				} else {
+					attemptRec.Note = fmt.Sprintf("重试成功（第 %d 次尝试）", attempt+1)
+				}
+				aiDebugRecordAttempt(reqCtx, attemptRec)
+				attempts = append(attempts, attemptRec)
+				return content, nil
+			}
+			attemptRec.Error = aiDebugErrString(parseErr)
+			attemptRec.Note = fmt.Sprintf("响应解析失败或非 2xx（第 %d 次尝试）", attempt+1)
+			aiDebugRecordAttempt(reqCtx, attemptRec)
+			attempts = append(attempts, attemptRec)
+			lastErr = parseErr
+			if attempt < aiMaxChatAttempts-1 && isAIRequestRetryableStatus(parseErr) {
+				if !waitAIRetryBackoff(reqCtx, attempt+1) {
+					break
+				}
+				continue
+			}
+			break
+		}
+		if !proxyMissing {
+			break
+		}
+	}
+	if errors.Is(lastErr, errAIBrowserProxyMissing) {
+		if missingErr != nil {
+			return "", missingErr(attempts)
+		}
+		return "", aiBrowserProxyMissingError(pageURL, attempts)
+	}
+	return "", formatAIRequestError(reqCtx, lastErr)
+}
+
 func isAIRequestRetryableStatus(err error) bool {
 	var httpErr *aiHTTPStatusError
 	if !errors.As(err, &httpErr) {
 		return false
 	}
-	// Some strict OpenAI-compatible gateways reject unknown request fields with
-	// 400/422. Retry once with the bare payload.
-	return httpErr.Status == http.StatusBadRequest || httpErr.Status == http.StatusUnprocessableEntity
+	// 400/422: some strict OpenAI-compatible gateways reject unknown request
+	// fields and succeed once retried with the bare payload.
+	// 408/429/5xx: transient upstream or proxy failures; retry with the other
+	// payload modes instead of surfacing the first 500 straight to the user.
+	switch httpErr.Status {
+	case 400, 408, 422, 429, 500, 502, 503, 504:
+		return true
+	}
+	return false
 }
 
 func formatAIRequestError(ctx context.Context, err error) error {
@@ -496,28 +676,59 @@ func formatAIRequestError(ctx context.Context, err error) error {
 	return fmt.Errorf("请求 AI 接口失败：%w", err)
 }
 
+// aiBuiltinProxy reports whether cfg selects the bundled built-in AI service
+// (which is always relayed through the protected proxy and carries no API key
+// in client builds).
+func aiBuiltinProxy(cfg AIConfig) bool {
+	return aiConfigSame(NormalizeAIConfig(cfg), builtinAIConfig())
+}
+
+func aiBuiltinBrowserProxy(cfg AIConfig) bool {
+	return isBrowserRuntime() && aiBuiltinProxy(cfg)
+}
+
+// aiNeedsAPIKey reports whether a request would actually go out without a key.
+// Both browser and desktop builds use the built-in proxy for the bundled
+// service, so its key lives in the proxy environment instead of client builds.
+func aiNeedsAPIKey(cfg AIConfig) bool {
+	return strings.TrimSpace(cfg.APIKey) == "" && !aiBuiltinProxy(cfg)
+}
+
 func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
 	cfg = NormalizeAIConfig(cfg)
-	if cfg.APIKey == "" {
-		return "", errors.New("未配置 AI API Key，请在“AI 设置”里填写")
-	}
 	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
 		return "", err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, aiRequestTimeout)
 	defer cancel()
-	client := &http.Client{Timeout: aiRequestTimeout + 5*time.Second}
+	if aiBuiltinProxy(cfg) {
+		if isBrowserRuntime() {
+			// Browser builds use the same-origin proxy (EdgeOne Function / local
+			// headless server); cfg.APIKey is legitimately empty here.
+			return callAIBrowserChat(reqCtx, cfg, messages)
+		}
+		// Desktop builds relay through the public protected proxy as well, so
+		// distributed installers never embed the upstream API key.
+		return callAIDesktopChat(reqCtx, cfg, messages)
+	}
+	if cfg.APIKey == "" {
+		return "", errors.New("未配置 AI API Key，请在“AI 设置”里填写")
+	}
 	// Try disabling reasoning first (much faster and avoids 90s+ thought
-	// traces). Fall back progressively for strict OpenAI-compatible servers.
-	modes := []int{0, 1, 2}
+	// traces). Retry transient 408/429/5xx and strict 400/422 up to
+	// aiMaxChatAttempts total attempts, cycling payload modes with backoff.
 	var lastErr error
-	for i, mode := range modes {
-		content, err := doAIChatRequest(reqCtx, client, cfg, messages, mode)
+	for attempt := 0; attempt < aiMaxChatAttempts; attempt++ {
+		mode := aiChatAttemptMode(attempt)
+		content, err := doAIChatRequest(reqCtx, cfg, messages, mode)
 		if err == nil {
 			return content, nil
 		}
 		lastErr = err
-		if i < len(modes)-1 && isAIRequestRetryableStatus(err) {
+		if attempt < aiMaxChatAttempts-1 && isAIRequestRetryableStatus(err) {
+			if !waitAIRetryBackoff(reqCtx, attempt+1) {
+				break
+			}
 			continue
 		}
 		break
@@ -599,12 +810,154 @@ func extractJSONObject(raw string) (string, error) {
 	return "", errors.New("AI 返回的 JSON 对象不完整")
 }
 
+// sanitizeLLMJSON repairs common non-standard JSON constructs emitted by
+// models (hex/octal/leading-plus numbers, NaN/Infinity, literal newlines or
+// tabs inside strings) before decoding, without touching the text inside valid
+// strings. Without this, a single parameter like {"sync":0x12} makes the whole
+// reply fall back to plain text and disables cards/actions.
+func sanitizeLLMJSON(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	inString, escaped := false, false
+	prevIsIdent := func(i int) bool {
+		if i <= 0 {
+			return false
+		}
+		c := text[i-1]
+		return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if inString {
+			if escaped {
+				b.WriteByte(c)
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				b.WriteByte(c)
+				escaped = true
+			case '"':
+				b.WriteByte(c)
+				inString = false
+			case '\n':
+				b.WriteString(`\n`)
+			case '\r':
+				b.WriteString(`\r`)
+			case '\t':
+				b.WriteString(`\t`)
+			default:
+				if c < 0x20 {
+					fmt.Fprintf(&b, `\u%04x`, c)
+				} else {
+					b.WriteByte(c)
+				}
+			}
+			continue
+		}
+		if c == '"' {
+			b.WriteByte(c)
+			inString = true
+			continue
+		}
+		if c == '0' && i+1 < len(text) && (text[i+1] == 'x' || text[i+1] == 'X') && !prevIsIdent(i) {
+			j := i + 2
+			for j < len(text) && isHexDigit(text[j]) {
+				j++
+			}
+			if j > i+2 {
+				if n, err := strconv.ParseUint(text[i+2:j], 16, 64); err == nil {
+					b.WriteString(strconv.FormatUint(n, 10))
+				} else {
+					b.WriteByte('"')
+					b.WriteString(text[i:j])
+					b.WriteByte('"')
+				}
+				i = j - 1
+				continue
+			}
+		}
+		if c == 'N' && strings.HasPrefix(text[i:], "NaN") && !prevIsIdent(i) && !isIdentByteAt(text, i+3) {
+			b.WriteString("null")
+			i += 2
+			continue
+		}
+		if c == 'I' && strings.HasPrefix(text[i:], "Infinity") && !prevIsIdent(i) && !isIdentByteAt(text, i+8) {
+			b.WriteString("null")
+			i += 7
+			continue
+		}
+		if c == '-' && strings.HasPrefix(text[i:], "-Infinity") && !prevIsIdent(i) && !isIdentByteAt(text, i+9) {
+			b.WriteString("null")
+			i += 8
+			continue
+		}
+		if c == '+' && i+1 < len(text) && ((text[i+1] >= '0' && text[i+1] <= '9') || text[i+1] == '.') && !prevIsIdent(i) {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func isIdentByteAt(s string, i int) bool {
+	if i < 0 || i >= len(s) {
+		return false
+	}
+	c := s[i]
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// stripJSONTrailingCommas removes comma separators before } or ] outside
+// strings, leaving commas that are part of string values untouched.
+func stripJSONTrailingCommas(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	inString, escaped := false, false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if inString {
+			b.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(text) && (text[j] == ' ' || text[j] == '\t' || text[j] == '\n' || text[j] == '\r') {
+				j++
+			}
+			if j < len(text) && (text[j] == '}' || text[j] == ']') {
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func decodeJSONObject(raw string) (map[string]any, error) {
 	objText, err := extractJSONObject(raw)
 	if err != nil {
 		return nil, err
 	}
-	try := []string{objText, trailingCommaRe.ReplaceAllString(objText, "$1")}
+	cleaned := sanitizeLLMJSON(objText)
+	try := []string{cleaned, stripJSONTrailingCommas(cleaned)}
 	var lastErr error
 	for _, candidate := range try {
 		dec := json.NewDecoder(strings.NewReader(candidate))
@@ -673,13 +1026,24 @@ var aiBlockAliases = map[string]string{
 	"gpio.init": "gpio.init", "gpio.toggle": "gpio.toggle", "gpio.write": "gpio.write", "gpio.read": "gpio.read",
 	"adc": "adc.read", "adc.sample": "adc.read", "pwm": "pwm.output", "pwm.output": "pwm.output",
 	"exti": "exti.attach", "interrupt": "exti.attach",
+	"key": "key.read", "button": "key.read", "button.read": "key.read", "key.read": "key.read",
+	"key.init": "key.init", "button.init": "key.init", "key.scan": "key.scan", "button.scan": "key.scan",
+	"key.combo": "key.combo", "combo": "key.combo", "button.combo": "key.combo",
+	"keypad": "keypad.read", "keypad.init": "keypad.init", "matrix_keypad.init": "keypad.init", "matrix_keypad": "keypad.init",
+	"keypad.scan": "keypad.scan", "keypad.read": "keypad.read", "matrix_keypad.read": "keypad.read",
 	"uart.tx": "uart.send", "uart.rx": "uart.recv", "uart.write": "uart.send", "uart.read": "uart.recv",
+	"maixcam.range": "vision.range_parse", "vision.range": "vision.range_parse", "range.frame": "vision.range_parse",
+	"vision.range_parse": "vision.range_parse", "maixcam": "vision.range_parse",
+	"tjc.text": "tjc.text", "tjc.num": "tjc.num", "tjc.pic": "tjc.pic", "tjc.command": "tjc.command", "tjc": "tjc.text", "hmi.text": "tjc.text",
 	"i2c.write": "i2c.write", "i2c.read": "i2c.read", "i2c.scan": "i2c.write",
 	"spi.tx": "spi.transfer", "spi.rx": "spi.transfer", "spi.send": "spi.transfer",
 	"lora.init": "module.init", "lora.send": "module.send", "lora.tx": "module.send", "lora.recv": "module.recv",
 	"lora.rx": "module.recv", "lora.receive": "module.recv", "lora.command": "module.command", "lora.setfreq": "lora.config",
 	"lora.configure": "lora.config", "lora.setup": "lora.config", "lora.startrx": "lora.start_receive", "lora.receive.start": "lora.start_receive",
 	"lora.sleep": "lora.sleep", "lora.rssi": "lora.read_signal", "lora.signal": "lora.read_signal",
+	"lora.cad": "lora.cad", "lora.channel_activity": "lora.cad", "lora.channelactivity": "lora.cad",
+	"lora.channel_activity_detect": "lora.cad", "lora.activity": "lora.cad", "lora.activity_detect": "lora.cad",
+	"lora.caddetect": "lora.cad", "lora.cad_detect": "lora.cad", "lora.listen_cad": "lora.cad",
 	"lorawan.init": "lorawan.config", "lorawan.configure": "lorawan.config", "lorawan.setup": "lorawan.config",
 	"lorawan.join": "lorawan.join", "lorawan.send": "lorawan.send", "lorawan.tx": "lorawan.send", "lorawan.recv": "lorawan.recv", "lorawan.rx": "lorawan.recv",
 	"module.on_receive": "module.on_receive", "module.onreceive": "module.on_receive", "module.listen": "module.on_receive",
@@ -703,14 +1067,27 @@ var aiBlockAliases = map[string]string{
 	"uwb.init": "module.init", "uwb.send": "module.send", "uwb.recv": "module.recv", "uwb.range": "uwb.range",
 	"module.initialize": "module.init", "module.tx": "module.send", "module.rx": "module.recv", "module.receive": "module.recv",
 	"wireless.init": "module.init", "wireless.send": "module.send", "wireless.recv": "module.recv",
-	"code": "code.custom", "custom.code": "code.custom", "raw": "code.raw",
+	"code": "code.custom", "c": "code.custom", "ccode": "code.custom", "c.code": "code.custom", "c.custom": "code.custom",
+	"c.inline": "code.custom", "c.raw": "code.custom", "c.global": "code.global", "c.function": "code.function",
+	"custom.code": "code.custom", "raw": "code.raw",
 	"gpio.setup": "gpio.init", "gpio.configure": "gpio.init", "uart.setup": "uart.init",
 	"uart.config": "uart.init", "spi.setup": "spi.init", "i2c.setup": "i2c.init",
 	"forever": "flow.loop", "loop.forever": "flow.loop", "main.loop": "flow.loop",
 	"delay.ms": "flow.delay", "sleep": "flow.delay", "wait.ms": "flow.delay",
+	"time.millis": "time.millis", "millis": "time.millis", "time.now": "time.millis", "timer.millis": "time.millis", "flow.millis": "time.millis",
+	"system.millis": "time.millis", "tick": "time.millis", "get_tick": "time.millis",
 	"set.var": "flow.set", "var.set": "flow.set", "var.add": "flow.add", "math.add": "flow.add",
 	"if.else": "flow.if", "branch": "flow.if", "subroutine.call": "call.routine",
 	"pwm.set": "pwm.output", "led.blink": "gpio.toggle",
+	"pwm.update": "pwm.update", "pwm.dynamic": "pwm.update", "pwm.stop": "pwm.stop",
+	"wave": "wave.start", "waveform": "wave.start", "wave.start": "wave.start", "wave.update": "wave.update",
+	"wave.stop": "wave.stop", "signal.generator": "wave.start", "dds": "wave.start",
+	"fourier": "fourier.coeff", "fourier.coeff": "fourier.coeff", "fft": "scope.fft",
+	"scope": "scope.capture", "oscilloscope": "scope.capture", "scope.capture": "scope.capture",
+	"scope.measure": "scope.measure", "scope.metric": "scope.metric", "scope.fft": "scope.fft",
+	"scope.plot_oled": "scope.plot_oled", "scope.uart_dump": "scope.uart_dump",
+	"power.meter": "power.measure", "powermeter": "power.measure", "power.init": "power.init",
+	"power.measure": "power.measure", "power.metric": "power.metric", "power.reset": "power.reset",
 	"switch": "flow.switch", "switch.case": "flow.switch", "multi.branch": "flow.switch",
 	"for": "flow.for", "for.loop": "flow.for", "break": "flow.break", "continue": "flow.continue",
 	"macro": "macro.define", "define": "macro.define", "dma": "dma.init", "dma.setup": "dma.init",
@@ -738,8 +1115,10 @@ func resolveAIModuleHint(raw string, category string) string {
 			key  string
 			name string
 		}{
-			{"sx127", "Ra-01"}, {"ra-01", "Ra-01"}, {"ra01", "Ra-01"}, {"sx126", "Ra-01S"}, {"ra-01s", "Ra-01S"},
-			{"ra-02", "Ra-02"}, {"ra-01h", "Ra-01H"}, {"ra-01sh", "Ra-01SH"}, {"ra-05", "Ra-05"},
+			{"ra-11h", "Ra-11H"}, {"ra11h", "Ra-11H"}, {"lr1121", "Ra-11"}, {"lr11xx", "Ra-11"}, {"ra-11", "Ra-11"}, {"ra11", "Ra-11"},
+			{"ra-20h", "Ra-20H"}, {"ra20h", "Ra-20H"}, {"lr2021", "Ra-20"}, {"lr20xx", "Ra-20"}, {"ra-20", "Ra-20"}, {"ra20", "Ra-20"},
+			{"sx127", "Ra-01"}, {"ra-01sc", "Ra-01SC"}, {"ra-01sch", "Ra-01SCH"}, {"ra-01sh", "Ra-01SH"},
+			{"ra-01s", "Ra-01S"}, {"ra-02", "Ra-02"}, {"ra-01h", "Ra-01H"}, {"ra-01", "Ra-01"}, {"ra01", "Ra-01"}, {"sx126", "Ra-01S"}, {"ra-05", "Ra-05"},
 			{"nf-03", "NF-03"}, {"nf-01-s", "NF-01-S"}, {"nf-01-n", "NF-01-N"}, {"nf-02-pa", "NF-02-PA"},
 			{"nf-02-sm", "NF-02-SM"}, {"nf-02-pe", "NF-02-PE"}, {"nf-04", "NF-04"}, {"nf-04-mi", "NF-04-MI"},
 			{"nf-05", "NF-05"}, {"nf-05-s", "NF-05-S"},
@@ -869,6 +1248,212 @@ type aiBlockEntry struct {
 	OriginalTy string
 }
 
+var aiCodeParamKeys = []string{
+	"code", "c_code", "ccode", "inline_code", "source", "body", "statement",
+	"raw_code", "implementation", "snippet", "c", "global_code", "function_body",
+}
+
+func aiParamFold(params map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(params[k]); v != "" {
+			return v
+		}
+	}
+	for pk, pv := range params {
+		lk := strings.ToLower(strings.TrimSpace(pk))
+		for _, k := range keys {
+			if lk == strings.ToLower(k) && strings.TrimSpace(pv) != "" {
+				return strings.TrimSpace(pv)
+			}
+		}
+	}
+	return ""
+}
+
+func aiCodeFromParams(params map[string]string) string {
+	return aiParamFold(params, aiCodeParamKeys...)
+}
+
+func trimOuterCodeBraces(code string) string {
+	code = strings.TrimSpace(code)
+	if len(code) >= 2 && code[0] == '{' && code[len(code)-1] == '}' {
+		inner := strings.TrimSpace(code[1 : len(code)-1])
+		depth := 0
+		for _, r := range inner {
+			switch r {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth < 0 {
+					return code
+				}
+			}
+		}
+		if depth == 0 {
+			return inner
+		}
+	}
+	return code
+}
+
+// splitCFunctionDefinition separates a complete C function definition into its
+// signature and body. It deliberately rejects control statements so an inline
+// "if (...) { ... }" snippet is never mistaken for a function.
+func splitCFunctionDefinition(code string) (sig, body string, ok bool) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return "", "", false
+	}
+	open := strings.Index(code, "{")
+	close := strings.LastIndex(code, "}")
+	if open <= 0 || close <= open {
+		return "", "", false
+	}
+	sig = strings.TrimSpace(code[:open])
+	body = strings.TrimSpace(code[open+1 : close])
+	if !strings.Contains(sig, "(") || !strings.Contains(sig, ")") || strings.Contains(sig, ";") {
+		return "", "", false
+	}
+	first := strings.ToLower(strings.TrimSpace(strings.Fields(sig)[0]))
+	switch first {
+	case "if", "for", "while", "switch", "else", "do", "return", "case":
+		return "", "", false
+	}
+	if strings.HasPrefix(sig, "#") {
+		return "", "", false
+	}
+	return sig, body, true
+}
+
+func compactCCode(s string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+}
+
+// aiNormalizeCodeBlockParams lets AI models pass C source through aliases such
+// as c_code/c/body, or put a whole function definition into a code.function
+// block. The codegen always receives the canonical signature/code parameters.
+func aiNormalizeCodeBlockParams(typ string, params map[string]string) {
+	if !strings.HasPrefix(typ, "code.") {
+		return
+	}
+	if strings.TrimSpace(params["code"]) == "" {
+		if src := aiCodeFromParams(params); src != "" {
+			params["code"] = src
+		}
+	}
+	if typ != "code.function" {
+		return
+	}
+	sig := aiParamFold(params, "signature", "proto", "function_signature")
+	src := strings.TrimSpace(params["code"])
+	if fullSig, fullBody, ok := splitCFunctionDefinition(src); ok {
+		if sig == "" {
+			params["signature"] = fullSig
+			params["code"] = fullBody
+			return
+		}
+		if compactCCode(fullSig) == compactCCode(sig) {
+			params["code"] = fullBody
+			return
+		}
+		if fn := functionNameFromSignature(sig); fn != "" && functionNameFromSignature(fullSig) == fn {
+			params["signature"] = sig
+			params["code"] = fullBody
+			return
+		}
+	}
+	if sig != "" && strings.TrimSpace(params["signature"]) == "" {
+		params["signature"] = sig
+	}
+}
+
+// aiRecoverUnknownBlock is the universal C escape hatch: when AI returns a
+// block type that is not in the catalog but attaches C source, the source is
+// wrapped in code.custom / code.global / code.function instead of being dropped.
+func aiRecoverUnknownBlock(origType string, params map[string]string) (string, bool) {
+	snippet := aiCodeFromParams(params)
+	if strings.TrimSpace(snippet) == "" {
+		return "", false
+	}
+	lowType := strings.ToLower(origType)
+	if sig := aiParamFold(params, "signature", "proto", "function_signature"); sig != "" {
+		params["signature"] = sig
+		params["code"] = trimOuterCodeBraces(snippet)
+		return "code.function", true
+	}
+	if fullSig, fullBody, ok := splitCFunctionDefinition(snippet); ok {
+		params["signature"] = fullSig
+		params["code"] = fullBody
+		return "code.function", true
+	}
+	trimmed := strings.TrimSpace(snippet)
+	lowerSnippet := strings.ToLower(trimmed)
+	looksGlobal := strings.Contains(lowType, "global") || strings.Contains(lowType, "file") ||
+		strings.Contains(lowType, "define") || strings.Contains(lowType, "macro") ||
+		strings.Contains(lowType, "header") || strings.Contains(lowType, "include") ||
+		strings.Contains(lowType, "struct") || strings.Contains(lowType, "typedef")
+	if !looksGlobal {
+		for _, p := range []string{"#include", "#define", "typedef ", "struct ", "enum ", "union "} {
+			if strings.HasPrefix(lowerSnippet, p) {
+				looksGlobal = true
+				break
+			}
+		}
+	}
+	if looksGlobal {
+		params["code"] = trimmed
+		return "code.global", true
+	}
+	params["code"] = trimmed
+	return "code.custom", true
+}
+
+// aiResolveBlockType maps an AI-facing type spelling to a registered block type.
+// It returns "" when the type is unknown so callers can decide whether to use
+// the native C fallback or ask the model to retry.
+func aiResolveBlockType(origType string) string {
+	origType = strings.ToLower(strings.TrimSpace(origType))
+	if origType == "" {
+		return ""
+	}
+	if BlockDefByType(origType) != nil {
+		return origType
+	}
+	if alias, ok := aiBlockAliases[origType]; ok {
+		return alias
+	}
+	// Tolerate underscore / hyphen variants such as gpio_init → gpio.init.
+	norm := strings.ReplaceAll(strings.ReplaceAll(origType, "_", "."), "-", ".")
+	if alias, ok := aiBlockAliases[norm]; ok {
+		return alias
+	}
+	if BlockDefByType(norm) != nil {
+		return norm
+	}
+	return ""
+}
+
+func aiFallbackNotice(warnings []string) string {
+	fallback, skipped := 0, 0
+	for _, w := range warnings {
+		if strings.Contains(w, "自动转为") {
+			fallback++
+		}
+		if strings.Contains(w, "已跳过") {
+			skipped++
+		}
+	}
+	note := ""
+	if fallback > 0 {
+		note += fmt.Sprintf("；其中 %d 个积木已自动转为原生 C 代码实现", fallback)
+	}
+	if skipped > 0 {
+		note += fmt.Sprintf("；仍有 %d 个无法识别的积木已跳过，请补充为内联 C 代码", skipped)
+	}
+	return note
+}
+
 func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
 	var warnings []string
 	rawBlocks, ok := obj["blocks"]
@@ -883,7 +1468,6 @@ func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
 		return nil, warnings, errors.New("AI 计划的 blocks 不是数组")
 	}
 	out := []aiBlockEntry{}
-	seenTypes := 0
 	for _, item := range arr {
 		m, ok := item.(map[string]any)
 		if !ok {
@@ -897,27 +1481,35 @@ func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
 		if origType == "" {
 			continue
 		}
-		canonical := origType
-		if alias, ok := aiBlockAliases[origType]; ok {
-			canonical = alias
-		} else {
-			// Tolerate underscore / hyphen variants such as gpio_init → gpio.init.
-			norm := strings.ReplaceAll(strings.ReplaceAll(origType, "_", "."), "-", ".")
-			if alias, ok := aiBlockAliases[norm]; ok {
-				canonical = alias
-			} else if BlockDefByType(norm) != nil {
-				canonical = norm
-			}
-		}
-		if BlockDefByType(canonical) == nil {
-			warnings = append(warnings, "AI 返回了不支持的块类型，已跳过："+origType)
-			continue
-		}
-		def := BlockDefByType(canonical)
 		paramsRaw := map[string]string{}
 		mergeMap := func(mm map[string]any) {
 			for k, v := range mm {
-				if s := jsonScalarToString(v); s != "" {
+				s := ""
+				switch tv := v.(type) {
+				case []any:
+					lk := strings.ToLower(k)
+					codeLike := false
+					for _, ck := range aiCodeParamKeys {
+						if lk == ck || strings.Contains(lk, "code") || strings.Contains(lk, "snippet") {
+							codeLike = true
+							break
+						}
+					}
+					if codeLike {
+						parts := []string{}
+						for _, it := range tv {
+							if ps := jsonScalarToString(it); ps != "" {
+								parts = append(parts, ps)
+							}
+						}
+						s = strings.Join(parts, "\n")
+					}
+				case map[string]any:
+					s = firstAnyString(tv, "code", "text", "content", "source", "body")
+				default:
+					s = jsonScalarToString(v)
+				}
+				if s != "" {
 					if _, exists := paramsRaw[k]; !exists {
 						paramsRaw[k] = s
 					}
@@ -931,7 +1523,30 @@ func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
 			mergeMap(cm)
 		}
 		mergeMap(m)
+
+		canonical := aiResolveBlockType(origType)
+		fallbackFrom := ""
+		if canonical == "" || BlockDefByType(canonical) == nil {
+			if fbType, ok := aiRecoverUnknownBlock(origType, paramsRaw); ok {
+				fallbackFrom = origType
+				canonical = fbType
+			} else {
+				warnings = append(warnings, "AI 返回了不支持的块类型，已跳过："+origType)
+				continue
+			}
+		}
+		def := BlockDefByType(canonical)
+		if def == nil {
+			warnings = append(warnings, "AI 返回了不支持的块类型，已跳过："+origType)
+			continue
+		}
+		if strings.HasPrefix(canonical, "code.") {
+			aiNormalizeCodeBlockParams(canonical, paramsRaw)
+		}
 		normalized := normalizeAIPlanParams(def, paramsRaw, origType)
+		if fallbackFrom != "" {
+			warnings = append(warnings, "AI 返回的块类型 "+fallbackFrom+" 没有专用积木，已自动转为 "+def.Name)
+		}
 		label := strings.TrimSpace(firstAnyString(m, "label", "name", "title"))
 		if len([]rune(label)) > 36 {
 			label = string([]rune(label)[:36])
@@ -939,7 +1554,6 @@ func parseBlockPlans(obj map[string]any) ([]aiBlockEntry, []string, error) {
 		if label == "" {
 			label = def.Name
 		}
-		seenTypes++
 		out = append(out, aiBlockEntry{Plan: AIBlockPlan{Type: canonical, Label: label, Params: normalized}, OriginalTy: origType})
 	}
 	if len(out) == 0 {
@@ -1123,6 +1737,10 @@ func parseAILayout(raw string, chip *ChipSpec, existing *Project) (*AILayoutResu
 		}
 	}
 
+	if edgeCount > 0 && normalizeOLEDFontBlockOrder(proj, main) {
+		edgeCount = len(main.Edges)
+	}
+
 	if edgeCount == 0 && len(main.Blocks) > 1 {
 		// Stack vertically so an unlinked plan still executes top-to-bottom.
 		for i, b := range main.Blocks {
@@ -1134,17 +1752,22 @@ func parseAILayout(raw string, chip *ChipSpec, existing *Project) (*AILayoutResu
 		proj.AutoLayout(main)
 	}
 
-	gen := GenerateProjectForTarget(proj)
-	for _, w := range gen.Warnings {
-		found := false
-		for _, e := range warnings {
-			if e == w {
-				found = true
-				break
+	// Browser UI callbacks must not block on the lazy codegen worker; the
+	// project itself is still validated and the code tab refreshes its preview
+	// asynchronously right after the AI layout is applied.
+	gen := generateProjectForAILayout(proj)
+	if gen != nil {
+		for _, w := range gen.Warnings {
+			found := false
+			for _, e := range warnings {
+				if e == w {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			warnings = append(warnings, w)
+			if !found {
+				warnings = append(warnings, w)
+			}
 		}
 	}
 	summary := fmt.Sprintf("AI 已生成版图：%d 个代码块、%d 条连线（芯片 %s）", len(main.Blocks), edgeCount, chip.Name)

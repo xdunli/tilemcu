@@ -108,21 +108,28 @@ func TestImportRealAI8051UProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	cr := CompileProject(p, "auto")
-	if cr.OutputDir != "" {
-		t.Errorf("C51 compile must not report an export output dir, got %q", cr.OutputDir)
-	}
-	if cr.Errors != 0 || len(cr.Skipped) == 0 || !strings.Contains(cr.Message, "未改动") {
-		t.Errorf("unexpected compile result: %+v", cr)
-	}
-	c51 := false
-	for _, s := range cr.Skipped {
-		if s == "c51-compiler" {
-			c51 = true
+	if findCompiler("c51") == nil {
+		if cr.OutputDir != "" || cr.Errors != 0 || len(cr.Skipped) == 0 || !strings.Contains(cr.Message, "未改动") {
+			t.Errorf("unexpected compile result without C51: %+v", cr)
+		}
+		c51 := false
+		for _, s := range cr.Skipped {
+			if s == "c51-compiler" {
+				c51 = true
+			}
+		}
+		if !c51 {
+			t.Errorf("C51 project should skip host gcc when C51 missing: skipped=%v", cr.Skipped)
+		}
+	} else {
+		if !cr.OK || cr.Toolchain != "c51" || cr.Errors != 0 || len(cr.Firmware) == 0 {
+			t.Errorf("expected real Keil C51 build to succeed: %+v", cr)
+		}
+		if cr.OutputDir == dest || strings.HasPrefix(cr.OutputDir, dest) {
+			t.Errorf("C51 build output must stay outside export dir: %q", cr.OutputDir)
 		}
 	}
-	if !c51 {
-		t.Errorf("C51 project should skip host gcc: skipped=%v", cr.Skipped)
-	}
+
 	// Compile must not overwrite or delete files in the user's export dir.
 	if b, err := os.ReadFile(filepath.Join(dest, "sentinel.txt")); err != nil || string(b) != "keep-me" {
 		t.Errorf("compile touched export dir sentinel: %v %q", err, b)
