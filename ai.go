@@ -1005,7 +1005,7 @@ func parseAILayout(raw string, chip *ChipSpec, existing *Project) (*AILayoutResu
 		proj.AutoLayout(main)
 	}
 
-	gen := GenerateProject(proj)
+	gen := GenerateProjectForTarget(proj)
 	for _, w := range gen.Warnings {
 		found := false
 		for _, e := range warnings {

@@ -39,6 +39,34 @@ func TestFullChipCatalogCoverage(t *testing.T) {
 	}
 }
 
+func TestVendorGroupsMergedWithoutDuplicates(t *testing.T) {
+	seenLabels := map[string]string{}
+	for _, g := range chipVendorGroups {
+		if prev, ok := seenLabels[g.Label]; ok && prev != g.ID {
+			t.Fatalf("duplicate vendor group label %q: ids %q and %q", g.Label, prev, g.ID)
+		}
+		seenLabels[g.Label] = g.ID
+	}
+	var stc *ChipPickerGroup
+	for i := range chipVendorGroups {
+		if strings.Contains(chipVendorGroups[i].Label, "宏晶") || strings.Contains(chipVendorGroups[i].Label, "STC") {
+			if stc != nil {
+				t.Fatalf("multiple STC vendor groups: %q (%d) and %q (%d)", stc.Label, stc.Count, chipVendorGroups[i].Label, chipVendorGroups[i].Count)
+			}
+			stc = &chipVendorGroups[i]
+		}
+	}
+	if stc == nil || stc.Count < 100 {
+		t.Fatalf("expected merged STC vendor group with full catalog, got %+v", stc)
+	}
+	if _, total, _, _ := filterChipPicker("宏景科技", chipPickerKindAll, "", 1, 20); total == 0 {
+		t.Fatal("search alias 宏景科技 should resolve to STC chips")
+	}
+	if _, total, _, _ := filterChipPicker("宏晶", chipPickerKindAll, "", 1, 20); total == 0 {
+		t.Fatal("search alias 宏晶 should resolve to STC chips")
+	}
+}
+
 func hasString(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

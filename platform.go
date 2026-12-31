@@ -24,6 +24,10 @@ type platformLayout struct {
 	LinkerLD    string
 	LinkerSCT   string
 	IsCortexM   bool
+	RealSDK     bool
+	SDKName     string
+	DeviceMacro string
+	Toolchain   string
 }
 
 func sanitizeFileBase(s string) string {
@@ -694,6 +698,9 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	if s.CStandard == "c11" || s.CStandard == "gnu11" {
 		misc = "-std=c11" // ignored by AC5, valid for AC6 armclang
 	}
+	if l.RealSDK {
+		misc = strings.TrimSpace(misc + " -Wno-unused-parameter")
+	}
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n")
 	b.WriteString("<Project xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"project_projx.xsd\">\n")
@@ -727,6 +734,9 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	b.WriteString("          <Cads>\n            <interw>1</interw>\n")
 	b.WriteString(fmt.Sprintf("            <Optim>%d</Optim>\n", optim))
 	b.WriteString("            <OneElfS>1</OneElfS>\n            <wLevel>2</wLevel>\n")
+	if l.RealSDK {
+		b.WriteString("            <uLib>1</uLib>\n")
+	}
 	b.WriteString("            <uC99>1</uC99>\n            <VariousControls>\n")
 	b.WriteString("              <MiscControls>" + xmlEscape(misc) + "</MiscControls>\n")
 	b.WriteString("              <Define>" + xmlEscape(defines) + "</Define>\n")
@@ -768,10 +778,15 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	b.WriteString("          </Files>\n        </Group>\n")
 	// Group 3: headers (for convenient browsing in Keil)
 	b.WriteString("        <Group>\n          <GroupName>Application/User/Headers</GroupName>\n          <Files>\n")
-	for _, hdr := range []string{"Core/Inc/main.h", "Core/Inc/blocks.h", "Core/Inc/tile_hal.h", "Core/Inc/tile_app_config.h", "Core/Inc/board_pins.h"} {
-		if hdr == "Core/Inc/main.h" {
-			continue
+	hdrs := []string{"Core/Inc/blocks.h", "Core/Inc/bsp_hal.h", "Core/Inc/bsp_app_config.h", "Core/Inc/board_pins.h"}
+	if l.RealSDK {
+		hdrs = []string{"Core/Inc/blocks.h", "Core/Inc/bsp_hal.h", "Core/Inc/bsp_model_ids.h", "Core/Inc/board_pins.h", "Core/Inc/bsp_app_config.h"}
+		if strings.HasPrefix(strings.ToUpper(l.DeviceMacro), "STM32") && len(l.DeviceMacro) >= 8 {
+			fam := strings.ToLower(l.DeviceMacro[5:7])
+			hdrs = append(hdrs, "Core/Inc/stm32"+fam+"xx_hal_conf.h")
 		}
+	}
+	for _, hdr := range hdrs {
 		b.WriteString("            <File>\n              <FileName>" + xmlEscape(filepath.Base(hdr)) + "</FileName>\n              <FileType>5</FileType>\n              <FilePath>" + xmlEscape(keilCompilePath(hdr)) + "</FilePath>\n            </File>\n")
 	}
 	b.WriteString("          </Files>\n        </Group>\n")

@@ -326,7 +326,7 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	res.Toolchain = comp.Key
 	res.Compiler = comp.Path
 
-	gp := GenerateProject(proj)
+	gp := GenerateProjectForTarget(proj)
 	tmpDir, err := os.MkdirTemp("", "tilemcu-compile-*")
 	if err != nil {
 		res.Message = "创建临时编译目录失败：" + err.Error()
@@ -358,6 +358,17 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 			return res
 		}
 		if strings.HasSuffix(strings.ToLower(clean), ".c") && !seenSrc[clean] {
+			// Real vendor SDK projects are syntax-checked on application/BSP
+			// sources only; compiling hundreds of unchanged HAL .c files adds
+			// no diagnostic value and makes the check slow.
+			if gp.RealSDK && strings.HasPrefix(clean, "Drivers/") {
+				continue
+			}
+			// GNU newlib retarget is only for Arm GNU GCC; armclang uses
+			// MicroLIB and host gcc would collide with the host C library.
+			if gp.RealSDK && clean == "Core/Src/syscalls_gcc.c" && comp.Family != "armgcc" {
+				continue
+			}
 			seenSrc[clean] = true
 			sources = append(sources, clean)
 		}
@@ -406,6 +417,25 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	addInc("Core/Inc")
 	addInc("drivers")
 	addInc(".")
+	if gp.RealSDK {
+		incDirs := map[string]bool{}
+		for _, f := range gp.Files {
+			if !strings.HasSuffix(strings.ToLower(f.Path), ".h") {
+				continue
+			}
+			if strings.HasPrefix(f.Path, "Drivers/") {
+				incDirs[filepath.ToSlash(filepath.Dir(f.Path))] = true
+			}
+		}
+		incList := make([]string, 0, len(incDirs))
+		for d := range incDirs {
+			incList = append(incList, d)
+		}
+		sort.Strings(incList)
+		for _, d := range incList {
+			addInc(d)
+		}
+	}
 	for _, inc := range proj.Settings.IncludePaths {
 		inc = strings.TrimSpace(strings.ReplaceAll(inc, "\\", "/"))
 		if inc == "" || strings.HasPrefix(inc, "/") || (len(inc) > 1 && inc[1] == ':') {
@@ -439,6 +469,15 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 			continue
 		}
 		args = append(args, "-D"+def)
+	}
+	if gp.RealSDK {
+		if gp.DeviceMacro != "" {
+			args = append(args, "-D"+gp.DeviceMacro)
+		}
+		if gp.FamilyDefine != "" {
+			args = append(args, "-D"+gp.FamilyDefine)
+		}
+		args = append(args, "-DUSE_HAL_DRIVER")
 	}
 	switch comp.Family {
 	case "armclang":

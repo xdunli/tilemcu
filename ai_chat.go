@@ -35,14 +35,15 @@ type AIChatMessage struct {
 }
 
 type AIChatPendingOp struct {
-	ID           string   `json:"id,omitempty"`
-	Kind         string   `json:"kind"`
-	Title        string   `json:"title"`
-	Summary      string   `json:"summary"`
-	ConfirmLabel string   `json:"confirmLabel,omitempty"`
-	RoutineID    string   `json:"routineId,omitempty"`
-	BlockIDs     []string `json:"blockIds,omitempty"`
-	ChipName     string   `json:"chipName,omitempty"`
+	ID           string           `json:"id,omitempty"`
+	Kind         string           `json:"kind"`
+	Title        string           `json:"title"`
+	Summary      string           `json:"summary"`
+	ConfirmLabel string           `json:"confirmLabel,omitempty"`
+	RoutineID    string           `json:"routineId,omitempty"`
+	BlockIDs     []string         `json:"blockIds,omitempty"`
+	ChipName     string           `json:"chipName,omitempty"`
+	Actions      []map[string]any `json:"actions,omitempty"`
 }
 
 type AIChatFlow struct {
@@ -63,15 +64,16 @@ type AIChatFlow struct {
 }
 
 type AIChatResult struct {
-	Reply          string
-	ProjectChanged bool
-	Replaced       bool
-	RoutineID      string
-	HistoryNodeID  string
-	NeedsSave      bool
-	RequestSave    bool
-	Card           *AIChatCard
-	Summary        string
+	Reply           string
+	ProjectChanged  bool
+	Replaced        bool
+	RoutineID       string
+	HistoryNodeID   string
+	NeedsSave       bool
+	RequestSave     bool
+	NeedsAISettings bool
+	Card            *AIChatCard
+	Summary         string
 }
 
 // buildAIChatBlockDefs adds the array variable block requested by the
@@ -518,7 +520,7 @@ func aiClearPending(p *Project) {
 
 // ---- Public chat entry points ----
 
-func AIChatSend(p *Project, text string) AIChatResult {
+func legacyAIChatSend(p *Project, text string) AIChatResult {
 	if p == nil {
 		return AIChatResult{Reply: "当前没有打开的工程。"}
 	}
@@ -568,7 +570,7 @@ func AIChatSend(p *Project, text string) AIChatResult {
 }
 
 // AIChatChoose handles clicking a choice on an assistant card.
-func AIChatChoose(p *Project, value string) AIChatResult {
+func legacyAIChatChoose(p *Project, value string) AIChatResult {
 	if p == nil {
 		return AIChatResult{}
 	}

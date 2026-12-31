@@ -661,6 +661,17 @@ func BlockLabel(b *Block, p *Project) string {
 		return "MQTT 发布 " + truncateText(b.Params["topic"], 16)
 	case "at.on_urc":
 		return b.Params["instance"] + " 监听 URC"
+	case "flow.delay":
+		if strings.TrimSpace(b.Params["ms"]) == "" {
+			return "延时"
+		}
+		return "延时 " + strings.TrimSpace(b.Params["ms"]) + "ms"
+	case "oled.init":
+		return "OLED 初始化 · " + b.Params["interface"] + " · " + b.Params["bus"]
+	case "oled.clear":
+		return "OLED 清屏"
+	case "oled.show":
+		return "OLED 显示 " + truncateText(b.Params["text"], 14)
 	case "component.init", "component.read", "component.write", "component.on_irq":
 		if c := ComponentByID(b.Params["component"]); c != nil {
 			switch b.Type {
@@ -719,8 +730,6 @@ func BlockLabel(b *Block, p *Project) string {
 		return b.Params["instance"] + " 初始化"
 	case "spi.transfer":
 		return b.Params["instance"] + " 交换 " + b.Params["tx_byte"]
-	case "flow.delay":
-		return "延时 " + b.Params["ms"] + "ms"
 	case "flow.switch":
 		return "switch(" + strings.TrimSpace(b.Params["expression"]) + ")"
 	case "flow.for":
@@ -807,7 +816,22 @@ func BlockSummary(b *Block, p *Project) string {
 		}
 		return "连续监听，收到消息触发回调"
 	case "lora.sleep":
-		return "低功耗模式切换"
+		return "模式：" + b.Params["mode"]
+	case "uart.send":
+		if strings.TrimSpace(b.Params["data"]) != "" {
+			return truncateText(b.Params["data"], 20)
+		}
+		return b.Params["length"] + " 字节"
+	case "uart.recv":
+		return "→ " + b.Params["variable"]
+	case "i2c.write":
+		return b.Params["address"] + " ← " + truncateText(b.Params["data"], 16)
+	case "i2c.read":
+		return b.Params["address"] + " → " + b.Params["variable"]
+	case "spi.transfer":
+		return "发送 " + truncateText(b.Params["tx_byte"], 14) + " → " + b.Params["rx_variable"]
+	case "flow.delay":
+		return "阻塞等待 " + strings.TrimSpace(b.Params["ms"]) + "ms"
 	case "lora.read_signal":
 		return b.Params["rssi_var"] + " / " + b.Params["snr_var"]
 	case "lorawan.config":
@@ -857,7 +881,18 @@ func BlockSummary(b *Block, p *Project) string {
 		return truncateText(line, 26)
 	case "code.function":
 		return truncateText(b.Params["signature"], 28)
+	case "oled.init":
+		return b.Params["interface"] + " · " + b.Params["bus"] + " · " + b.Params["address"] + " · " + b.Params["width"] + "x" + b.Params["height"] + " " + b.Params["driver"]
+	case "oled.clear":
+		return "清空显存并刷新到屏幕"
+	case "oled.show":
+		return "第 " + b.Params["line"] + " 行 · " + b.Params["font"] + " · 列 " + b.Params["col"]
 	case "call.routine":
+		if p != nil {
+			if r := p.RoutineByID(b.Params["routine"]); r != nil {
+				return "进入子程序 " + r.Name
+			}
+		}
 		return "跳转到子程序画布"
 	case "flow.set":
 		return "首次出现时自动声明为 int"

@@ -33,11 +33,14 @@ func (a *App) aiCanvasButton(c *ui.Context, p palette) {
 			a.aiOpen = true
 			a.redraw()
 		}
-		if menuItem(m, "sparkling-line", "发送示例：用 STM32 做 OLED 显示 123").Chosen() {
+		if menuItem(m, "sparkling-line", "发送示例：用 ESP 做显示屏").Chosen() {
 			a.aiOpen = true
-			a.aiChatSend("用 STM32 做 OLED 显示 123")
+			a.aiChatSend("用 ESP 做显示屏")
 		}
 		m.Separator()
+		if menuItem(m, "robot-2-line", "打开 AI API 设置…").Chosen() {
+			a.openAISettingsDialog()
+		}
 		if menuItem(m, "delete-bin-line", "清空当前工程对话记录").Disabled(len(a.proj.AIChat) == 0).Chosen() {
 			a.markEdit()
 			a.proj.AIChat = nil
@@ -68,22 +71,42 @@ func (a *App) aiChatPanel(c *ui.Context, p palette) {
 				ui.Icon(c, remixIcon("robot-2-line")).FontSize(16).TextColor(ui.Hex("#ffffff"))
 			})
 			ui.Column(c).Grow(1).Gap(0).Children(func() {
+				subtitle := "芯片 " + a.proj.Chip + " · 对话随工程文件保存"
+				if a.aiChatBusy {
+					subtitle = "AI 正在思考… · 芯片 " + a.proj.Chip
+				}
 				ui.Text(c, "AI 工程助手 · 对话式").FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
-				ui.Text(c, "芯片 "+a.proj.Chip+" · 对话随工程文件保存").FontSize(9.6).TextColor(p.Text3).SingleLine()
+				ui.Text(c, subtitle).FontSize(9.6).TextColor(p.Text3).SingleLine()
 			})
-			settingsBtn := iconOnlyButton(c, "settings-3-line", "AI 接口设置（API 地址 / 模型 / Key）")
+			settingsBtn := iconButton(c, "robot-2-line", "AI 设置", "打开 AI API 设置（接口地址 / 模型 / API Key）")
 			if settingsBtn.Clicked() {
-				a.openSettingsDialog()
+				a.openAISettingsDialog()
 			}
 			closeBtn := iconOnlyButton(c, "close-line", "收起 AI 助手（对话仍保留在工程中）")
 			if closeBtn.Clicked() {
 				a.aiOpen = false
 			}
 		})
+		if strings.TrimSpace(a.aiCfg.APIKey) == "" {
+			ui.Row(c).FillWidth().Shrink(0).Padding(6, 10).Gap(6).AlignItems(ui.Center).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.35)).Children(func() {
+				ui.Icon(c, remixIcon("key-2-line")).FontSize(13).TextColor(p.Danger).Shrink(0)
+				ui.Text(c, "尚未配置 AI API Key：对话式助手需要真实大模型才能工作。").FontSize(9.8).TextColor(p.Danger).Grow(1).Wrap()
+				setup := iconButton(c, "settings-3-line", "去设置", "打开 AI API 设置")
+				if setup.Clicked() {
+					a.openAISettingsDialog()
+				}
+			})
+		}
 		if a.projectDirty {
 			ui.Row(c).FillWidth().Shrink(0).Padding(5, 10).Gap(6).AlignItems(ui.Center).Background(p.WarnSoft).Children(func() {
 				ui.Icon(c, remixIcon("error-warning-line")).FontSize(13).TextColor(p.Warn).Shrink(0)
 				ui.Text(c, "当前工程有未保存修改：生成/切换芯片等高危操作会先提醒并由你点击确认。").FontSize(9.8).TextColor(p.Warn).Wrap()
+			})
+		}
+		if a.aiChatBusy {
+			ui.Row(c).FillWidth().Shrink(0).Padding(5, 10).Gap(6).AlignItems(ui.Center).Background(p.AccentSoft).Children(func() {
+				ui.Icon(c, remixIcon("loader-4-line")).FontSize(13).TextColor(p.Accent).Shrink(0)
+				ui.Text(c, "AI 正在理解你的需求并规划动作，请稍候…").FontSize(9.8).TextColor(p.Accent).Wrap()
 			})
 		}
 
@@ -97,8 +120,9 @@ func (a *App) aiChatPanel(c *ui.Context, p palette) {
 					})
 					ui.Text(c, "试试这样说：").FontSize(10.5).Bold().TextColor(p.Text3).SingleLine()
 					examples := []string{
-						"用 STM32 做 OLED 显示 123",
+						"用 ESP 做显示屏",
 						"用 8051 做 OLED 显示 XXX",
+						"用 STM32 做 OLED 显示 123",
 						"我要轮播，创建数组{123,456,789}，延时5秒",
 					}
 					for _, ex := range examples {
@@ -150,7 +174,7 @@ func (a *App) aiChatPanel(c *ui.Context, p palette) {
 								if card.Prompt != "" {
 									ui.Text(c, card.Prompt).FontSize(10.3).TextColor(p.Text2).Wrap()
 								}
-								isActive := i == lastIdx && (a.proj.AIChatFlow == nil || a.proj.AIChatFlow.Stage != "")
+								isActive := i == lastIdx && !a.aiChatBusy
 								if len(card.Options) > 0 {
 									ui.Row(c).FillWidth().Gap(5).Wrap().Children(func() {
 										for _, opt := range card.Options {
@@ -210,8 +234,87 @@ func (a *App) aiChatPanel(c *ui.Context, p palette) {
 					a.aiInput = ""
 				}
 				send := primaryIconButton(c, "send-plane-2-line", "发送", "发送给对话式 AI 助手")
-				if (send.Clicked() || submitted) && strings.TrimSpace(a.aiInput) != "" {
+				if a.aiChatBusy {
+					send = send.Disabled(true)
+				}
+				if (send.Clicked() || submitted) && !a.aiChatBusy && strings.TrimSpace(a.aiInput) != "" {
 					a.aiChatSend(a.aiInput)
+				}
+			})
+		})
+	})
+}
+
+// aiSettingsDialog is the explicit, always-visible AI API configuration modal
+// (endpoint / model / API key). It is opened from the main toolbar and from the
+// conversational assistant panel header.
+func (a *App) aiSettingsDialog(c *ui.Context, p palette) {
+	if !a.aiSettingsOpen {
+		return
+	}
+	ui.DialogBase(c, &a.aiSettingsOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
+		modalCard(panel, p, 660, 440)
+		panel.Children(func() {
+			dialogHeader(c, p, "robot-2-line", "AI API 设置",
+				"对话式 AI 助手使用真实大模型（OpenAI 兼容 chat/completions 接口）。配置保存在本机用户目录，不会随工程文件导出或上传。",
+				func() { a.aiSettingsOpen = false })
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "当前状态").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
+						if strings.TrimSpace(a.aiCfg.APIKey) != "" {
+							badge(c, p, "已配置 API Key", p.Success, p.SuccessSoft)
+						} else {
+							badge(c, p, "未配置 API Key · AI 助手不可用", p.Warn, p.WarnSoft)
+						}
+					})
+					ui.Column(c).FillWidth().Gap(3).Children(func() {
+						ui.Text(c, "API 地址（完整 chat/completions URL）").FontSize(10.8).TextColor(p.Text3).SingleLine()
+						ui.TextInput(c, &a.aiDraft.Endpoint).FillWidth().Font(monoFont).FontSize(11.5).Label("API 地址").
+							Placeholder(DefaultAIEndpoint).Tooltip("例如 https://api.openai.com/v1/chat/completions、https://api.deepseek.com/v1/chat/completions 或自建兼容接口")
+					})
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, "模型名称").FontSize(10.8).TextColor(p.Text3).SingleLine()
+							ui.TextInput(c, &a.aiDraft.Model).FillWidth().Font(monoFont).FontSize(11.5).Label("模型名称").
+								Placeholder(DefaultAIModel).Tooltip("例如 deepseek-chat、qwen-plus、gpt-4o-mini 等支持 JSON 输出的模型")
+						})
+						ui.Column(c).Grow(1.4).Gap(3).Children(func() {
+							ui.Text(c, "API Key").FontSize(10.8).TextColor(p.Text3).SingleLine()
+							ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").
+								Placeholder("sk-...").Tooltip("仅保存在本机 " + aiUserConfigPath())
+						})
+					})
+					ui.Text(c, "提示：AI 助手会读取当前工程积木与对话上下文，并返回 JSON 动作；替换工程、切换芯片、删除积木等高危动作必须由你点击确认卡片后才会执行。").FontSize(10.5).TextColor(p.Text3).Wrap()
+					if a.aiError != "" {
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.45)).Children(func() {
+							ui.Text(c, "AI 设置错误").FontSize(11.2).Bold().TextColor(p.Danger).SingleLine()
+							ui.Text(c, a.aiError).FontSize(10.8).TextColor(p.Text).Wrap()
+						})
+					}
+					ui.Text(c, "配置文件："+aiUserConfigPath()).FontSize(9.8).TextColor(p.Text4).SingleLine().Tooltip(aiUserConfigPath())
+				})
+			})
+			dialogFooterRow(c, p, func() {
+				ui.Text(c, "也支持环境变量 TILEMCU_AI_ENDPOINT / TILEMCU_AI_KEY / TILEMCU_AI_MODEL").FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine()
+				reset := iconButton(c, "refresh-line", "恢复内置", "恢复默认的内置 AI 接口地址与模型（不会清除已填写的 Key）")
+				if reset.Clicked() {
+					a.aiDraft.Endpoint = DefaultAIEndpoint
+					a.aiDraft.Model = DefaultAIModel
+					a.aiError = ""
+				}
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭 AI 设置")
+				if closeBtn.Clicked() {
+					a.aiSettingsOpen = false
+				}
+				save := primaryIconButton(c, "save-line", "保存设置", "保存 AI 接口设置并立即用于对话式 AI 助手")
+				if save.Clicked() {
+					a.saveAISettings()
+					if a.aiError == "" {
+						a.aiSettingsOpen = false
+						a.redraw()
+					}
 				}
 			})
 		})

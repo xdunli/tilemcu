@@ -1,6 +1,6 @@
 # TileMCU（测试用例上手指南 · 原生版）
 
-TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.com/egoist/mygo) 的 `ui` 包在 GPU 上直接绘制，**没有 WebView、没有内嵌浏览器、没有本地 HTTP 静态服务器**。单个 Go 可执行文件即可运行，用于把嵌入式 C / Keil 工程变成可拖动、可连线、可读执行链路的可视化积木画布，并继续编写业务代码、AI 生成版图、导出完整可编译工程。
+TileMCU 是一个原生 Go 桌面应用：桌面端界面完全由 [mygo](https://github.com/egoist/mygo) 的 `ui` 包在 GPU 上直接绘制，单个 Go 可执行文件即可运行；同一个程序也支持 **mygo 浏览器 / WebAssembly 模式无头启动**（`tilemcu.exe --headless` 启动本地 HTTP 链接，在浏览器里通过 WebGL 2 打开完整界面）。它把嵌入式 C / Keil 工程变成可拖动、可连线、可读执行链路的可视化积木画布，并继续编写业务代码、用真实大模型对话式生成 / 修改工程、导出完整可编译的真实厂商 HAL 工程。
 
 > #嘉立创EDA AI生态热身赛
 ## 功能一览
@@ -16,6 +16,10 @@ TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.
 - **工程文件、模板与版本管理**：顶部「工程 ▾」菜单集中提供新建（8 个内置模板：空白 / 闪灯 / 串口 / I2C / SPI / ADC / LoRa Ra-01 / UWB BU03）、打开 / 保存 / 另存为 `.tilemcu`（单文件容器，兼容旧 raw JSON）、版本历史与手动快照。每次覆盖保存前自动把上一版归档到同目录 `.tilemcu_versions/<文件名>/`，保留最近 12 份，可在版本弹窗一键恢复；支持 Ctrl+S 保存、Ctrl+Shift+O 打开、Ctrl+Shift+S 另存为。
 - **未保存状态跟踪与保护**：任何积木/连线/参数/源码/业务代码编辑、模板新建、AI 生成、导入或恢复版本都会更新脏状态；顶部工程名旁与状态栏会显示醒目的「● 未保存」，保存或打开后变为「已保存」。在 AI 替换工程、模板新建、打开其他工程、导入文件夹/单文件、恢复历史版本以及关闭窗口之前，若当前工程有未保存修改，会先弹出「保存并继续 / 不保存，继续 / 取消」确认弹窗（未保存的新工程选保存会进入另存为）；撤销/重做会恢复到对应历史节点的保存基线，AI 生成的新工程会清空旧 `projectPath` 并明确标记为未保存，避免 Ctrl+S 误覆盖旧文件。
 - **本地编译检查与错误定位到积木**：顶部「编译」按钮调用本机已安装的 `armclang`（Keil MDK AC6）、`arm-none-eabi-gcc` 或主机 `gcc` 对生成代码做语法检查（自动探测常见安装路径，也支持 `TILEMCU_ARMCLANG` / `TILEMCU_ARM_GCC` / `CC` 环境变量），编译器诊断按隐藏源映射还原到具体子程序与积木，可一键跳转定位；导出文件不包含任何映射标记。
+- **真实厂商 SDK / HAL 插件（`sdks/`）**：真实 ST HAL / CMSIS 源码不封装进 exe，而是作为外部插件包放在软件旁的 `sdks/` 目录随软件分发；导出时按芯片匹配插件并把真实源文件、官方启动文件、链接脚本 / 分散加载文件拷贝进工程。当前已接入 `sdks/stm32f1-hal`（19 MB，221 个文件）与 `sdks/stm32f4-hal`（37 MB，299 个文件），覆盖 STM32F1 / F4 主流型号；导出工程不含伪造的 `tile_hal`，可直接用 Keil AC6 或 Arm GNU GCC 构建（已实测 F1 的 GCC / Keil 和 F4 的 GCC 构建通过）。没有已安装 SDK 插件的芯片会回退到可移植骨架并给出明确 warning。
+- **卡片显示真实配置意图**：所有已配置参数的积木卡片与摘要直接显示真实含义，例如 `延时 500ms`、`OLED 初始化（I2C · 0x3C · 128x64）`、`OLED 显示：123（16x16 · 第 1 行）`、`UART 发送：hello`，不再显示「指定毫秒数」这类参数占位文字。
+- **真实 LLM 对话式 AI 助手 + 显眼 AI 设置**：画布右下角 AI 图标打开对话面板，请求直接交给 OpenAI 兼容大模型（提示词携带当前工程快照、候选芯片、积木目录与未保存状态），不再用本地写死规则冒充 AI；支持自然语言多轮追问并反弹选项卡片（如「用 ESP 做显示屏」会先确认 ESP8266EX/ESP32 等具体型号、外设、OLED 接口、显示内容、字库与行号），再生成工程、加块、改参数、删块、加子程序、自动布局、切芯片等。高危操作（重建工程 / 切换芯片 / 删除块或子程序）只在 `proposal` 中返回，必须用户手动点击确认卡片才执行；自由文本输入「确认」不会执行。每次 AI / 手动修改都写入可溯源历史节点，可回退与回到最新，修改后自动分叉。对话记录与历史随 `.tilemcu` 工程保存。顶部栏和 AI 面板都有显眼的「AI 设置」按钮，可配置 Endpoint / Model / API Key。
+- **无头启动 + 浏览器链接访问（mygo Web / WASM）**：运行 `tilemcu.exe --headless`（或 `.\build.ps1 -Headless`）会启动本地 HTTP 服务并打开默认浏览器；界面是 `GOOS=js GOARCH=wasm` 编译的 mygo 原生 WebGL 2 页面，资源在 `web/` 目录（`index.html`、`wasm_exec.js`、`tilemcu.wasm`、图标）。链接同时写入 `%APPDATA%\TileMCU\web-url.txt`，支持 `--port`、`--host`、`--web-dir`、`--no-open`。
 - **23 个 Ai-Thinker 无线模块组件**：
   - LoRa 14 个：Ra-01 / Ra-01H / Ra-01S / Ra-01S-P / Ra-01SC / Ra-01SC-P / Ra-01SCH / Ra-01SCH-P / Ra-01SH / Ra-01SH-P / Ra-02 / Ra-03SCH / Ra-05 / Ra-05U；
   - 2.4G 4 个：BK2425 / CI24R1 / NRF24L01P / SI24R1；
@@ -26,7 +30,7 @@ TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.
   - 中间「生成代码」页只读预览全部生成文件并可复制全文；
   - 中间「业务代码」页编写工程级 C 代码（全局变量、辅助函数、状态机等），写入生成 `main.c` 的用户业务代码区；
   - 左侧「源码」页可添加已有 `.c/.h`、新建 `.c`、打开源码弹窗编辑保存（Ctrl+S）；导入的原工程文件（含 GBK 编码文件）会按原编码写回。
-- **AI 描述生成版图**：中文描述需求，AI 返回积木 + 连线并自动排版到主画布，可 Ctrl+Z 撤销。**需求中写明芯片会自动识别并切换目标芯片**（例如「用 ESP8266 做一个温湿度采集工程」→ `ESP8266EX`，「用 ESP32-C3…」→ `ESP32-C3`，支持常见型号与 ESP-12F / NodeMCU / BluePill 等别名；未写芯片时沿用当前工程芯片），对话框实时显示识别结果，生成时会按新芯片的引脚/外设约束提示 AI 并归一化积木参数。弹窗内可自定义 API 地址（任意 OpenAI 兼容 `/v1/chat/completions`）、模型名称与 API Key，并保存为默认设置。请求会自动关闭推理模型的思考模式（兼容 DashScope 的 `enable_thinking` 与 vLLM 的 `chat_template_kwargs`），避免思考过程过长导致超时；不支持这些参数的服务会自动回退到标准请求体，请求超时放宽到 240 秒。
+- **AI 对话式助手**：中文自然语言直接驱动真实大模型（OpenAI 兼容 `/v1/chat/completions`）。顶部栏「AI 设置」和 AI 面板内「AI 设置」均可打开配置弹窗，修改 Endpoint / Model / API Key 并立即保存；未配置 Key 时面板会显示红色横幅和「去设置」按钮，AI 调用前也会明确提示。对话中的芯片候选由芯片库实时搜索注入提示词，型号不完整时由模型反问完整型号卡片；生成工程前对高危操作弹确认卡并提醒未保存状态。请求会自动关闭推理模型的思考模式（兼容 DashScope 的 `enable_thinking` 与 vLLM 的 `chat_template_kwargs`），超时 240 秒。
 - **引脚图弹窗**：左右布局小窗——左侧大图显示芯片全部引脚（未占用 / 已占用 / 冲突 / 系统晶振着色），右侧显示所选引脚说明、所有占用位置与冲突修复按钮；不跳出主界面。
 - **工程体检与冲突修复**：右侧面板列出引脚冲突、无效子程序调用、重复模块初始化，并给出可点击的一键修复（改到空闲引脚或删除冲突块），保留撤销记录。
 - **统一工程模型与单目标导出**：顶部「工程设置」弹窗集中配置工程名、芯片、目标平台（Keil MDK-ARM / CMake / 裸机 Makefile）、工具链（armcc5 / armcc6 / arm-none-eabi-gcc）、C 标准、优化等级、浮点 ABI、宏定义、头文件路径、链接脚本/分散加载文件、启动文件与依赖库。**导出时只生成工程设置里选中的那一个目标平台**，不会把三套构建系统一股脑全写出来：
@@ -48,7 +52,7 @@ TileMCU 是一个原生 Go 桌面应用：界面完全由 [mygo](https://github.
 ```powershell
 cd D:\tilemcu
 
-# 常规测试（离线，约 5 秒）
+# 常规测试（离线，约 40 秒；含真实 SDK 生成、ARM GCC / Keil 语法检查与编译器映射）
 go test ./...
 
 # 实时调用 AI 接口的集成测试（可选，约 25 秒）
@@ -56,19 +60,25 @@ $env:TILEMCU_LIVE_AI = "1"
 go test -run TestLiveAIGenerate -v .
 Remove-Item Env:TILEMCU_LIVE_AI
 
-# 构建原生可执行文件（纯 GUI 子系统，无控制台窗口，资源图标已嵌入）
+# 构建：先生成浏览器版 web/（GOOS=js GOARCH=wasm），再构建纯 GUI 原生 exe
 .\build.ps1
-# 等价于：
-# go build -ldflags "-H=windowsgui -s -w" -o tilemcu.exe .
+# 只重建原生 exe（沿用已有 web/）：.\build.ps1 -SkipWeb
 
-# 构建并立即启动
+# 构建并立即启动桌面窗口
 .\build.ps1 -Run
 
-# 启动（可直接带一个工程文件夹参数，启动后自动导入）
+# 启动桌面版（可直接带一个工程文件夹参数，启动后自动导入）
 .\tilemcu.exe
 .\tilemcu.exe D:\Ai-Thinker-LoRa-Driver\Ra-01\STM32F103C8T6-PingPong
+
+# 无头启动浏览器 / WASM 版：启动本地 HTTP 服务并自动打开默认浏览器
+.\tilemcu.exe --headless
+.\tilemcu.exe --headless --port 17890 --no-open
+# 链接同时写入 %APPDATA%\TileMCU\web-url.txt；也可用 .\build.ps1 -Headless
 ```
 
+> 真实 SDK 资源：`sdks/stm32f1-hal/` 与 `sdks/stm32f4-hal/` 是随软件分发的外部 HAL/CMSIS 插件目录，导出工程时由 `sdk.go` / `codegen_real.go` 读取并拷贝到目标工程；不要把它们嵌入 exe。浏览器版资源生成在 `web/`（`index.html`、`wasm_exec.js`、`tilemcu.wasm`、`icon.svg`、`icon.png`）。
+>
 > 图标资源：`assets/icon.svg` 是M 电路走线矢量，`assets/icon.png` 由它导出为 512×512 透明底 PNG（窗口图标与左上角 Logo 共用），`assets/icon.ico` 为 16–256 多尺寸透明 ICO；`assets/icon.rc` 通过 `windres` 编译成 `rsrc_windows_amd64.syso` 后嵌入 exe 资源。修改图标后可用 `windres -i assets/icon.rc -O coff -o rsrc_windows_amd64.syso`（在 `assets` 目录内执行）重新生成资源文件。
 
 ## AI 接口配置
@@ -76,17 +86,30 @@ Remove-Item Env:TILEMCU_LIVE_AI
 默认接口已内置（OpenAI 兼容接口），配置文件 `ai.local.json` 通过 `go:embed` 编入可执行文件并已被 `.gitignore` 忽略。程序按以下优先级合并配置：
 
 1. 内置 `ai.local.json`（默认 endpoint / model / key）；
-2. 用户在界面「AI 版图」里点「保存为默认设置」写入的 `%APPDATA%\TileMCU\ai.json`（Windows）；
+2. 界面顶部栏或 AI 对话面板里的「AI 设置」弹窗保存的 `%APPDATA%\TileMCU\ai.json`；
 3. 环境变量 `TILEMCU_AI_ENDPOINT` / `TILEMCU_AI_KEY` / `TILEMCU_AI_MODEL`。
+
+AI 对话完全由真实 LLM 驱动：`ai_chat_llm.go` 发送包含工程快照、候选芯片和积木目录的系统提示词，解析模型返回的 `reply / card / actions / proposal`；没有配置 API Key 时不会偷偷回退到本地假规则，而是返回 `NeedsAISettings=true` 并提示打开 AI 设置。
 
 ## 目录结构
 
 ```
 tilemcu/
-├─ main.go          # 原生入口：mygo 窗口、图标、文件拖入、启动参数
-├─ app.go           # 应用状态、撤销/重做、校验与冲突修复、导入导出、AI、源码管理
+├─ main.go          # 原生入口：mygo 窗口、图标、文件拖入、启动参数、--headless 分派
+├─ web_server.go    # 无头模式：本地 HTTP 服务、静态 wasm 资源、URL 写入与自动开浏览器（!js）
+├─ web_server_js.go # 浏览器构建下的无头入口桩
+├─ app.go           # 应用状态、撤销/重做、校验与冲突修复、导入导出、AI 设置与异步 LLM 调用
 ├─ ui.go            # 主界面：顶栏、左侧积木/子程序/源码、画布/代码/业务代码、右侧检查器、状态栏
-├─ ui_dialogs.go    # 原生弹窗：引脚图（左图右信息）、AI 版图、源码编辑、上手指南
+├─ ui_ai_chat.go    # 右下角对话式 AI 面板（卡片、输入、忙碌态、缺 Key 提示）与 AI 设置弹窗
+├─ ai_chat_llm.go   # 真实 LLM 对话协议、动作执行、高危 proposal 拦截、历史留痕与同步入口
+├─ ai_chat.go       # 旧本地对话状态机（保留兼容原语/旧数据，UI 不再使用）
+├─ sdk.go           # 外部 sdks/ 真实厂商 SDK 插件扫描、芯片匹配与 manifest 解析
+├─ codegen_real.go  # 真实厂商 HAL 工程生成：HAL/CMSIS/启动/链接拷贝、单目标过滤、main/BSP 适配
+├─ templates/bsp_stm32.c # 真实 STM32F1/F4 HAL BSP 模板
+├─ sdk_real_test.go # STM32F1/F4 真实 SDK 生成与单目标导出测试
+├─ web_server_test.go # 无头模式静态资源、MIME 与端口测试
+├─ ai_chat_llm_test.go # 真实 LLM 协议 mock 测试：ESP 追问、高危确认、8051、加块/子程序、缺 Key
+├─ ui_dialogs.go    # 原生弹窗：引脚图（左图右信息）、源码编辑、上手指南等
 ├─ ui_unsaved.go    # 未保存脏状态、确认弹窗、保存/放弃/取消流程
 ├─ chip.go          # 精选芯片（手工引脚表/系统引脚）与提示词芯片识别（DetectChipFromPrompt / ResolveAIChip）
 ├─ chip_catalog.go  # 全量 10,411 款芯片目录：嵌入 TSV、按需实例化、轻量索引、搜索评分与厂商/内核/系列分类
@@ -119,9 +142,10 @@ tilemcu/
 ├─ architecture_test.go # 架构测试：逆向导入编译运行、兜底块、符号表、新积木、单目标导出、Keil XML 内存/scatter
 ├─ roadmap_test.go  # 路线图测试：工程文件/版本、8 模板编译、GD32/ESP32、Keil/CMake 配置、HAL 逆向、导出切换清理、导出目录记忆、本地编译错误定位、Keil UV4 实机构建（已安装时）
 ├─ ai_live_test.go  # 可选的真实 AI 接口生成测试（TILEMCU_LIVE_AI=1）
-├─ build.ps1        # 发布构建脚本（-H=windowsgui 纯 GUI 子系统 + 去符号）
-├─ rsrc_windows_amd64.syso # 由 assets/icon.rc 编译的 Windows 资源（透明应用图标）
-├─ assets/          # icon.svg（M 电路走线矢量）、icon.png（512 透明底）、icon.ico / icon.rc，以及全量芯片目录 TSV
+├─ build.ps1        # 发布构建脚本：web/WASM + 原生 -H=windowsgui 纯 GUI 子系统，支持 -Headless
+├─ assets/          # icon.svg / icon.png / icon.ico / web_index.html 模板，以及全量芯片目录 TSV
+├─ sdks/            # 外部真实厂商 SDK 插件：stm32f1-hal/（221 文件）、stm32f4-hal/（299 文件）
+├─ web/             # build.ps1 生成的浏览器/WASM 静态站点（index.html、wasm_exec.js、tilemcu.wasm）
 └─ go.mod / go.sum / README.md
 ```
 

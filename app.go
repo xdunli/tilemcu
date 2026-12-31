@@ -199,16 +199,19 @@ type App struct {
 	pinoutH     float32
 	pinoutRects map[string]ui.Rect
 
-	aiOpen       bool
-	aiPrompt     string
-	aiInput      string
-	aiCfg        AIConfig
-	aiDraft      AIConfig
-	aiGenerating bool
-	aiError      string
-	aiSummary    string
-	aiWarnings   []string
-	aiGenID      int
+	aiOpen         bool
+	aiSettingsOpen bool
+	aiChatBusy     bool
+	aiChatGen      int
+	aiPrompt       string
+	aiInput        string
+	aiCfg          AIConfig
+	aiDraft        AIConfig
+	aiGenerating   bool
+	aiError        string
+	aiSummary      string
+	aiWarnings     []string
+	aiGenID        int
 
 	sourceOpen     bool
 	sourcePath     string
@@ -1384,19 +1387,124 @@ func (a *App) openAIModal() {
 
 // ---- Conversational AI actions ----
 
+func (a *App) openAISettingsDialog() {
+	a.aiDraft = a.aiCfg
+	a.aiError = ""
+	a.aiSettingsOpen = true
+	a.redraw()
+}
+
+func (a *App) aiChatMeta() AIChatMeta {
+	return AIChatMeta{ProjectDirty: a.projectDirty, ProjectPath: a.projectPath}
+}
+
+// aiChatStartLLM runs the real LLM request off the UI thread and applies the
+// parsed actions on the UI thread, so the window stays responsive.
+func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
+	if a.proj == nil {
+		return
+	}
+	if a.win == nil {
+		raw, err := aiChatDefaultCompletion(context.Background(), cfg, AIChatBuildRequestMessages(a.proj, meta))
+		var res AIChatResult
+		if err != nil {
+			res = AIChatApplyCompletionError(a.proj, err, meta)
+		} else {
+			res = AIChatApplyCompletion(a.proj, raw, meta)
+		}
+		a.applyAIChatResult(res)
+		return
+	}
+	projRef := a.proj
+	msgs := AIChatBuildRequestMessages(projRef, meta)
+	a.aiChatBusy = true
+	a.aiChatGen++
+	gen := a.aiChatGen
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout+5*time.Second)
+		defer cancel()
+		raw, err := aiChatDefaultCompletion(ctx, cfg, msgs)
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			if gen != a.aiChatGen {
+				return
+			}
+			a.aiChatBusy = false
+			if a.proj != projRef {
+				a.redraw()
+				return
+			}
+			var res AIChatResult
+			if err != nil {
+				res = AIChatApplyCompletionError(a.proj, err, meta)
+			} else {
+				res = AIChatApplyCompletion(a.proj, raw, meta)
+			}
+			a.applyAIChatResult(res)
+			if res.NeedsAISettings {
+				a.aiSettingsOpen = true
+			}
+			a.redraw()
+		})
+	}()
+}
+
 func (a *App) aiChatSend(text string) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" || a.aiChatBusy || a.proj == nil {
 		return
 	}
 	a.aiInput = ""
-	res := AIChatSend(a.proj, text)
-	a.applyAIChatResult(res)
+	aiAppendMessage(a.proj, "user", text, "text", nil)
+	if res, handled := AIChatHandlePendingText(a.proj, text); handled {
+		a.applyAIChatResult(res)
+		a.redraw()
+		return
+	}
+	cfg := NormalizeAIConfig(a.aiCfg)
+	if strings.TrimSpace(cfg.APIKey) == "" {
+		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), a.aiChatMeta())
+		a.applyAIChatResult(res)
+		a.aiSettingsOpen = true
+		a.redraw()
+		return
+	}
+	a.aiChatStartLLM(cfg, a.aiChatMeta())
 }
 
 func (a *App) aiChatChoose(value string) {
-	res := AIChatChoose(a.proj, value)
-	a.applyAIChatResult(res)
+	value = strings.TrimSpace(value)
+	if value == "" || a.proj == nil {
+		return
+	}
+	label := aiChatLatestCardLabel(a.proj, value)
+	content := "点击：" + label
+	if value != label && !strings.HasPrefix(value, "__") {
+		content += "（" + value + "）"
+	}
+	aiAppendMessage(a.proj, "user", content, "choice", nil)
+	if res, handled := aiChatHandleSpecialChoice(a.proj, value); handled {
+		a.applyAIChatResult(res)
+		a.redraw()
+		return
+	}
+	if a.aiChatBusy {
+		a.toast("AI 正在思考，请稍候…")
+		a.redraw()
+		return
+	}
+	cfg := NormalizeAIConfig(a.aiCfg)
+	if strings.TrimSpace(cfg.APIKey) == "" {
+		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), a.aiChatMeta())
+		a.applyAIChatResult(res)
+		a.aiSettingsOpen = true
+		a.redraw()
+		return
+	}
+	a.aiChatStartLLM(cfg, a.aiChatMeta())
 }
 
 func (a *App) applyAIChatResult(res AIChatResult) {

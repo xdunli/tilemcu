@@ -110,9 +110,10 @@ var chipVendorAliases = map[string]string{
 	"stmicroelectronics":     "st 意法 意法半导体 stm32 stm8",
 	"gigadevice":             "gd 兆易 兆易创新",
 	"espressif systems":      "espressif 乐鑫 乐鑫科技 esp8266 esp32",
-	"espressif":              "乐鑫 乐鑫科技",
+	"espressif":              "乐鑫 乐鑫科技 esp8266 esp32",
 	"wch":                    "沁恒 沁恒微 南京沁恒 ch32",
-	"stc micro":              "stc 宏晶 宏晶科技",
+	"stc micro":              "stc 宏晶 宏晶科技 宏景 宏景科技",
+	"stc":                    "stc 宏晶 宏晶科技 宏景 宏景科技 8051",
 	"artery technology":      "雅特力 雅特力科技 at32",
 	"mindmotion":             "灵动 灵动微 灵动微电子 mm32",
 	"geehy":                  "极海 极海半导体 apm32",
@@ -124,6 +125,7 @@ var chipVendorAliases = map[string]string{
 	"chipsea":                "芯海 芯海科技 csu",
 	"sinowealth":             "中颖 中颖电子",
 	"puya semiconductor":     "普冉 普冉半导体 py32",
+	"puya":                   "普冉 普冉半导体 py32",
 	"hangshun chip":          "航顺 航顺芯片 hk32",
 	"nuvoton":                "新唐 新唐科技",
 	"renesas":                "瑞萨 瑞萨电子",
@@ -354,6 +356,40 @@ func normalizeChipID(name string) string {
 		}
 	}
 	return b.String()
+}
+
+var chipVendorCanonical = map[string]string{
+	"espressif":             "Espressif Systems",
+	"espressif systems":     "Espressif Systems",
+	"stc":                   "STC Micro",
+	"stc micro":             "STC Micro",
+	"stc microelectronics":  "STC Micro",
+	"宏晶科技":                  "STC Micro",
+	"宏景科技":                  "STC Micro",
+	"puya":                  "Puya Semiconductor",
+	"puya semiconductor":    "Puya Semiconductor",
+	"asr":                   "ASR Microelectronics",
+	"asr microelectronics":  "ASR Microelectronics",
+	"nordic":                "Nordic Semiconductor",
+	"nordic semiconductor":  "Nordic Semiconductor",
+	"realtek semiconductor": "Realtek",
+	"realtek":               "Realtek",
+	"bouffalo":              "Bouffalo Lab",
+	"bouffalo lab":          "Bouffalo Lab",
+}
+
+// canonicalChipVendor merges vendor aliases that came from curated chips and
+// the bulk catalog so the picker never shows duplicate groups such as "STC"
+// and "STC · 宏晶科技" or "Espressif" and "Espressif Systems".
+func canonicalChipVendor(vendor string) string {
+	key := strings.ToLower(strings.TrimSpace(vendor))
+	if key == "" {
+		return ""
+	}
+	if c, ok := chipVendorCanonical[key]; ok {
+		return c
+	}
+	return strings.TrimSpace(vendor)
 }
 
 func chipVendorAlias(vendor string) string {
@@ -735,9 +771,10 @@ func buildChipBriefs() {
 			family = "other"
 		}
 		clock := parseClockMHz(c.Note + " " + c.Core)
+		vendor := canonicalChipVendor(c.Vendor)
 		chipBriefs = append(chipBriefs, chipBrief{
 			Name:        c.Name,
-			Vendor:      c.Vendor,
+			Vendor:      vendor,
 			Core:        c.Core,
 			CoreGroup:   coreGroup,
 			Family:      family,
@@ -750,7 +787,7 @@ func buildChipBriefs() {
 			Popular:     c.Popular,
 			ModelLower:  strings.ToLower(c.Name),
 			IDLower:     normalizeChipID(c.Name),
-			SearchText:  buildChipSearchText(c.Name, c.Vendor, c.Core, coreGroup, family, c.Family),
+			SearchText:  buildChipSearchText(c.Name, vendor, c.Core, coreGroup, family, c.Family),
 			Order:       i,
 		})
 	}
@@ -763,7 +800,7 @@ func buildChipBriefs() {
 		}
 		chipBriefs = append(chipBriefs, chipBrief{
 			Name:        e.Name,
-			Vendor:      e.Vendor,
+			Vendor:      canonicalChipVendor(e.Vendor),
 			Core:        e.Core,
 			CoreGroup:   e.CoreGroup,
 			Family:      family,

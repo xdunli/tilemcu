@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -58,161 +59,6 @@ func TestDetect8051ChipNotSTM32(t *testing.T) {
 	fam, partial, exact := aiParseChipFromText("用STM32做OLED显示123")
 	if fam != "STM32" || partial != "" || exact != "" {
 		t.Fatalf("generic STM32 parsed as family=%q partial=%q exact=%q", fam, partial, exact)
-	}
-}
-
-func TestAIChat8051OLEDFlow(t *testing.T) {
-	p := NewDemoProject()
-	oldChip := p.Chip
-	AIChatSend(p, "用8051做OLED显示XXX")
-	if p.Chip != oldChip {
-		t.Fatalf("chip changed before confirmation: %s", p.Chip)
-	}
-	card := aiLastCard(p)
-	if card == nil || !aiCardHas(card, "STC89C52RC") {
-		t.Fatalf("expected 8051 chip choices, got %+v (msgs=%d)", card, len(p.AIChat))
-	}
-	if strings.Contains(strings.ToLower(card.Title), "stm32") {
-		t.Fatalf("8051 prompt showed STM32 chip card: %s", card.Title)
-	}
-	res := AIChatChoose(p, "STC89C52RC")
-	if p.AIChatFlow == nil || p.AIChatFlow.Stage != "interface" {
-		t.Fatalf("after chip selection stage=%v res=%+v card=%+v", p.AIChatFlow, res, aiLastCard(p))
-	}
-	AIChatChoose(p, "I2C")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "XXX") || !card.AllowInput {
-		t.Fatalf("expected content card with suggestion XXX, got %+v", card)
-	}
-	AIChatChoose(p, "XXX")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "16x16") || !aiCardHas(card, "8x8") {
-		t.Fatalf("expected font card, got %+v", card)
-	}
-	AIChatChoose(p, "16x16")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "1") {
-		t.Fatalf("expected line card, got %+v", card)
-	}
-	AIChatChoose(p, "1")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "__confirm__") || !aiCardHas(card, "__save__") {
-		t.Fatalf("expected confirm card with save/confirm, got %+v", card)
-	}
-	// Typing "确认" must NOT execute the high-risk operation.
-	beforeMsgs := len(p.AIChat)
-	res = AIChatSend(p, "确认")
-	if p.Chip != oldChip {
-		t.Fatalf("typed confirm executed high-risk operation without card click")
-	}
-	if len(p.AIChat) <= beforeMsgs || p.AIChatFlow == nil || p.AIChatFlow.Pending == nil {
-		t.Fatalf("typed confirm did not re-prompt; flow=%+v", p.AIChatFlow)
-	}
-	// Save option does not execute the operation either.
-	res = AIChatChoose(p, "__save__")
-	if p.Chip != oldChip || !res.RequestSave {
-		t.Fatalf("save option should request save and not generate: chip=%s res=%+v", p.Chip, res)
-	}
-	// Manual card click executes.
-	res = AIChatChoose(p, "__confirm__")
-	if !res.ProjectChanged || p.Chip != "STC89C52RC" {
-		t.Fatalf("confirm failed: chip=%s res=%+v", p.Chip, res)
-	}
-	main := p.Main()
-	var initB, showB *Block
-	for _, b := range main.Blocks {
-		switch b.Type {
-		case "oled.init":
-			initB = b
-		case "oled.show":
-			showB = b
-		}
-	}
-	if initB == nil || showB == nil {
-		t.Fatalf("generated project missing OLED blocks: %+v", main.Blocks)
-	}
-	if showB.Params["text"] != "XXX" || showB.Params["font"] != "16x16" || showB.Params["line"] != "1" {
-		t.Fatalf("unexpected OLED params: %+v", showB.Params)
-	}
-	if initB.Params["interface"] != "I2C" || !strings.Contains(initB.Params["bus"], "I2C") {
-		t.Fatalf("unexpected init params: %+v", initB.Params)
-	}
-	// No "time display" was invented.
-	gen := GenerateProject(p)
-	for _, f := range gen.Files {
-		if f.Path != "Core/Src/main.c" && f.Path != "Core/Src/blocks.c" {
-			continue
-		}
-		if strings.Contains(f.Content, "RTC") || strings.Contains(f.Content, "时间") || strings.Contains(f.Content, "oled_show_time") {
-			t.Fatalf("unexpected time/RTC display in generated file %s", f.Path)
-		}
-	}
-	if p.History == nil || len(p.History.Nodes) < 2 {
-		t.Fatalf("AI generation did not leave a history node: %+v", p.History)
-	}
-	last := p.History.Nodes[len(p.History.Nodes)-1]
-	if last.Kind != "ai" {
-		t.Fatalf("last history kind=%s want ai", last.Kind)
-	}
-
-	// Chat + flow + history survive project file round-trip.
-	p.AIChatFlow = &AIChatFlow{Stage: "line"}
-	raw, err := EncodeProjectFile(p)
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
-	got, err := DecodeProjectFile(raw)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if len(got.AIChat) != len(p.AIChat) {
-		t.Fatalf("chat not persisted: %d vs %d", len(got.AIChat), len(p.AIChat))
-	}
-	if got.AIChatFlow == nil || got.AIChatFlow.Stage != "line" {
-		t.Fatalf("flow state not persisted: %+v", got.AIChatFlow)
-	}
-	if got.History == nil || len(got.History.Nodes) < 2 || got.History.Current == "" {
-		t.Fatalf("history not persisted: %+v", got.History)
-	}
-}
-
-func TestAIChatSTM32ClarifiesAndUsesRequestedContent(t *testing.T) {
-	p := NewProject("old", "STM32F103C8T6")
-	AIChatSend(p, "用STM32显示XXX")
-	card := aiLastCard(p)
-	if card == nil || !aiCardHas(card, "F103C") {
-		t.Fatalf("expected STM32 series choices, got %+v", card)
-	}
-	if p.AIChatFlow == nil || p.AIChatFlow.Stage != "chip_family" {
-		t.Fatalf("expected chip_family stage, got %+v", p.AIChatFlow)
-	}
-	AIChatChoose(p, "F103C")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "STM32F103C8T6") || !aiCardHas(card, "STM32F103C6T6") {
-		t.Fatalf("expected full part choices C8T6/C6T6, got %+v", card)
-	}
-	AIChatChoose(p, "STM32F103C6T6")
-	card = aiLastCard(p)
-	if card == nil || !aiCardHas(card, "OLED") || !aiCardHas(card, "UART") || !aiCardHas(card, "LCD") {
-		t.Fatalf("expected peripheral choices after chip, got %+v", card)
-	}
-	AIChatChoose(p, "OLED")
-	AIChatChoose(p, "I2C")
-	AIChatChoose(p, "XXX")
-	AIChatChoose(p, "8x8")
-	AIChatChoose(p, "2")
-	AIChatChoose(p, "__confirm__")
-	if p.Chip != "STM32F103C6T6" {
-		t.Fatalf("chip=%s want STM32F103C6T6", p.Chip)
-	}
-	show := p.Main().Blocks[len(p.Main().Blocks)-1]
-	for _, b := range p.Main().Blocks {
-		if b.Type == "oled.show" {
-			show = b
-		}
-	}
-	if show.Params["text"] != "XXX" || show.Params["font"] != "8x8" || show.Params["line"] != "2" {
-		t.Fatalf("show params=%+v", show.Params)
 	}
 }
 
@@ -311,7 +157,8 @@ func TestGeneratedOLEDProjectCompiles(t *testing.T) {
 	showB.Params["font"] = "16x16"
 	showB.Params["line"] = "2"
 	p.AddEdge(main, initB.ID, "out", showB.ID, "in")
-	AIChatSend(p, "我要轮播，创建数组{123,456,789}，显示123，延时5秒，显示789，延时5秒，显示456")
+	r := CreateLoopDisplayNumbersRoutine(p, []string{"123", "456", "789"}, 5000, "16x16", "1")
+	AttachRoutineAfterOLED(p, r.ID)
 	gen := GenerateProject(p)
 	dir := t.TempDir()
 	for _, f := range gen.Files {
@@ -357,7 +204,17 @@ func TestAIChatCarouselSubroutineAndAutoWiring(t *testing.T) {
 	p.AddEdge(main, initB.ID, "out", showB.ID, "in")
 
 	msg := "我要轮播，创建数组{123,456,789}，显示123，延时5秒，显示789，延时5秒，显示456"
-	res := AIChatSend(p, msg)
+	llmReply := aiJSON(map[string]any{
+		"reply": "已创建子程序 loop_display_numbers 并自动接在 OLED 显示之后：数组 nums = {123, 456, 789}，显示顺序为 123 → 789 → 456 循环轮播。",
+		"actions": []map[string]any{{
+			"type": "create_loop_display", "values": []string{"123", "456", "789"},
+			"delayMs": 5000, "font": "16x16", "line": "1",
+			"routineName": "loop_display_numbers", "attachAfterOled": true,
+		}},
+	})
+	res := AIChatSendWithLLM(context.Background(), p, msg, testAICfg(), AIChatMeta{}, func(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
+		return llmReply, nil
+	})
 	if !res.ProjectChanged || res.RoutineID != "loop_display_numbers" {
 		t.Fatalf("carousel result=%+v", res)
 	}
@@ -512,12 +369,52 @@ func TestAIChatModifyDeleteAndSwitchConfirm(t *testing.T) {
 	showB.Params["line"] = "1"
 	p.AddEdge(main, initB.ID, "out", showB.ID, "in")
 
+	script := &scriptedCompletion{script: func(call int, messages []map[string]string) string {
+		last := lastChatUser(messages)
+		switch {
+		case strings.Contains(last, "修改显示内容"):
+			return aiJSON(map[string]any{
+				"reply":   "已把显示内容修改为 456。",
+				"actions": []map[string]any{{"type": "update_block", "blockId": showB.ID, "params": map[string]any{"text": "456"}}},
+			})
+		case strings.Contains(last, "字库改为"):
+			return aiJSON(map[string]any{
+				"reply":   "已把字库修改为 8x8。",
+				"actions": []map[string]any{{"type": "update_block", "blockId": showB.ID, "params": map[string]any{"font": "8x8"}}},
+			})
+		case strings.Contains(last, "删除"):
+			return aiJSON(map[string]any{
+				"reply": "将删除 OLED 显示块，请点击确认卡片后执行。",
+				"proposal": map[string]any{
+					"title":        "删除 OLED 显示块",
+					"summary":      "删除主程序里的 OLED 显示块",
+					"confirmLabel": "确认删除",
+					"actions":      []map[string]any{{"type": "delete_blocks", "routineId": "main", "blockIds": []string{showB.ID}}},
+				},
+			})
+		case strings.Contains(last, "切换芯片"):
+			return aiJSON(map[string]any{
+				"reply": "将把芯片切换为 ESP8266EX，请点击确认卡片后执行。",
+				"proposal": map[string]any{
+					"title":        "切换芯片",
+					"summary":      "STM32F103C8T6 → ESP8266EX",
+					"confirmLabel": "确认切换",
+					"actions":      []map[string]any{{"type": "switch_chip", "chip": "ESP8266EX"}},
+				},
+			})
+		}
+		return `{"reply":"ok"}`
+	}}
+	run := func(text string) AIChatResult {
+		return AIChatSendWithLLM(context.Background(), p, text, testAICfg(), AIChatMeta{}, script.fn)
+	}
+
 	// Modify content without changing font when asked.
-	AIChatSend(p, "修改显示内容改为 456")
+	run("修改显示内容改为 456")
 	if showB.Params["text"] != "456" {
 		t.Fatalf("content modify failed: %+v", showB.Params)
 	}
-	AIChatSend(p, "字库改为8x8")
+	run("字库改为8x8")
 	if showB.Params["font"] != "8x8" {
 		t.Fatalf("font modify failed: %+v", showB.Params)
 	}
@@ -527,14 +424,14 @@ func TestAIChatModifyDeleteAndSwitchConfirm(t *testing.T) {
 
 	// Delete requires manual confirm click.
 	before := len(main.Blocks)
-	AIChatSend(p, "删除 OLED 显示块")
+	run("删除 OLED 显示块")
 	if len(main.Blocks) != before {
 		t.Fatalf("delete executed without confirmation")
 	}
-	if p.AIChatFlow == nil || p.AIChatFlow.Pending == nil || p.AIChatFlow.Pending.Kind != "delete_blocks" {
+	if p.AIChatFlow == nil || p.AIChatFlow.Pending == nil || p.AIChatFlow.Pending.Kind != "llm_actions" {
 		t.Fatalf("expected delete pending op, got %+v", p.AIChatFlow)
 	}
-	AIChatChoose(p, "__confirm__")
+	AIChatChooseWithLLM(context.Background(), p, "__confirm__", testAICfg(), AIChatMeta{}, script.fn)
 	if len(main.Blocks) != before-1 {
 		t.Fatalf("delete after confirm blocks=%d want %d", len(main.Blocks), before-1)
 	}
@@ -555,15 +452,15 @@ func TestAIChatModifyDeleteAndSwitchConfirm(t *testing.T) {
 		t.Fatalf("history rollback did not restore deleted block")
 	}
 
-	// Switch chip requires confirmation and parses ESP8266.
-	AIChatSend(p, "切换芯片为 ESP8266")
+	// Switch chip requires confirmation and uses ESP8266EX.
+	run("切换芯片为 ESP8266")
 	if p.Chip != "STM32F103C8T6" {
 		t.Fatalf("switch executed without confirmation")
 	}
-	if p.AIChatFlow == nil || p.AIChatFlow.Pending == nil || p.AIChatFlow.Pending.Kind != "switch_chip" {
+	if p.AIChatFlow == nil || p.AIChatFlow.Pending == nil || p.AIChatFlow.Pending.Kind != "llm_actions" {
 		t.Fatalf("expected switch pending op, got %+v", p.AIChatFlow)
 	}
-	AIChatChoose(p, "__confirm__")
+	AIChatChooseWithLLM(context.Background(), p, "__confirm__", testAICfg(), AIChatMeta{}, script.fn)
 	if p.Chip != "ESP8266EX" {
 		t.Fatalf("chip=%s want ESP8266EX", p.Chip)
 	}

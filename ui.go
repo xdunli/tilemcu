@@ -109,6 +109,7 @@ func (a *App) view(c *ui.Context) {
 	a.unsavedDialog(c, p)
 	a.chipPickerDialog(c, p)
 	a.renameDialog(c, p)
+	a.aiSettingsDialog(c, p)
 }
 
 // ---- Header ----
@@ -209,6 +210,10 @@ func (a *App) header(c *ui.Context, p palette) {
 		impFile := iconButton(c, "file-upload-line", "导入", "文件级导入：选择单个 .c/.h 文件，解析为可视化块与原生 C 代码块")
 		if impFile.Clicked() && !a.dialogBusy {
 			a.startImportFile()
+		}
+		aiSetBtn := iconButton(c, "robot-2-line", "AI 设置", "AI API 设置：接口地址 / 模型 / API Key（对话式 AI 助手使用真实大模型；设置保存在本机）")
+		if aiSetBtn.Clicked() {
+			a.openAISettingsDialog()
 		}
 		settingsBtn := iconOnlyButton(c, "settings-3-line", "工程设置：芯片、目标平台、工具链、优化等级、宏、头文件路径、链接脚本与启动文件")
 		if settingsBtn.Clicked() {
@@ -1063,7 +1068,7 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 					case 1:
 						m.Separator()
 						if menuItem(m, "clipboard-line", "复制当前生成文件内容").Chosen() {
-							gen := GenerateProject(a.proj)
+							gen := GenerateProjectForTarget(a.proj)
 							for _, f := range gen.Files {
 								if f.Path == a.genFile {
 									a.copyTextValue("生成文件内容", f.Content)
@@ -1262,7 +1267,7 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 }
 
 func (a *App) codeTab(c *ui.Context, p palette) {
-	gen := GenerateProject(a.proj)
+	gen := GenerateProjectForTarget(a.proj)
 	byPath := map[string]string{}
 	order := []string{}
 	for _, f := range gen.Files {

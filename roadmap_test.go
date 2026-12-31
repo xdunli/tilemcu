@@ -277,6 +277,9 @@ set(CMAKE_EXE_LINKER_FLAGS "-T${CMAKE_CURRENT_SOURCE_DIR}/linker.ld")
 }
 
 func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
+	if !hasLocalSDKPack("stm32f1-hal") {
+		t.Skip("local stm32f1-hal SDK pack is not installed")
+	}
 	dir := t.TempDir()
 	p := NewDemoProject()
 	p.Settings.TargetPlatform = "keil"
@@ -287,12 +290,12 @@ func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
 	if res.Target != "keil" {
 		t.Fatalf("target=%q", res.Target)
 	}
-	for _, want := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Linker/generated_flash.sct", "Core/Startup/startup_armasm.s", ".tilemcu-export.json"} {
+	for _, want := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Linker/generated_flash.sct", "Core/Startup/arm/startup_stm32f103xb.s", "Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal.h", ".tilemcu-export.json"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
 			t.Fatalf("keil export missing %s: %v", want, err)
 		}
 	}
-	for _, unwanted := range []string{"CMakeLists.txt", "Makefile", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+	for _, unwanted := range []string{"CMakeLists.txt", "Makefile", "Core/Startup/gcc/startup_stm32f103xb.s", "Core/Linker/generated_flash.ld"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(unwanted))); !os.IsNotExist(err) {
 			t.Fatalf("keil export should not write %s", unwanted)
 		}
@@ -312,12 +315,12 @@ func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
 	if res.Target != "cmake" {
 		t.Fatalf("target=%q", res.Target)
 	}
-	for _, want := range []string{"CMakeLists.txt", "cmake/arm-none-eabi-gcc.cmake", "Core/Startup/startup_gnu.s", "Core/Linker/generated_flash.ld"} {
+	for _, want := range []string{"CMakeLists.txt", "cmake/arm-none-eabi-gcc.cmake", "Core/Startup/gcc/startup_stm32f103xb.s", "Core/Linker/STM32F103XB_FLASH.ld"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
 			t.Fatalf("cmake export missing %s: %v", want, err)
 		}
 	}
-	for _, stale := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Startup/startup_armasm.s", "Core/Linker/generated_flash.sct", "Makefile"} {
+	for _, stale := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Startup/arm/startup_stm32f103xb.s", "Core/Linker/generated_flash.sct", "Makefile"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(stale))); !os.IsNotExist(err) {
 			t.Fatalf("stale file should be cleaned after target switch: %s", stale)
 		}
@@ -540,6 +543,9 @@ func TestFormatAIRequestErrorTimeout(t *testing.T) {
 }
 
 func TestArmCompilersIfAvailable(t *testing.T) {
+	if !hasLocalSDKPack("stm32f1-hal") {
+		t.Skip("local stm32f1-hal SDK pack is not installed")
+	}
 	demo := NewDemoProject()
 	for _, key := range []string{"armclang", "arm-none-eabi-gcc"} {
 		if findCompiler(key) == nil {

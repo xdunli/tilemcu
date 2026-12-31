@@ -46,6 +46,9 @@ func init() {
 const appTitle = "TileMCU · 测试用例上手指南（原生版）"
 
 func main() {
+	if code := runHeadless(os.Args[1:]); code >= 0 {
+		os.Exit(code)
+	}
 	app := newApp()
 	var queued []string
 	for _, arg := range os.Args[1:] {

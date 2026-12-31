@@ -269,7 +269,7 @@ func ExportProject(p *Project, dest string) (*ExportResult, error) {
 		return nil, exportErrNoTarget()
 	}
 	work.Settings.TargetPlatform = target
-	gen := GenerateProject(work)
+	gen := GenerateProjectForTarget(work)
 	imported := projectedImported(work)
 	prefix := ""
 	if imported {

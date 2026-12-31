@@ -26,13 +26,19 @@ type BlockSpan struct {
 
 // GeneratedProject is the complete set of files produced from a Project.
 type GeneratedProject struct {
-	Files     []GeneratedFile
-	Warnings  []string
-	Routines  int
-	Blocks    int
-	Variables []string
-	UsedMods  []string
-	Spans     []BlockSpan
+	Files        []GeneratedFile
+	Warnings     []string
+	Routines     int
+	Blocks       int
+	Variables    []string
+	UsedMods     []string
+	Spans        []BlockSpan
+	RealSDK      bool
+	SDKID        string
+	SDKName      string
+	DeviceMacro  string
+	FamilyDefine string
+	HALHeader    string
 }
 
 type funcDef struct {

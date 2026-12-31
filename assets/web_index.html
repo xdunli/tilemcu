@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TileMCU · 浏览器版</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <style>
+      :root { color-scheme: light dark; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f4f7fb; }
+      @media (prefers-color-scheme: dark) { html, body { background: #0b1118; } }
+      #boot {
+        position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px; color: #64748b;
+        font: 14px system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        background: inherit; transition: opacity .25s ease;
+      }
+      #boot.hide { opacity: 0; pointer-events: none; }
+      .spinner { width: 28px; height: 28px; animation: spin 1s steps(12) infinite; }
+      .spinner line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      #error {
+        display: none; max-width: 82vw; max-height: 70vh; overflow: auto; padding: 18px 20px;
+        border-radius: 10px; background: rgb(24 24 27 / .92); color: #fca5a5; white-space: pre-wrap;
+        font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; text-align: left;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot">
+      <svg class="spinner" viewBox="0 0 24 24" role="progressbar" aria-label="正在加载 TileMCU">
+        <g transform="translate(12 12)">
+          <line y1="-5.5" y2="-10" opacity=".92" transform="rotate(0)" />
+          <line y1="-5.5" y2="-10" opacity=".84" transform="rotate(-30)" />
+          <line y1="-5.5" y2="-10" opacity=".76" transform="rotate(-60)" />
+          <line y1="-5.5" y2="-10" opacity=".68" transform="rotate(-90)" />
+          <line y1="-5.5" y2="-10" opacity=".60" transform="rotate(-120)" />
+          <line y1="-5.5" y2="-10" opacity=".52" transform="rotate(-150)" />
+          <line y1="-5.5" y2="-10" opacity=".44" transform="rotate(-180)" />
+          <line y1="-5.5" y2="-10" opacity=".36" transform="rotate(-210)" />
+          <line y1="-5.5" y2="-10" opacity=".28" transform="rotate(-240)" />
+          <line y1="-5.5" y2="-10" opacity=".22" transform="rotate(-270)" />
+          <line y1="-5.5" y2="-10" opacity=".16" transform="rotate(-300)" />
+          <line y1="-5.5" y2="-10" opacity=".10" transform="rotate(-330)" />
+        </g>
+      </svg>
+      <div>正在加载 TileMCU 浏览器版…</div>
+      <div style="font-size:12px;opacity:.75">首次加载需要下载约 30 MB WebAssembly，请稍候</div>
+      <pre id="error"></pre>
+    </div>
+    <script src="wasm_exec.js"></script>
+    <script>
+      const boot = document.getElementById('boot');
+      const errBox = document.getElementById('error');
+      function showError(message) {
+        boot.classList.remove('hide');
+        errBox.style.display = 'block';
+        errBox.textContent = String(message || '未知错误');
+      }
+      window.addEventListener('error', (e) => showError((e && (e.message || e.error)) || '脚本错误'));
+      window.addEventListener('unhandledrejection', (e) => showError((e && e.reason) || '未处理的 Promise 异常'));
+      const go = new Go();
+      const wasmURL = 'tilemcu.wasm';
+      WebAssembly.instantiateStreaming(fetch(wasmURL), go.importObject)
+        .catch(async (err) => {
+          // Some static servers send the wrong MIME type; fall back to arrayBuffer.
+          if (String(err).includes('Incorrect response MIME type') || String(err).includes('incorrect')) {
+            const buf = await (await fetch(wasmURL)).arrayBuffer();
+            return WebAssembly.instantiate(buf, go.importObject);
+          }
+          throw err;
+        })
+        .then((result) => {
+          const instance = result.instance || result;
+          go.run(instance);
+          const started = Date.now();
+          const timer = setInterval(() => {
+            if (document.querySelector('.mygo-window canvas')) {
+              boot.classList.add('hide');
+              setTimeout(() => boot.remove(), 320);
+              clearInterval(timer);
+            } else if (Date.now() - started > 20000 && !errBox.textContent) {
+              showError('TileMCU 启动超时：请打开浏览器控制台查看 WebGL/WebAssembly 错误，并确认浏览器支持 WebGL 2。');
+              clearInterval(timer);
+            }
+          }, 120);
+        })
+        .catch((e) => showError('TileMCU 加载失败：' + (e && (e.stack || e.message) || e)));
+    </script>
+  </body>
+</html>
