@@ -1111,9 +1111,3 @@ func chipPickDefault(name string) string {
 	}
 	return ""
 }
-
-// filterChipPickerUncached exposes the direct scan path for benchmarks and
-// callers that do not want cached results.
-func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items []chipBrief, total, pages, actualPage int) {
-	return filterChipPicker(query, kind, id, page, pageSize)
-}

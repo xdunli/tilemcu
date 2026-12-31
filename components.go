@@ -16,7 +16,6 @@ type ComponentSpec struct {
 	Interface     string
 	Models        string // complete model / alias list, ' / ' or '、' separated
 	Summary       string
-	MountNote     string // optional direct-solder assembly note (芯片上板)
 	DefaultBus    string
 	DefaultPin    string
 	DefaultAddr   string

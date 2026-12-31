@@ -1,5 +1,7 @@
 # TileMCU 使用指南
 
+[简体中文](README.md) | [English](README_EN.md)
+
 TileMCU 是一款面向嵌入式开发的图形化编程与工程管理工具。它可以把 STM32 / Keil / C 工程解析成可拖动、可连线的积木画布，也支持从零新建工程、AI 辅助生成与修改代码、编译检查、固件烧录和串口调试，并导出完整可编译的 Keil / CMake / Makefile 工程。
 
 > #嘉立创EDA AI生态热身赛
