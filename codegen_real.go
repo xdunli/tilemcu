@@ -96,12 +96,9 @@ func fixRealMainSource(src, halHeader string) string {
 			src = strings.Join(lines, "\n")
 		}
 	}
-	// Bare-metal firmware must never return from main: keep the core alive.
-	if strings.Contains(src, "while (1) { }") == false {
-		if idx := strings.LastIndex(src, "return 0;"); idx >= 0 {
-			src = src[:idx] + "while (1) { }\n    " + src[idx:]
-		}
-	}
+	// The main routine's own loop blocks (e.g. while (1) { OLED_Show...; })
+	// already keep the firmware alive. Do not append an extra empty while(1)
+	// before return 0; that duplicated loop is dead code and confused users.
 	return src
 }
 

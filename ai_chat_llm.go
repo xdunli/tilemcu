@@ -266,6 +266,11 @@ func aiParseActionList(v any) []aiChatAction {
 func aiParseChatResponse(raw string) (*aiChatParsedResponse, error) {
 	obj, err := decodeJSONObject(raw)
 	if err != nil {
+		// Recover models that emit raw tool-call markup (<tool_call> /
+		// function_call / <param_key>) instead of the requested JSON object.
+		if rec := aiRecoverToolCallResponse(raw); rec != nil {
+			return rec, nil
+		}
 		// Not JSON: keep it as a plain assistant reply instead of failing the
 		// whole turn. This covers reasoning models that emit prose after the
 		// JSON or simple conversational answers.
@@ -280,6 +285,19 @@ func aiParseChatResponse(raw string) (*aiChatParsedResponse, error) {
 	if resp.Card == nil {
 		if c, ok := obj["question_card"].(map[string]any); ok {
 			resp.Card = aiParseCardMap(c)
+		}
+	}
+	// Tolerate a bare card object (missing the outer {"card": ...} wrapper).
+	if resp.Card == nil {
+		if _, hasTitle := obj["title"]; hasTitle || obj["options"] != nil && obj["prompt"] != nil {
+			resp.Card = aiParseCardMap(obj)
+		}
+	}
+	// decodeJSONObject may successfully decode a standard tool-call object
+	// like {"name":"card","arguments":{...}}; unwrap/recover it.
+	if resp.Card == nil && len(resp.Actions) == 0 && resp.Proposal == nil && aiLooksLikeToolCallText(raw) {
+		if rec := aiRecoverToolCallResponse(raw); rec != nil {
+			return rec, nil
 		}
 	}
 	if propRaw, ok := obj["proposal"].(map[string]any); ok {
@@ -524,6 +542,7 @@ func aiChatSystemPrompt(p *Project, meta AIChatMeta, candidateText string) strin
 6. 高危确认卡片由界面渲染；你只需要返回 proposal.title / summary / confirmLabel / actions。当前工程有未保存修改时，在 reply 和 summary 里提醒用户先保存。
 
 # 返回格式（严格只返回一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释）
+重要：card 不是工具，不要输出 <tool_call>、function_call、<param_key>、<param_value> 或任何 XML/伪代码；必须直接输出合法 JSON 对象，所有 key 和字符串使用英文双引号，禁止使用中文引号、单引号或圆括号代替花括号。
 {
   "reply": "给用户看的中文回复；可以说明你的理解、下一步或已执行的动作",
   "card": {"title":"", "prompt":"", "options":[{"label":"","value":"","description":""}], "allowInput":false, "placeholder":""},
@@ -531,6 +550,8 @@ func aiChatSystemPrompt(p *Project, meta AIChatMeta, candidateText string) strin
   "proposal": {"title":"高危操作确认", "summary":"", "confirmLabel":"确认执行", "actions":[ {"type":"...", ...} ]}
 }
 card / actions / proposal 均可省略；普通聊天只需返回 {"reply":"..."}。
+正确示例（需要弹出选择卡片时必须像这样返回，而不是工具调用标记）：
+{"reply":"你选择了 ESP8266EX。接下来确认外设和接口：","card":{"title":"外设与接口选择","prompt":"请选择显示屏外设和接口类型","options":[{"label":"OLED(I2C)","value":"OLED:I2C","description":"SSD1306 OLED 屏幕，I2C 接口"},{"label":"OLED(SPI)","value":"OLED:SPI","description":"SSD1306 OLED 屏幕，SPI 接口"}],"allowInput":true,"placeholder":"或输入其他外设/接口组合"}}
 
 # 动作 schema
 - replace_project: {"type":"replace_project","name":"项目名","description":"说明","chip":"完整芯片型号","blocks":[{"type":"积木类型","label":"中文标签","params":{"键":"值"}}],"edges":[[fromIndex,toIndex,"out","in"]]}
@@ -1623,6 +1644,7 @@ func AIChatSendWithLLM(ctx context.Context, p *Project, text string, cfg AIConfi
 	if err != nil {
 		return AIChatApplyCompletionError(p, err, meta)
 	}
+	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, complete)
 	return AIChatApplyCompletion(p, raw, meta)
 }
 
@@ -1655,6 +1677,7 @@ func AIChatChooseWithLLM(ctx context.Context, p *Project, value string, cfg AICo
 	if err != nil {
 		return AIChatApplyCompletionError(p, err, meta)
 	}
+	raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, complete)
 	return AIChatApplyCompletion(p, raw, meta)
 }
 

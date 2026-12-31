@@ -1405,7 +1405,11 @@ func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
 		return
 	}
 	if a.win == nil {
-		raw, err := aiChatDefaultCompletion(context.Background(), cfg, AIChatBuildRequestMessages(a.proj, meta))
+		msgs := AIChatBuildRequestMessages(a.proj, meta)
+		raw, err := aiChatDefaultCompletion(context.Background(), cfg, msgs)
+		if err == nil {
+			raw = aiChatCompletionWithRepair(context.Background(), cfg, msgs, raw, aiChatDefaultCompletion)
+		}
 		var res AIChatResult
 		if err != nil {
 			res = AIChatApplyCompletionError(a.proj, err, meta)
@@ -1425,6 +1429,12 @@ func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
 		ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout+5*time.Second)
 		defer cancel()
 		raw, err := aiChatDefaultCompletion(ctx, cfg, msgs)
+		if err == nil {
+			// If the model emitted broken tool-call markup or invalid JSON
+			// that could not be recovered locally, ask it once to resend a
+			// clean JSON object before touching the project.
+			raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, aiChatDefaultCompletion)
+		}
 		if a.win == nil {
 			return
 		}
