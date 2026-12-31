@@ -36,6 +36,11 @@ if (-not $SkipWeb) {
     if (-not (Test-Path $loader)) { throw "找不到 Go 的 wasm_exec.js（GOROOT=$goroot）" }
     Copy-Item -Force $loader (Join-Path $webDir "wasm_exec.js")
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\web_index.html") (Join-Path $webDir "index.html")
+    $indexPath = Join-Path $webDir "index.html"
+    $wasmBytes = (Get-Item (Join-Path $webDir "tilemcu.wasm")).Length
+    $indexHtml = [System.IO.File]::ReadAllText($indexPath)
+    $indexHtml = $indexHtml.Replace("__TILEMCU_WASM_BYTES__", [string]$wasmBytes)
+    [System.IO.File]::WriteAllText($indexPath, $indexHtml, [System.Text.UTF8Encoding]::new($false))
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\icon.svg") (Join-Path $webDir "icon.svg")
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\icon.png") (Join-Path $webDir "icon.png")
     Write-Host "浏览器版已生成：$webDir"

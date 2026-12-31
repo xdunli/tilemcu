@@ -767,6 +767,9 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 							ui.Text(c, s.body).FontSize(11.3).TextColor(p.Text2).Wrap()
 						})
 					}
+					ui.Column(c).FillWidth().Gap(6).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+						ui.Text(c, "已有工程里已经使用的其他品牌模组仍可正常打开、校验和生成代码，不会被改动。").FontSize(10.5).TextColor(p.Text3).Wrap()
+					})
 				})
 			})
 			dialogFooterRow(c, p, func() {
