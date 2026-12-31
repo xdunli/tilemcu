@@ -400,7 +400,7 @@ func aiChatBlockCatalogForPrompt() string {
 		}
 		b.WriteString(d.Type + " | " + d.Name + " | " + d.Category)
 		if d.Description != "" {
-			b.WriteString(" | " + truncateText(d.Description, 90))
+			b.WriteString(" | " + truncateText(blockDescription(d), 90))
 		}
 		b.WriteString(" | params:")
 		if len(d.Params) == 0 {
@@ -509,8 +509,8 @@ func aiChatSystemPrompt(p *Project, meta AIChatMeta, candidateText string) strin
 	if meta.ProjectDirty {
 		dirtyNote = "⚠ 当前工程有未保存修改。涉及重建工程、切换芯片、删除块等高危操作前，必须在回复和确认摘要里明确提醒用户先保存工程。"
 	}
-	modules := strings.Join(AllModuleNames(), ", ")
-	system := fmt.Sprintf(`你是 TileMCU 原生嵌入式可视化开发软件的对话式 AI 工程助手（Agent）。你要用自然语言理解用户目标，自主规划并调用动作修改当前工程；不要依赖固定关键词规则，也不要编造不存在的芯片型号或积木类型。
+	modules := strings.Join(ModuleNamesForCategory(""), ", ")
+	system := fmt.Sprintf(`你是 TileMCU 图形化 MCU 开发软件的对话式 AI 工程助手（Agent）。你要用自然语言理解用户目标，自主规划并调用动作修改当前工程；不要依赖固定关键词规则，也不要编造不存在的芯片型号或积木类型。
 
 # 当前状态
 - 当前工程芯片：%s
@@ -521,7 +521,7 @@ func aiChatSystemPrompt(p *Project, meta AIChatMeta, candidateText string) strin
 - %s
 - 可用无线模组名称：%s
 - OLED 字库支持 16x16 / 8x16 / 8x8，中英文点阵由生成器自动生成并导入。
-- 若目标芯片属于 STM32F1/F4，导出工程会附带真实厂商 HAL/CMSIS SDK 插件并生成 Keil/CMake/Makefile 可编译工程；其他芯片会回退到可移植骨架并给出提示。
+- 导出工程会按目标芯片附带对应的厂商 SDK / CMSIS 设备支持与启动文件，并生成 Keil/CMake/Makefile 可编译工程。
 
 # 对话与交互规则
 1. 直接理解用户的自然语言，不要要求用户必须使用特定格式。一次只问一个最关键的问题，用 card 提供 2-8 个可点击选项；需要用户自由输入时设置 allowInput=true。

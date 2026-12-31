@@ -91,6 +91,28 @@ type App struct {
 	symCache *SymbolTable
 	symDirty bool
 
+	// Per-edit UI caches (invalidated whenever the project changes).
+	projectRev       uint64
+	genCacheProj     *Project
+	genCacheRev      uint64
+	genCache         *GeneratedProject
+	issueCacheProj   *Project
+	issueCacheRev    uint64
+	issueCache       []Issue
+	pinUseCacheProj  *Project
+	pinUseCacheRev   uint64
+	pinUseCache      []PinUse
+	sourceCacheProj  *Project
+	sourceCacheRev   uint64
+	sourceCachePaths []string
+	genFilter        string
+
+	// Palette search index + last result cache.
+	paletteIndex       *paletteStaticIndex
+	paletteSearchKey   string
+	paletteSearchCache *paletteSearchData
+
+
 	settingsOpen      bool
 	settingsChip      string
 	settingsDraft     ProjectSettings
@@ -211,6 +233,7 @@ type App struct {
 	aiInput        string
 	aiCfg          AIConfig
 	aiDraft        AIConfig
+	aiSource       string
 	aiGenerating   bool
 	aiError        string
 	aiSummary      string
@@ -310,7 +333,8 @@ func newApp() *App {
 		serialEOL:       "\\r\\n (CRLF)",
 		recentProjects:  LoadRecentProjects(),
 	}
-	a.aiDraft = a.aiCfg
+	a.reloadAIConfig()
+	a.aiDraft = userAIConfigDraft()
 	a.selectedBlockIDs = map[string]bool{}
 	a.symDirty = true
 	a.syncEditors()
@@ -489,12 +513,14 @@ func (a *App) pushUndoWithHistory(label string) {
 // pushUndoRaw only updates the local undo stack, for callers that already
 // recorded their own AI/system history node after the mutation.
 func (a *App) pushUndoRaw() {
+	a.invalidateProjectCaches()
 	a.recordUndo(a.currentEntry())
 	a.projectDirty = true
 	a.scheduleAutoSave()
 }
 
 func (a *App) restoreEntry(e undoEntry) {
+	a.invalidateProjectCaches()
 	oldHistory, oldChat, oldFlow := a.proj.History, a.proj.AIChat, a.proj.AIChatFlow
 	p, err := projectFromJSON(e.data)
 	if err != nil {
@@ -562,6 +588,7 @@ func (a *App) redoAction() {
 }
 
 func (a *App) markEdit() {
+	a.invalidateProjectCaches()
 	a.symDirty = true
 	a.projectDirty = true
 	if !a.editSessionActive {
@@ -1260,13 +1287,7 @@ func (a *App) optionList(pd ParamDef, chip *ChipSpec) []string {
 		return out
 	}
 	if pd.Kind == "module" {
-		if pd.ModuleCat == "uwb" {
-			return ModuleNamesForCategory("uwb")
-		}
-		if pd.ModuleCat != "" && pd.ModuleCat != "all" {
-			return ModuleNamesForCategory(pd.ModuleCat)
-		}
-		return AllModuleNames()
+		return ModuleNamesForCategory(pd.ModuleCat)
 	}
 	if pd.Kind == "component" {
 		return ComponentOptions()
@@ -1446,8 +1467,14 @@ func (a *App) startExport() {
 	a.openExportDialog()
 }
 
+func (a *App) reloadAIConfig() {
+	cfg, source := LoadAIConfigWithSource()
+	a.aiCfg = cfg
+	a.aiSource = source
+}
+
 func (a *App) openAIModal() {
-	a.aiDraft = a.aiCfg
+	a.aiDraft = userAIConfigDraft()
 	a.aiError = ""
 	a.aiSummary = ""
 	a.aiOpen = true
@@ -1456,7 +1483,7 @@ func (a *App) openAIModal() {
 // ---- Conversational AI actions ----
 
 func (a *App) openAISettingsDialog() {
-	a.aiDraft = a.aiCfg
+	a.aiDraft = userAIConfigDraft()
 	a.aiError = ""
 	a.aiSettingsOpen = true
 	a.redraw()
@@ -1686,7 +1713,22 @@ func (a *App) historyForward() {
 }
 
 func (a *App) saveAISettings() {
-	cfg := NormalizeAIConfig(a.aiDraft)
+	ep := strings.TrimSpace(a.aiDraft.Endpoint)
+	model := strings.TrimSpace(a.aiDraft.Model)
+	key := strings.TrimSpace(a.aiDraft.APIKey)
+	if ep == "" && model == "" && key == "" {
+		if err := ClearUserAIConfig(); err != nil {
+			a.aiError = "清除自定义 AI 设置失败：" + err.Error()
+			return
+		}
+		a.reloadAIConfig()
+		a.aiDraft = AIConfig{}
+		a.aiError = ""
+		a.status = "已清除自定义 AI 配置，恢复使用内置 AI 服务"
+		a.toast("已恢复内置默认 AI 配置")
+		return
+	}
+	cfg := NormalizeAIConfig(AIConfig{Endpoint: ep, Model: model, APIKey: key})
 	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
 		a.aiError = err.Error()
 		return
@@ -1695,11 +1737,16 @@ func (a *App) saveAISettings() {
 		a.aiError = "保存 AI 设置失败：" + err.Error()
 		return
 	}
-	a.aiCfg = cfg
-	a.aiDraft = cfg
+	a.reloadAIConfig()
+	a.aiDraft = userAIConfigDraft()
 	a.aiError = ""
-	a.status = "AI 设置已保存（接口：" + cfg.Endpoint + "，模型：" + cfg.Model + "）"
-	a.toast("AI 设置已保存，可自定义接口地址、API Key 与模型")
+	if strings.TrimSpace(a.aiCfg.APIKey) == "" {
+		a.status = "AI 自定义设置已保存，但尚未填写你自己的 API Key；自定义配置不会使用内置密钥"
+		a.toast("AI 设置已保存，请填写你自己的 API Key 后才能调用")
+		return
+	}
+	a.status = "AI 自定义设置已保存（模型：" + a.aiCfg.Model + "），仅使用你的配置"
+	a.toast("AI 自定义设置已保存，后续将只使用你的配置")
 }
 
 func (a *App) runAILayout() {
@@ -1711,13 +1758,17 @@ func (a *App) runAILayout() {
 		a.aiError = "请先描述想要的工程功能，例如：用 ESP8266 做一个每 2 秒翻转 LED 的工程"
 		return
 	}
-	cfg := NormalizeAIConfig(a.aiDraft)
+	cfg := NormalizeAIConfig(a.aiCfg)
 	if err := ValidateAIEndpoint(cfg.Endpoint); err != nil {
 		a.aiError = err.Error()
 		return
 	}
 	if cfg.APIKey == "" {
-		a.aiError = "API Key 为空：请在下方填写自定义 API Key（支持任意 OpenAI 兼容接口）"
+		if a.aiSource == "builtin" {
+			a.aiError = "内置 AI 服务未配置 API Key，请在设置中填写你自己的 API Key"
+		} else {
+			a.aiError = "API Key 为空：自定义配置不会使用内置密钥，请在 AI 设置中填写你自己的 API Key"
+		}
 		return
 	}
 	targetChip := ResolveAIChip(prompt, a.proj.Chip)
@@ -1787,8 +1838,6 @@ func (a *App) startAILayoutGeneration(prompt string, cfg AIConfig, targetChip *C
 				toast += fmt.Sprintf("，另有 %d 条提示", len(res.Warnings))
 			}
 			a.toast(toast)
-			// Apply saved config returned from modal fields.
-			a.aiCfg = cfg
 		})
 	}()
 }

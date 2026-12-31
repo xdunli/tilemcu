@@ -254,38 +254,64 @@ func (a *App) aiSettingsDialog(c *ui.Context, p palette) {
 	}
 	ui.DialogBase(c, &a.aiSettingsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 660, 440)
+		modalCard(panel, p, 660, 470)
 		panel.Children(func() {
 			dialogHeader(c, p, "robot-2-line", "AI API 设置",
-				"对话式 AI 助手使用真实大模型（OpenAI 兼容 chat/completions 接口）。配置保存在本机用户目录，不会随工程文件导出或上传。",
+				"内置 AI 服务开箱即用；填写并保存自己的 API 地址、模型与 API Key 后，将只使用你的配置，不再调用内置服务。配置只保存在本机用户目录，不会随工程文件导出或上传。",
 				func() { a.aiSettingsOpen = false })
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "当前状态").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
-						if strings.TrimSpace(a.aiCfg.APIKey) != "" {
-							badge(c, p, "已配置 API Key", p.Success, p.SuccessSoft)
-						} else {
-							badge(c, p, "未配置 API Key · AI 助手不可用", p.Warn, p.WarnSoft)
+						switch {
+						case a.aiSource == "builtin" || a.aiSource == "":
+							badge(c, p, "正在使用内置 AI 服务", p.Success, p.SuccessSoft)
+						case a.aiSource == "env":
+							if strings.TrimSpace(a.aiCfg.APIKey) == "" {
+								badge(c, p, "环境变量配置 · 未填写 API Key", p.Warn, p.WarnSoft)
+							} else {
+								badge(c, p, "环境变量覆盖 · 已配置", p.Accent, p.AccentSoft)
+							}
+						default:
+							if strings.TrimSpace(a.aiCfg.APIKey) == "" {
+								badge(c, p, "自定义配置 · 未填写 API Key", p.Warn, p.WarnSoft)
+							} else {
+								badge(c, p, "正在使用自定义 AI 配置", p.Accent, p.AccentSoft)
+							}
 						}
 					})
 					ui.Column(c).FillWidth().Gap(3).Children(func() {
 						ui.Text(c, "API 地址（完整 chat/completions URL）").FontSize(10.8).TextColor(p.Text3).SingleLine()
 						ui.TextInput(c, &a.aiDraft.Endpoint).FillWidth().Font(monoFont).FontSize(11.5).Label("API 地址").
-							Placeholder(DefaultAIEndpoint).Tooltip("例如 https://api.openai.com/v1/chat/completions、https://api.deepseek.com/v1/chat/completions 或自建兼容接口")
+							Placeholder("https://your-api.example.com/v1/chat/completions").Tooltip("填写你自己的 OpenAI 兼容 chat/completions 接口地址")
 					})
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
 							ui.Text(c, "模型名称").FontSize(10.8).TextColor(p.Text3).SingleLine()
 							ui.TextInput(c, &a.aiDraft.Model).FillWidth().Font(monoFont).FontSize(11.5).Label("模型名称").
-								Placeholder(DefaultAIModel).Tooltip("例如 deepseek-chat、qwen-plus、gpt-4o-mini 等支持 JSON 输出的模型")
+								Placeholder("例如 deepseek-chat / qwen-plus").Tooltip("填写你自己的模型名称")
 						})
 						ui.Column(c).Grow(1.4).Gap(3).Children(func() {
 							ui.Text(c, "API Key").FontSize(10.8).TextColor(p.Text3).SingleLine()
-							ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").
-								Placeholder("sk-...").Tooltip("仅保存在本机 " + aiUserConfigPath())
+							keyInput := ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").
+								Placeholder("输入你自己的 API Key").Tooltip("仅保存在本机 " + aiUserConfigPath())
+							keyInput.Password()
 						})
 					})
+					switch {
+					case a.aiSource == "builtin" || a.aiSource == "":
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							ui.Text(c, "当前使用内置 AI 服务，无需填写即可使用。只要填写任意一项并保存，就会切换为你自己的自定义配置；自定义配置不会读取或复用内置密钥。").FontSize(10.4).TextColor(p.Text3).Wrap()
+						})
+					case strings.TrimSpace(a.aiCfg.APIKey) == "":
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.WarnSoft).Border(1, alphaColor(p.Warn, 0.45)).Children(func() {
+							ui.Text(c, "当前为自定义配置，但尚未填写你自己的 API Key。自定义配置不会使用内置密钥，请在下方填写后保存并重新打开本窗口。").FontSize(10.4).TextColor(p.Warn).Wrap()
+						})
+					default:
+						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							ui.Text(c, "当前使用你保存的自定义配置，内置密钥不会发送到你的接口。全部留空并保存可清除自定义配置，恢复使用内置 AI 服务。").FontSize(10.4).TextColor(p.Text3).Wrap()
+						})
+					}
 					ui.Text(c, "提示：AI 助手会读取当前工程积木与对话上下文，并返回 JSON 动作；替换工程、切换芯片、删除积木等高危动作必须由你点击确认卡片后才会执行。").FontSize(10.5).TextColor(p.Text3).Wrap()
 					if a.aiError != "" {
 						ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.DangerSoft).Border(1, alphaColor(p.Danger, 0.45)).Children(func() {
@@ -293,15 +319,14 @@ func (a *App) aiSettingsDialog(c *ui.Context, p palette) {
 							ui.Text(c, a.aiError).FontSize(10.8).TextColor(p.Text).Wrap()
 						})
 					}
-					ui.Text(c, "配置文件："+aiUserConfigPath()).FontSize(9.8).TextColor(p.Text4).SingleLine().Tooltip(aiUserConfigPath())
+					ui.Text(c, "自定义配置保存位置："+aiUserConfigPath()).FontSize(9.8).TextColor(p.Text4).SingleLine().Tooltip(aiUserConfigPath())
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "也支持环境变量 TILEMCU_AI_ENDPOINT / TILEMCU_AI_KEY / TILEMCU_AI_MODEL").FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine()
-				reset := iconButton(c, "refresh-line", "恢复内置", "恢复默认的内置 AI 接口地址与模型（不会清除已填写的 Key）")
+				ui.Text(c, "全部留空并保存 = 恢复内置 AI 服务").FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine()
+				reset := iconButton(c, "refresh-line", "清空自定义", "清空下面填写的内容；点击保存后恢复使用内置 AI 服务")
 				if reset.Clicked() {
-					a.aiDraft.Endpoint = DefaultAIEndpoint
-					a.aiDraft.Model = DefaultAIModel
+					a.aiDraft = AIConfig{}
 					a.aiError = ""
 				}
 				closeBtn := iconButton(c, "close-line", "关闭", "关闭 AI 设置")

@@ -523,7 +523,7 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 	case "module":
 		opts := ModuleNamesForCategory(pd.ModuleCat)
 		if pd.ModuleCat == "all" || pd.ModuleCat == "" {
-			opts = AllModuleNames()
+			opts = ModuleNamesForCategory("")
 		}
 		if len(opts) == 0 {
 			return val

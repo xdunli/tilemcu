@@ -386,7 +386,7 @@ func (a *App) routineInfoBar(c *ui.Context, p palette) {
 // ---- Left sidebar ----
 
 func (a *App) leftSidebar(c *ui.Context, p palette) {
-	srcCount := len(a.allSourcePaths())
+	srcCount := len(a.sourcePathsForUI())
 	ui.Column(c).Width(284).FillHeight().Shrink(0).Background(p.Surface).Padding(10).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Gap(4).Children(func() {
 			tabs := []struct {
@@ -480,7 +480,8 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 		col = col.Children(func() {
 			if query != "" {
 				shown := 0
-				modelResults := SearchModelBlocks(query)
+				results := a.paletteSearchFor(query)
+				modelResults := results.modelResults
 				if len(modelResults) > 0 {
 					sectionLabel(c, p, "stack-line", "型号专属积木 · 按型号命中", fmt.Sprintf("%d 个", len(modelResults)))
 					for _, def := range modelResults {
@@ -498,38 +499,26 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 						shown++
 					}
 				}
-				for _, def := range blockDefs {
-					if def.Hidden {
-						continue
-					}
-					hay := strings.ToLower(def.Name + " " + def.Type + " " + def.Category + " " + def.Description)
-					if !strings.Contains(hay, query) {
-						continue
-					}
-					a.paletteItem(c, p, def.Type, "", def.Name, def.Category+" · "+def.Description, def.Category)
+				for _, def := range results.blocks {
+					sub := def.Category + " · " + blockDescription(def)
+					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
 					shown++
 				}
-				for _, m := range ListModules() {
-					hay := strings.ToLower(m.Name + " " + m.Vendor + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir + " " + ModuleSeriesText(m.Category) + " " + strings.Join(m.Aliases, " "))
-					if !strings.Contains(hay, query) {
-						continue
-					}
+				for _, m := range results.modules {
 					a.paletteModelGroup(c, p, m)
 					shown++
 				}
-				for _, cs := range ListComponents() {
-					hay := strings.ToLower(cs.Name + " " + cs.ID + " " + cs.Group + " " + cs.Interface + " " + cs.Models + " " + cs.Summary)
-					if !strings.Contains(hay, query) {
-						continue
-					}
+				for _, cs := range results.components {
 					a.paletteComponentItem(c, p, cs)
 					shown++
 				}
 				if shown == 0 {
-					ui.Text(c, "没有匹配的积木、模块或元器件。试试搜索“Ra-01”“E22-400T22S”“ESP-01S”“MQ-2”“DHT11”“HC-SR501”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
+					emptyHint := "没有匹配的积木、模块或元器件。试试搜索“Ra-01”“E22-400T22S”“ESP-01S”“MQ-2”“DHT11”“HC-SR501”。"
+					ui.Text(c, emptyHint).FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
 				}
 				return
 			}
+			atHint := "AT 指令工程完整链路：串口接收中断 / URC 监听 → AT 指令收发 → WiFi 连接 → TCP 连接/发送 → MQTT 发布；适用于 ESP8266 / ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT 与 LoRa 串口模组。"
 			cats := []struct {
 				title  string
 				cat    string
@@ -542,7 +531,7 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					return !isWirelessOpType(t) && !isATOpType(t) && !isComponentOpType(t)
 				}},
 				{"无线模块操作（LoRa / LoRaWAN / 监听 / 中断）", CatPeripheral, "radar-line", "LoRa / LoRaWAN 参数配置、进入接收、休眠、RSSI/SNR、入网、上下行收发，以及收到消息与模块中断回调；配合下方模组组件使用，可在属性面板切换同系列任意型号。", isWirelessOpType},
-				{"串口接收中断与 AT 指令", CatPeripheral, "terminal-box-line", "AT 指令工程完整链路：串口接收中断 / URC 监听 → AT 指令收发 → WiFi 连接 → TCP 连接/发送 → MQTT 发布；适用于 ESP8266 / ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT 与 LoRa 串口模组。", isATOpType},
+				{"串口接收中断与 AT 指令", CatPeripheral, "terminal-box-line", atHint, isATOpType},
 				{"传感器与元器件通用操作", CatPeripheral, "sensor-line", "以下 4 个通用积木配合下方「传感器与元器件库」使用；选中积木后在右侧属性面板可切换器件并查看全部兼容型号。", isComponentOpType},
 				{CatTool, CatTool, "tools-line", "", nil},
 				{CatConfig, CatConfig, "settings-3-line", "", nil},
@@ -567,9 +556,9 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					if def.Hidden || def.Category != cat.cat || (cat.filter != nil && !cat.filter(def.Type)) {
 						continue
 					}
-					sub := def.Description
+					sub := blockDescription(def)
 					if isWirelessOpType(def.Type) {
-						sub = "通用无线操作积木 · " + def.Description
+						sub = "通用无线操作积木 · " + sub
 					}
 					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
 				}
@@ -590,9 +579,10 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				"rf433":     "RF433 无线串口模组：AT 指令与透传收发。",
 				"uwb":       "UWB 模组：AT 测距与收发。",
 			}
+			visibleModules := ListModules()
 			for _, cat := range modCats {
 				mods := make([]ModuleSpec, 0)
-				for _, m := range ListModules() {
+				for _, m := range visibleModules {
 					if m.Category == cat {
 						mods = append(mods, m)
 					}
@@ -600,10 +590,8 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				if len(mods) == 0 {
 					continue
 				}
-				sectionLabel(c, p, moduleIconName(cat), ModuleCategoryLabel(cat)+" 模组 · 型号专属积木", fmt.Sprintf("%d 款", len(mods)))
-				if hint := modHints[cat]; hint != "" {
-					ui.Text(c, hint).FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
-				}
+				badgeText := fmt.Sprintf("%d 款", len(mods))
+				sectionLabel(c, p, moduleIconName(cat), ModuleCategoryLabel(cat)+" 模组 · 型号专属积木", badgeText)
 				for _, m := range mods {
 					a.paletteModelGroup(c, p, m)
 				}
@@ -612,8 +600,17 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 			components := ListComponents()
 			if len(components) > 0 {
 				sectionLabel(c, p, "sensor-line", "传感器与元器件库 · 按具体型号", fmt.Sprintf("%d 类 · 点开型号拿专属积木", len(components)))
-				ui.Text(c, "每个元器件族都可展开：第一项为通用初始化，下面列出该族全部具体型号的专属积木（如「DHT11 读取温度」「MQ-2 读取气体浓度」「HC-SR501 人体感应」），支持按型号搜索。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+				ui.Text(c, "每个元器件族都可展开：第一项为通用初始化，下面列出该族适用型号的专属积木（如「DHT11 读取温度」「MQ-2 读取气体浓度」「HC-SR501 人体感应」），支持按型号搜索。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+				groups := []string{}
 				for _, group := range ComponentGroups() {
+					for _, cs := range components {
+						if cs.Group == group {
+							groups = append(groups, group)
+							break
+						}
+					}
+				}
+				for _, group := range groups {
 					sectionLabel(c, p, componentGroupIconName(group), group, "")
 					for _, cs := range components {
 						if cs.Group != group {
@@ -623,7 +620,8 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					}
 				}
 			}
-			ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
+ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
+			
 		})
 		col = col.ContextMenu(func(m *ui.Menu) {
 			if menuItem(m, "search-line", "聚焦搜索框并清空关键词").Disabled(a.paletteSearch == "").Chosen() {
@@ -827,7 +825,11 @@ func (a *App) paletteModelGroup(c *ui.Context, p palette, m ModuleSpec) {
 // generic entry plus every concrete model's own blocks.
 func (a *App) paletteComponentFamily(c *ui.Context, p palette, cs ComponentSpec) {
 	key := "fam:" + cs.ID
-	defs := ModelBlocksForFamily(cs.ID)
+	rawDefs := ModelBlocksForFamily(cs.ID)
+	defs := make([]*BlockDef, 0, len(rawDefs))
+	for _, def := range rawDefs {
+		defs = append(defs, def)
+	}
 	modelList := strings.Split(cs.Models, " / ")
 	sub := fmt.Sprintf("%s · %s · %d 个型号专属积木", cs.Interface, cs.Models, len(defs))
 	menu := func(menu *ui.Menu) {
@@ -1031,7 +1033,7 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 			a.createNewSourceFile()
 		}
 	})
-	paths := a.allSourcePaths()
+	paths := a.sourcePathsForUI()
 	if len(paths) == 0 {
 		ui.Column(c).Grow(1).FillWidth().Padding(10, 12).Gap(8).Children(func() {
 			ui.Text(c, "还没有源码文件").FontSize(12.5).Bold().TextColor(p.Text2)
@@ -1210,11 +1212,13 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 					case 1:
 						m.Separator()
 						if menuItem(m, "clipboard-line", "复制当前生成文件内容").Chosen() {
-							gen := GenerateProjectForTarget(a.proj)
-							for _, f := range gen.Files {
-								if f.Path == a.genFile {
-									a.copyTextValue("生成文件内容", f.Content)
-									return
+							gen := a.generatedProjectForUI()
+							if gen != nil {
+								for _, f := range gen.Files {
+									if f.Path == a.genFile {
+										a.copyTextValue("生成文件内容", f.Content)
+										return
+									}
 								}
 							}
 							a.status = "当前没有可复制的生成文件"
@@ -1420,16 +1424,26 @@ func (a *App) canvasView(c *ui.Context, p palette) {
 }
 
 func (a *App) codeTab(c *ui.Context, p palette) {
-	gen := GenerateProjectForTarget(a.proj)
+	gen := a.generatedProjectForUI()
+	if gen == nil {
+		ui.Column(c).Grow(1).FillWidth().Padding(20).Children(func() {
+			ui.Text(c, "暂无可生成代码").FontSize(13).TextColor(p.Text3)
+		})
+		return
+	}
 	byPath := map[string]string{}
 	order := []string{}
-	for _, f := range gen.Files {
-		byPath[f.Path] = f.Content
-		order = append(order, f.Path)
+	warnings := []string{}
+	if gen != nil {
+		for _, f := range gen.Files {
+			byPath[f.Path] = f.Content
+			order = append(order, f.Path)
+		}
+		warnings = gen.Warnings
 	}
-	// Preferred ordering: main.c first, then blocks, HAL, bus/driver files, build scripts.
+	// Preferred ordering: main.c first, then blocks, board pin map, build scripts.
 	preferred := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Inc/board_pins.h", "Core/Inc/blocks.h",
-		"Core/Inc/tile_hal.h", "Core/Src/tile_platform.c", "Makefile", "CMakeLists.txt", "README.md"}
+		"Core/Inc/tile_app_config.h", "Makefile", "CMakeLists.txt", "README.md"}
 	paths := []string{}
 	seen := map[string]bool{}
 	for _, pth := range preferred {
@@ -1457,20 +1471,69 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 	if _, ok := byPath[a.genFile]; !ok {
 		a.genFile = paths[0]
 	}
+	filterText := strings.ToLower(strings.TrimSpace(a.genFilter))
+	visiblePaths := paths
+	if filterText != "" {
+		visiblePaths = make([]string, 0, len(paths))
+		currentVisible := false
+		for _, pp := range paths {
+			if strings.Contains(strings.ToLower(pp), filterText) {
+				visiblePaths = append(visiblePaths, pp)
+				if pp == a.genFile {
+					currentVisible = true
+				}
+			}
+		}
+		if !currentVisible && len(visiblePaths) > 0 {
+			a.genFile = visiblePaths[0]
+		}
+	}
 	ui.Row(c).Grow(1).FillWidth().Children(func() {
 		// File list.
 		ui.Column(c).Width(236).FillHeight().Shrink(0).Background(p.Surface).Children(func() {
-			ui.Row(c).FillWidth().Shrink(0).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Padding(8, 10, 4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, remixIcon("file-list-line")).FontSize(14).TextColor(p.Text3).Shrink(0)
-				ui.Text(c, fmt.Sprintf("生成文件 %d 个", len(paths))).FontSize(11).Bold().TextColor(p.Text3).Grow(1).SingleLine()
+				countText := fmt.Sprintf("生成文件 %d 个", len(paths))
+				if filterText != "" {
+					countText = fmt.Sprintf("匹配 %d / %d 个文件", len(visiblePaths), len(paths))
+				}
+				ui.Text(c, countText).FontSize(11).Bold().TextColor(p.Text3).Grow(1).SingleLine()
+			})
+			ui.Row(c).FillWidth().Shrink(0).Padding(0, 8, 6, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+				search := ui.TextInput(c, &a.genFilter).Grow(1).FontSize(11.2).Label("筛选生成文件").Placeholder("筛选路径，如 main / hal / Makefile")
+				search.OnChange(func() {})
+				if a.genFilter != "" {
+					clear := ui.ButtonBase(c).Width(22).Height(22).Shrink(0).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("清空筛选")
+					if clear.Hovered() {
+						clear = clear.Background(p.Hover)
+					}
+					if clear.Clicked() {
+						a.genFilter = ""
+					}
+					clear.Children(func() {
+						ui.Icon(c, remixIcon("close-line")).FontSize(13).TextColor(p.Text3)
+					})
+				}
 			})
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				if a.treeCollapsed == nil {
 					a.treeCollapsed = map[string]bool{}
 				}
-				tree := buildFileTree(paths, preferred)
 				rows := []fileTreeRow{}
-				flattenFileTree(tree, a.treeCollapsed, "gen:", 0, &rows)
+				if filterText != "" {
+					for _, pp := range visiblePaths {
+						rows = append(rows, fileTreeRow{Node: &fileTreeNode{Name: pp, Path: pp}, Depth: 0})
+					}
+				} else {
+					tree := buildFileTree(paths, preferred)
+					flattenFileTree(tree, a.treeCollapsed, "gen:", 0, &rows)
+				}
+				if filterText != "" && len(rows) == 0 {
+					ui.Column(c).FillWidth().Padding(18, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, remixIcon("search-line")).FontSize(22).TextColor(alphaColor(p.Text3, 0.7)).Shrink(0)
+						ui.Text(c, "没有匹配的生成文件").FontSize(11.5).TextColor(p.Text3).SingleLine()
+					})
+				}
 				ui.Column(c).FillWidth().Gap(2).Padding(0, 8, 12, 8).Children(func() {
 					for _, row := range rows {
 						n := row.Node
@@ -1580,10 +1643,10 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 					a.toast("已复制 " + a.genFile + " 到剪贴板")
 				}
 			})
-			if len(gen.Warnings) > 0 {
+			if len(warnings) > 0 {
 				ui.Row(c).FillWidth().Shrink(0).Padding(5, 12).Gap(6).AlignItems(ui.Center).Background(p.WarnSoft).Children(func() {
 					ui.Icon(c, remixIcon("error-warning-line")).FontSize(14).TextColor(p.Warn).Shrink(0)
-					ui.Text(c, fmt.Sprintf("生成提示（%d）：%s", len(gen.Warnings), gen.Warnings[0])).FontSize(10.8).TextColor(p.Warn).Wrap()
+					ui.Text(c, fmt.Sprintf("生成提示（%d）：%s", len(warnings), warnings[0])).FontSize(10.8).TextColor(p.Warn).Wrap()
 				})
 			}
 			content := byPath[a.genFile]
@@ -1666,7 +1729,7 @@ func (a *App) rightPanel(c *ui.Context, p palette) {
 		ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, remixIcon("settings-3-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, "属性与工程体检").FontSize(12.8).Bold().TextColor(p.Text).Grow(1).SingleLine()
-			issues := ValidateProject(a.proj)
+			issues := a.projectIssuesForUI()
 			errs := 0
 			for _, is := range issues {
 				if is.Severity == "error" {
@@ -1709,7 +1772,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				ui.Text(c, def.Name).FontSize(13).Bold().TextColor(p.Text).SingleLine().Grow(1)
 				ui.Text(c, "代码块").FontSize(10).TextColor(p.Text4).SingleLine()
 			})
-			ui.Text(c, def.Description).FontSize(11).TextColor(p.Text3).Wrap()
+			ui.Text(c, blockDescription(def)).FontSize(11).TextColor(p.Text3).Wrap()
 			// Label override.
 			ui.Column(c).Gap(3).Children(func() {
 				ui.Text(c, "显示名称（留空使用自动标题）").FontSize(10.8).TextColor(p.Text3).SingleLine()
@@ -1774,7 +1837,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 			}
 			switch {
 			case strings.HasPrefix(b.Type, "component."):
-				if help := ComponentHelpText(b.Params["component"]); help != "" {
+				if help := componentHelpText(b.Params["component"]); help != "" {
 					ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
 						ui.Text(c, "全部兼容型号 / 通道说明").FontSize(10.8).Bold().TextColor(p.Text2)
 						ui.Text(c, help).FontSize(10.5).TextColor(p.Text3).Wrap()
@@ -1782,16 +1845,6 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				}
 			default:
 				if isWirelessOpType(b.Type) || b.Type == "module.init" {
-					if m := ModuleByName(b.Params["module"]); m != nil {
-						series := ModuleSeriesNames(m.Category)
-						ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
-							ui.Text(c, fmt.Sprintf("同驱动系列型号（%d 款，共用本积木配置）", len(series))).FontSize(10.8).Bold().TextColor(p.Text2)
-							ui.Text(c, strings.Join(series, " / ")).FontSize(10.5).TextColor(p.Text3).Wrap()
-							if cap := ModuleCapabilitySummary(m.Category); cap != "" {
-								ui.Text(c, cap).FontSize(10.2).TextColor(p.Text4).Wrap()
-							}
-						})
-					}
 				}
 			}
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
@@ -1981,10 +2034,16 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		})
 		kvRow(c, p, "工程名", a.proj.Name)
 		kvRow(c, p, "目标芯片", chip.Name)
+		sdkInfo := ChipSDKSummary(chip.Name)
+		if sdkInfo.OK {
+			kvRow(c, p, "设备支持包", sdkInfo.PackName)
+		} else {
+			kvRow(c, p, "设备支持包", "标准设备支持")
+		}
 		kvRow(c, p, "内核 / 封装", chip.Core+" · "+chip.Package)
 		kvRow(c, p, "存储", fmt.Sprintf("%dKB Flash · %dKB RAM", chip.FlashKB, chip.RAMKB))
 		kvRow(c, p, "画布 / 代码块", fmt.Sprintf("%d 个画布 · %d 个块", len(a.proj.Routines), a.proj.TotalBlocks()))
-		kvRow(c, p, "源码文件", fmt.Sprintf("%d 个", len(a.allSourcePaths())))
+		kvRow(c, p, "源码文件", fmt.Sprintf("%d 个", len(a.sourcePathsForUI())))
 		if a.proj.ImportedFrom != "" {
 			ui.Text(c, "导入源："+a.proj.ImportedFrom).FontSize(10.5).TextColor(p.Text4).Wrap()
 		}
@@ -2020,7 +2079,7 @@ func kvRow(c *ui.Context, p palette, k, v string) {
 }
 
 func (a *App) pinUsageSection(c *ui.Context, p palette) {
-	uses := collectPinUses(a.proj)
+	uses := a.pinUsesForUI()
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, remixIcon("map-pin-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 		ui.Text(c, "引脚占用").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
@@ -2064,7 +2123,7 @@ func (a *App) pinUsageSection(c *ui.Context, p palette) {
 }
 
 func (a *App) issueSection(c *ui.Context, p palette) {
-	issues := ValidateProject(a.proj)
+	issues := a.projectIssuesForUI()
 	errs, warns := 0, 0
 	for _, is := range issues {
 		if is.Severity == "error" {

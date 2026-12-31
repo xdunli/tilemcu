@@ -69,6 +69,12 @@ var blockDefIndex map[string]*BlockDef
 var blockCategories = []string{CatBasic, CatPeripheral, CatTool, CatConfig, CatNative}
 
 func init() {
+	// blockDefs descriptions embed module series lists, so the module catalog
+	// must exist before buildBlockDefs runs (Go runs init functions in file
+	// order, and blocks.go comes before module_catalog.go).
+	if len(moduleDB) == 0 {
+		moduleDB = buildModules()
+	}
 	blockDefIndex = map[string]*BlockDef{}
 	blockDefs = buildBlockDefs()
 	for _, d := range blockDefs {
@@ -1024,4 +1030,11 @@ func moduleNameOr(name, fallback string) string {
 		return name
 	}
 	return fallback
+}
+
+func blockDescription(def *BlockDef) string {
+	if def == nil {
+		return ""
+	}
+	return def.Description
 }

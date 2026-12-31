@@ -153,8 +153,8 @@ func (a *App) pinoutDialog(c *ui.Context, p palette) {
 	}
 	// Choose a sensible default selected pin.
 	if a.pinoutPin == "" || !chip.HasPin(a.pinoutPin) {
-		uses := collectPinUses(a.proj)
-		issues := ValidateProject(a.proj)
+		uses := a.pinUsesForUI()
+		issues := a.projectIssuesForUI()
 		picked := ""
 		for _, is := range issues {
 			if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 ") {
@@ -253,13 +253,13 @@ func (a *App) drawPinout(pt *ui.Painter, r ui.Rect, p palette) {
 	if chip == nil {
 		return
 	}
-	uses := collectPinUses(a.proj)
+	uses := a.pinUsesForUI()
 	useCount := map[string]int{}
 	for _, u := range uses {
 		useCount[u.Pin]++
 	}
 	conflicts := map[string]bool{}
-	for _, is := range ValidateProject(a.proj) {
+	for _, is := range a.projectIssuesForUI() {
 		if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 ") {
 			fields := strings.Fields(is.Message)
 			if len(fields) >= 2 {
@@ -369,14 +369,14 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 	})
 
 	uses := []PinUse{}
-	for _, u := range collectPinUses(a.proj) {
+	for _, u := range a.pinUsesForUI() {
 		if u.Pin == pin {
 			uses = append(uses, u)
 		}
 	}
 	// Pin-specific issues (conflicts).
 	issues := []Issue{}
-	for _, is := range ValidateProject(a.proj) {
+	for _, is := range a.projectIssuesForUI() {
 		if is.Severity == "error" && strings.HasPrefix(is.Message, "引脚 "+pin+" ") {
 			issues = append(issues, is)
 		}
@@ -523,33 +523,37 @@ func (a *App) aiDialog(c *ui.Context, p palette) {
 					ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, "AI 接口设置（可自定义）").FontSize(12).Bold().TextColor(p.Text2).Grow(1).SingleLine()
-							if a.aiCfg.APIKey != "" {
-								badge(c, p, "已配置 Key", p.Success, p.SuccessSoft)
-							} else {
-								badge(c, p, "未配置 Key", p.Warn, p.WarnSoft)
+							switch {
+							case a.aiSource == "builtin" || a.aiSource == "":
+								badge(c, p, "使用内置 AI 服务", p.Success, p.SuccessSoft)
+							case strings.TrimSpace(a.aiCfg.APIKey) == "":
+								badge(c, p, "自定义配置 · 未填写 Key", p.Warn, p.WarnSoft)
+							default:
+								badge(c, p, "使用自定义配置", p.Accent, p.AccentSoft)
 							}
 						})
+						ui.Text(c, "留空并使用内置服务；填写并保存后只使用你自己的接口与 API Key，不会复用内置密钥。").FontSize(10.5).TextColor(p.Text3).Wrap()
 						ui.Text(c, "API 地址（完整 chat/completions URL）").FontSize(10.5).TextColor(p.Text3).SingleLine()
-						ui.TextInput(c, &a.aiDraft.Endpoint).FillWidth().Font(monoFont).FontSize(11.5).Label("API 地址").Placeholder(DefaultAIEndpoint)
+						ui.TextInput(c, &a.aiDraft.Endpoint).FillWidth().Font(monoFont).FontSize(11.5).Label("API 地址").Placeholder("https://your-api.example.com/v1/chat/completions")
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
 							ui.Column(c).Grow(1).Gap(3).Children(func() {
 								ui.Text(c, "模型名称").FontSize(10.5).TextColor(p.Text3).SingleLine()
-								ui.TextInput(c, &a.aiDraft.Model).FillWidth().Font(monoFont).FontSize(11.5).Label("模型名称").Placeholder(DefaultAIModel)
+								ui.TextInput(c, &a.aiDraft.Model).FillWidth().Font(monoFont).FontSize(11.5).Label("模型名称").Placeholder("例如 deepseek-chat / qwen-plus")
 							})
 							ui.Column(c).Grow(1.5).Gap(3).Children(func() {
 								ui.Text(c, "API Key").FontSize(10.5).TextColor(p.Text3).SingleLine()
-								ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").Placeholder("sk-...")
+								keyInput := ui.TextInput(c, &a.aiDraft.APIKey).FillWidth().Font(monoFont).FontSize(11.5).Label("API Key").Placeholder("输入你自己的 API Key")
+								keyInput.Password()
 							})
 						})
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							saveBtn := iconButtonSmall(c, "save-line", "保存为默认设置", "写入本机用户配置，下次启动自动加载")
+							saveBtn := iconButtonSmall(c, "save-line", "保存为默认设置", "写入本机用户配置；全部留空保存则恢复内置服务")
 							if saveBtn.Clicked() {
 								a.saveAISettings()
 							}
-							resetBtn := iconButtonSmall(c, "refresh-line", "恢复内置接口", "恢复默认的内置 AI 接口")
+							resetBtn := iconButtonSmall(c, "refresh-line", "清空自定义", "清空自定义字段，保存后恢复使用内置 AI 服务")
 							if resetBtn.Clicked() {
-								a.aiDraft.Endpoint = DefaultAIEndpoint
-								a.aiDraft.Model = DefaultAIModel
+								a.aiDraft = AIConfig{}
 								a.aiError = ""
 							}
 							ui.Text(c, "保存位置："+aiUserConfigPath()).FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine().Tooltip(aiUserConfigPath())
