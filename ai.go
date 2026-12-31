@@ -188,8 +188,8 @@ JSON schema:
 - blocks 数量 1 到 14 个，按执行顺序排列；每个 block 的 params 必须覆盖关键参数并取合法值。
 - 引脚必须从该芯片可用引脚中选择：%s
 - 可用外设：UART=%s；I2C=%s；SPI=%s；TIMER=%s；ADC=%s
-- 无线模块只能用这些精确名称：%s
-  当需求提到 LoRa / 2.4G / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G 用 GPIO 的 SPI+CS/IRQ/RST 引脚，RF433/UWB 用 UART 实例。
+- 无线模块只能用这些精确名称（多厂商）：%s
+  当需求提到 LoRa / LoRaWAN / 2.4G / WiFi AT / NB-IoT / 4G Cat.1 / GSM / 蓝牙 / GNSS / RF433 / UWB 或具体模块时，使用 module.init / module.send / module.recv / module.command / uwb.range 并在 params.module 写模块名；LoRa/2.4G（SPI）用 GPIO 的 SPI+CS/IRQ/RST（2.4G 用 CE）引脚，LoRa UART 模组 / LoRaWAN / WiFi / NB-IoT / Cat.1 / GSM / 蓝牙 / GNSS / RF433 / UWB 用 UART 实例与 baud/tx/rx。软件界面还提供每个具体型号的独立积木（如 Ra-01 初始化、Ra-08 LoRaWAN 入网、ESP-01S 连接 WiFi 热点、DHT11 读取温度、MQ-2 读取气体浓度），AI 生成的通用积木与型号积木等价。
 - LoRa / LoRaWAN 完整能力：lora.config（frequency/bandwidth/sf/cr/power/sync/crc/preamble）→ lora.start_receive（mode/timeout_ms，连续或单次）→ lora.read_signal（rssi_var/snr_var）→ lora.sleep（mode）；lorawan.config（region/activation/dev_eui/join_eui/app_key/dev_addr/nwk_skey/app_skey/adr/data_rate）→ lorawan.join（timeout_ms/variable）→ lorawan.send（data/port/confirmed/variable）→ lorawan.recv（variable）。以上积木 params.module 写模块名（如 "Ra-01"）。
 - 无线消息监听与模块中断：module.on_receive（out 端口继续主流程，isr 端口连“收到消息时”的回调积木，回调内可用 module.recv 或 lorawan.recv 读取内容）；module.on_irq（params.event 取 接收完成/发送完成/接收超时/CRC 错误/入网成功/任意中断，isr 端口连中断回调积木）。edges 里回调连接写 [fromIndex, toIndex, "isr", "in"]。
 - 串口接收中断与 AT 指令工程（ESP8266/ESP32 AT、NB-IoT、4G Cat.1、GSM、蓝牙 AT、LoRa 串口 AT）：uart.init 后用 uart.rx_isr（params.instance/mode，isr 端口连“收到数据时”的回调，回调里内联 C 代码可直接使用 data/len）或 at.on_urc（params.instance/keyword，监听 URC / 任意数据，isr 端口连回调）；AT 收发用 at.command（instance/command/expect/timeout_ms/variable/response）、at.wifi_join（ssid/password/timeout_ms/variable）、at.tcp_connect（host/port/timeout_ms/variable）、at.tcp_send（data/variable）、at.mqtt_publish（topic/payload/qos/timeout_ms/variable）。params.instance 必须用芯片的 UART 实例。
@@ -626,6 +626,22 @@ func resolveAIModuleHint(raw string, category string) string {
 	switch category {
 	case "lora":
 		return "Ra-01"
+	case "lora_uart":
+		return "E22-400T22S"
+	case "lorawan":
+		return "Ra-08"
+	case "wifi":
+		return "ESP-01S"
+	case "nbiot":
+		return "BC26"
+	case "cat1":
+		return "Air780E"
+	case "gsm":
+		return "SIM800C"
+	case "ble":
+		return "HC-05"
+	case "gnss":
+		return "NEO-6M-0-001"
 	case "g24":
 		return "NRF24L01P"
 	case "rf433":
@@ -696,8 +712,12 @@ func normalizeAIPlanParams(def *BlockDef, raw map[string]string, typeHint string
 	if _, hasModule := byLower["module"]; hasModule {
 		cat := ""
 		switch {
+		case strings.HasPrefix(typeHint, "lorawan"):
+			cat = "lorawan"
 		case strings.HasPrefix(typeHint, "lora"):
 			cat = "lora"
+		case strings.HasPrefix(typeHint, "at.wifi") || strings.Contains(strings.ToLower(typeHint), "wifi"):
+			cat = "wifi"
 		case strings.HasPrefix(typeHint, "g24") || strings.HasPrefix(typeHint, "nrf"):
 			cat = "g24"
 		case strings.HasPrefix(typeHint, "rf433"):

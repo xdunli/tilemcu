@@ -106,6 +106,7 @@ func GenerateProject(p *Project) *GeneratedProject {
 	files := g.files
 	files = append(files,
 		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: tileHalHeader},
+		GeneratedFile{Path: "Core/Inc/tile_model_ids.h", Content: g.modelIDsHeader()},
 		GeneratedFile{Path: "Core/Inc/board_pins.h", Content: g.boardPinsHeader()},
 		GeneratedFile{Path: "Core/Inc/tile_app_config.h", Content: g.appConfigHeader()},
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
@@ -244,7 +245,8 @@ func (g *genCtx) collect() {
 		g.addIncludeRaw(m[1])
 	}
 	for _, r := range g.proj.Routines {
-		for _, b := range r.Blocks {
+		for _, rawBlock := range r.Blocks {
+			b := expandModelBlock(rawBlock)
 			switch b.Type {
 			case "flow.set", "flow.add", "bit.op", "math.op":
 				if strings.TrimSpace(b.Params["variable"]) != "" {
@@ -292,6 +294,17 @@ func (g *genCtx) collect() {
 			}
 		}
 	}
+}
+
+func (g *genCtx) modelIDsHeader() string {
+	var b strings.Builder
+	b.WriteString("/* 自动生成的器件族驱动 ID（与 tile_component_init_model 对应） */\n")
+	b.WriteString("#ifndef TILE_MODEL_IDS_H\n#define TILE_MODEL_IDS_H\n\n")
+	for i, c := range ListComponents() {
+		fmt.Fprintf(&b, "#define TILE_COMP_ID_%s %d\n", strings.ToUpper(c.ID), i+1)
+	}
+	b.WriteString("\n#endif /* TILE_MODEL_IDS_H */\n")
+	return b.String()
 }
 
 func (g *genCtx) addIncludeRaw(raw string) {
@@ -702,6 +715,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	pad := strings.Repeat("    ", indent)
 	var out strings.Builder
 	out.WriteString(pad + "/*@tile:" + r.ID + ":" + b.ID + "@*/\n")
+	b = expandModelBlock(b)
 
 	switch b.Type {
 	case "flow.loop":
@@ -890,9 +904,48 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			prefix := ModulePrefix(*m)
 			if m.Interface == "SPI" {
-				out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
-					cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(b.Params["rst_n"])))
+				sck := b.Params["sck"]
+				if sck == "" {
+					sck = "PA5"
+				}
+				mosi := b.Params["mosi"]
+				if mosi == "" {
+					mosi = "PA7"
+				}
+				miso := b.Params["miso"]
+				if miso == "" {
+					miso = "PA6"
+				}
+				out.WriteString(fmt.Sprintf("%stile_spi_init(%s, %s, %s, %s, %s);\n", pad,
+					cStringLit(b.Params["spi"]), cStringLit(sck), cStringLit(mosi), cStringLit(miso), cStringLit(b.Params["cs"])))
+				out.WriteString(fmt.Sprintf("%stile_gpio_init(%s, TILE_GPIO_OUT_PP);\n%stile_gpio_write(%s, 1);\n", pad, cStringLit(b.Params["cs"]), pad, cStringLit(b.Params["cs"])))
+				if m.Category == "g24" {
+					ce := b.Params["ce"]
+					if ce == "" {
+						ce = "PB2"
+					}
+					out.WriteString(fmt.Sprintf("%stile_gpio_init(%s, TILE_GPIO_OUT_PP);\n%stile_gpio_write(%s, 0);\n", pad, cStringLit(ce), pad, cStringLit(ce)))
+					out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
+						cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(ce)))
+				} else {
+					rst := b.Params["rst_n"]
+					if rst == "" {
+						rst = "PB1"
+					}
+					out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
+						cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst)))
+				}
 			} else {
+				baud := cIntValue(b.Params["baud"], 115200)
+				tx := b.Params["tx"]
+				if tx == "" {
+					tx = "PA9"
+				}
+				rx := b.Params["rx"]
+				if rx == "" {
+					rx = "PA10"
+				}
+				out.WriteString(fmt.Sprintf("%stile_uart_init(%s, %d, %s, %s);\n", pad, cStringLit(b.Params["uart"]), baud, cStringLit(tx), cStringLit(rx)))
 				out.WriteString(fmt.Sprintf("%s%s_Init(%s);\n", pad, prefix, cStringLit(b.Params["uart"])))
 			}
 		} else {
@@ -1037,7 +1090,19 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	case "at.command":
 		v := g.addVar(b.Params["variable"])
 		buf := g.addBuffer(b.Params["response"])
-		if strings.HasPrefix(buf, "value") && strings.TrimSpace(b.Params["response"]) == "" {
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			prefix := ModulePrefix(*m)
+			if strings.HasPrefix(buf, "value") && strings.TrimSpace(b.Params["response"]) == "" {
+				out.WriteString(pad + "{\n" + pad + "    char at_resp_tmp[256];\n")
+				out.WriteString(fmt.Sprintf("%s    %s = %s_AtCommand(%s, %s, %d, at_resp_tmp, (int)sizeof(at_resp_tmp));\n",
+					pad, v, prefix, cStringLit(b.Params["command"]), cStringLit(b.Params["expect"]), cIntValue(b.Params["timeout_ms"], 1000)))
+				out.WriteString(pad + "}\n")
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s = %s_AtCommand(%s, %s, %d, %s, (int)sizeof(%s));\n", pad, v,
+					prefix, cStringLit(b.Params["command"]), cStringLit(b.Params["expect"]),
+					cIntValue(b.Params["timeout_ms"], 1000), buf, buf))
+			}
+		} else if strings.HasPrefix(buf, "value") && strings.TrimSpace(b.Params["response"]) == "" {
 			out.WriteString(pad + "{\n" + pad + "    char at_resp_tmp[256];\n")
 			out.WriteString(fmt.Sprintf("%s    %s = tile_at_command(%s, %s, %s, %d, at_resp_tmp, (int)sizeof(at_resp_tmp));\n",
 				pad, v, cStringLit(b.Params["instance"]), cStringLit(b.Params["command"]), cStringLit(b.Params["expect"]), cIntValue(b.Params["timeout_ms"], 1000)))
@@ -1049,29 +1114,58 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "at.wifi_join":
 		v := g.addVar(b.Params["variable"])
-		out.WriteString(fmt.Sprintf("%s%s = tile_at_wifi_join(%s, %s, %s, %d);\n", pad, v,
-			cStringLit(b.Params["instance"]), cStringLit(b.Params["ssid"]), cStringLit(b.Params["password"]), cIntValue(b.Params["timeout_ms"], 15000)))
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s = %s_WiFiJoin(%s, %s, %d);\n", pad, v,
+				ModulePrefix(*m), cStringLit(b.Params["ssid"]), cStringLit(b.Params["password"]), cIntValue(b.Params["timeout_ms"], 15000)))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_at_wifi_join(%s, %s, %s, %d);\n", pad, v,
+				cStringLit(b.Params["instance"]), cStringLit(b.Params["ssid"]), cStringLit(b.Params["password"]), cIntValue(b.Params["timeout_ms"], 15000)))
+		}
 	case "at.tcp_connect":
 		v := g.addVar(b.Params["variable"])
-		out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_connect(%s, %s, %d, %d);\n", pad, v,
-			cStringLit(b.Params["instance"]), cStringLit(b.Params["host"]), cIntValue(b.Params["port"], 8080), cIntValue(b.Params["timeout_ms"], 5000)))
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s = %s_TcpConnect(%s, %d, %d);\n", pad, v,
+				ModulePrefix(*m), cStringLit(b.Params["host"]), cIntValue(b.Params["port"], 8080), cIntValue(b.Params["timeout_ms"], 5000)))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_connect(%s, %s, %d, %d);\n", pad, v,
+				cStringLit(b.Params["instance"]), cStringLit(b.Params["host"]), cIntValue(b.Params["port"], 8080), cIntValue(b.Params["timeout_ms"], 5000)))
+		}
 	case "at.tcp_send":
 		v := g.addVar(b.Params["variable"])
-		out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_send(%s, %s);\n", pad, v, cStringLit(b.Params["instance"]), cStringLit(b.Params["data"])))
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s = %s_TcpSend(%s);\n", pad, v, ModulePrefix(*m), cStringLit(b.Params["data"])))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_at_tcp_send(%s, %s);\n", pad, v, cStringLit(b.Params["instance"]), cStringLit(b.Params["data"])))
+		}
 	case "at.mqtt_publish":
 		v := g.addVar(b.Params["variable"])
-		out.WriteString(fmt.Sprintf("%s%s = tile_at_mqtt_publish(%s, %s, %s, %d, %d);\n", pad, v,
-			cStringLit(b.Params["instance"]), cStringLit(b.Params["topic"]), cStringLit(b.Params["payload"]),
-			cIntValue(b.Params["qos"], 0), cIntValue(b.Params["timeout_ms"], 5000)))
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s = %s_MqttPublish(%s, %s, %d, %d);\n", pad, v,
+				ModulePrefix(*m), cStringLit(b.Params["topic"]), cStringLit(b.Params["payload"]),
+				cIntValue(b.Params["qos"], 0), cIntValue(b.Params["timeout_ms"], 5000)))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_at_mqtt_publish(%s, %s, %s, %d, %d);\n", pad, v,
+				cStringLit(b.Params["instance"]), cStringLit(b.Params["topic"]), cStringLit(b.Params["payload"]),
+				cIntValue(b.Params["qos"], 0), cIntValue(b.Params["timeout_ms"], 5000)))
+		}
 	case "at.on_urc":
 		isrName := "isr_" + sanitizeCIdent(b.ID)
-		out.WriteString(fmt.Sprintf("%stile_at_on_urc(%s, %s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["keyword"]), isrName))
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			out.WriteString(fmt.Sprintf("%s%s_OnURC(%s, %s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["keyword"]), isrName))
+		} else {
+			out.WriteString(fmt.Sprintf("%stile_at_on_urc(%s, %s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["keyword"]), isrName))
+		}
 		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
 	case "component.init":
 		cid := ComponentIDFromChoice(b.Params["component"])
 		if c := ComponentByID(cid); c != nil {
-			out.WriteString(fmt.Sprintf("%stile_component_init(%d, %s, %s, %s); /* %s %s, 兼容型号: %s */\n", pad,
-				componentDriverID(c.ID), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, c.Models))
+			if model := strings.TrimSpace(b.Params["model"]); model != "" {
+				out.WriteString(fmt.Sprintf("%stile_component_init_model(%d, %s, %s, %s, %s); /* %s %s · %s */\n", pad,
+					componentDriverID(c.ID), cStringLit(model), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, model))
+			} else {
+				out.WriteString(fmt.Sprintf("%stile_component_init(%d, %s, %s, %s); /* %s %s, 兼容型号: %s */\n", pad,
+					componentDriverID(c.ID), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, c.Models))
+			}
 		} else {
 			g.warn("元器件初始化块引用了未知器件")
 			out.WriteString(pad + "/* 未知元器件 */\n")
@@ -1079,10 +1173,18 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	case "component.read":
 		v := g.addVar(b.Params["variable"])
 		cid := ComponentIDFromChoice(b.Params["component"])
-		out.WriteString(fmt.Sprintf("%s%s = tile_component_read(%d, %s);\n", pad, v, componentDriverID(cid), cStringLit(b.Params["channel"])))
+		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+			out.WriteString(fmt.Sprintf("%s%s = tile_component_read_model(%d, %s, %s);\n", pad, v, componentDriverID(cid), cStringLit(model), cStringLit(b.Params["channel"])))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = tile_component_read(%d, %s);\n", pad, v, componentDriverID(cid), cStringLit(b.Params["channel"])))
+		}
 	case "component.write":
 		cid := ComponentIDFromChoice(b.Params["component"])
-		out.WriteString(fmt.Sprintf("%stile_component_write(%d, %s, %s);\n", pad, componentDriverID(cid), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
+		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+			out.WriteString(fmt.Sprintf("%stile_component_write_model(%d, %s, %s, %s);\n", pad, componentDriverID(cid), cStringLit(model), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
+		} else {
+			out.WriteString(fmt.Sprintf("%stile_component_write(%d, %s, %s);\n", pad, componentDriverID(cid), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
+		}
 	case "component.on_irq":
 		isrName := "isr_" + sanitizeCIdent(b.ID)
 		ev := 0
@@ -1094,7 +1196,11 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			}
 		}
 		cid := ComponentIDFromChoice(b.Params["component"])
-		out.WriteString(fmt.Sprintf("%stile_component_on_event(%d, %d, %s); /* %s */\n", pad, componentDriverID(cid), ev, isrName, b.Params["event"]))
+		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+			out.WriteString(fmt.Sprintf("%stile_component_on_event_model(%d, %s, %d, %s); /* %s */\n", pad, componentDriverID(cid), cStringLit(model), ev, isrName, b.Params["event"]))
+		} else {
+			out.WriteString(fmt.Sprintf("%stile_component_on_event(%d, %d, %s); /* %s */\n", pad, componentDriverID(cid), ev, isrName, b.Params["event"]))
+		}
 		g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
 	case "dma.init":
 		length := cIntValue(b.Params["length"], 64)
@@ -1626,6 +1732,7 @@ void tile_pwm_output(const char *timer, const char *channel, const char *pin, in
 
 void tile_uart_init(const char *instance, int baud, const char *tx, const char *rx);
 void tile_uart_send(const char *instance, const char *text);
+void tile_uart_send_bytes(const char *instance, const uint8_t *data, int len);
 int  tile_uart_recv(const char *instance, uint8_t *buf, int max_len);
 
 void tile_i2c_init(const char *instance, int speed, const char *scl, const char *sda);
@@ -1658,14 +1765,22 @@ int  tile_component_read(int driver_id, const char *channel);
 void tile_component_write(int driver_id, const char *channel, const char *value);
 void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler);
 
+/* 具体型号器件接口（按型号专属积木生成） */
+void tile_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address);
+int  tile_component_read_model(int driver_id, const char *model, const char *channel);
+void tile_component_write_model(int driver_id, const char *model, const char *channel, const char *value);
+void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler);
+
 #endif /* TILE_HAL_H */
 `
 
 const tilePlatformSource = `/* TileMCU 主机仿真平台层
  * 在 PC 上运行时打印全部外设调用；移植到 MCU 时用真实 SDK 替换实现。
  */
+#include "tile_model_ids.h"
 #include "tile_hal.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -1759,6 +1874,14 @@ void tile_uart_init(const char *instance, int baud, const char *tx, const char *
 void tile_uart_send(const char *instance, const char *text)
 {
     printf("[uart] %s send: %s\n", instance, text ? text : "");
+}
+
+void tile_uart_send_bytes(const char *instance, const uint8_t *data, int len)
+{
+    int i;
+    printf("[uart] %s send %d bytes:", instance, len);
+    for (i = 0; data && i < len; ++i) printf(" %02X", data[i]);
+    printf("\n");
 }
 
 int tile_uart_recv(const char *instance, uint8_t *buf, int max_len)
@@ -1886,5 +2009,257 @@ void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler)
 {
     (void)handler;
     printf("[component] driver=%d event=%d callback registered\n", driver_id, event);
+}
+
+/* ===== 具体型号器件驱动（按型号专属积木生成，走真实 GPIO/ADC/I2C/SPI/UART） ===== */
+static const char *g_comp_pin = "PA0";
+static const char *g_comp_bus = "GPIO";
+static const char *g_comp_model = "";
+static int g_comp_addr = 0;
+
+static int tile_comp_parse_addr(const char *address)
+{
+    if (!address || !address[0] || strcmp(address, "-") == 0) return 0;
+    return (int)strtol(address, NULL, 0);
+}
+
+void tile_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address)
+{
+    g_comp_model = model ? model : "";
+    if (pin && pin[0]) g_comp_pin = pin;
+    if (bus && bus[0]) g_comp_bus = bus;
+    g_comp_addr = tile_comp_parse_addr(address);
+    printf("[component] init %s driver=%d pin=%s bus=%s addr=0x%02X\n", g_comp_model, driver_id, g_comp_pin, g_comp_bus, g_comp_addr);
+    switch (driver_id) {
+    case TILE_COMP_ID_DHT:
+    case TILE_COMP_ID_DS18B20:
+        tile_gpio_init(g_comp_pin, TILE_GPIO_OUT_OD); tile_gpio_write(g_comp_pin, 1); break;
+    case TILE_COMP_ID_TH_I2C:
+    case TILE_COMP_ID_ENV_PRESSURE:
+    case TILE_COMP_ID_CO2_I2C:
+    case TILE_COMP_ID_LIGHT_I2C:
+    case TILE_COMP_ID_TOF:
+    case TILE_COMP_ID_POWER_I2C:
+    case TILE_COMP_ID_WEIGHT:
+    case TILE_COMP_ID_IR_TEMP:
+    case TILE_COMP_ID_OLED:
+    case TILE_COMP_ID_LCD_CHAR:
+    case TILE_COMP_ID_TFT:
+    case TILE_COMP_ID_EEPROM:
+    case TILE_COMP_ID_RTC:
+    case TILE_COMP_ID_IO_EXPAND:
+    case TILE_COMP_ID_IMU:
+    case TILE_COMP_ID_BIOMED:
+        tile_i2c_init(g_comp_bus, 100000, "PB6", "PB7"); break;
+    case TILE_COMP_ID_THERMOCOUPLE:
+    case TILE_COMP_ID_SPI_FLASH:
+    case TILE_COMP_ID_SDCARD:
+    case TILE_COMP_ID_DAC_ADC:
+        tile_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin); break;
+    case TILE_COMP_ID_CO2_UART:
+    case TILE_COMP_ID_DUST_UART:
+        tile_uart_init(g_comp_bus, 9600, "PA9", "PA10"); break;
+    case TILE_COMP_ID_MQ_GAS:
+    case TILE_COMP_ID_LIGHT_ADC:
+    case TILE_COMP_ID_SOIL:
+    case TILE_COMP_ID_ENV_ADC:
+    case TILE_COMP_ID_POWER_ADC:
+    case TILE_COMP_ID_DUST_ADC:
+        tile_gpio_init(g_comp_pin, TILE_GPIO_ANALOG); break;
+    case TILE_COMP_ID_PIR:
+    case TILE_COMP_ID_HALL:
+    case TILE_COMP_ID_TOUCH:
+    case TILE_COMP_ID_INPUT_HID:
+    case TILE_COMP_ID_IR:
+        tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
+    case TILE_COMP_ID_RELAY:
+    case TILE_COMP_ID_LED:
+    case TILE_COMP_ID_BUZZER:
+    case TILE_COMP_ID_MOTOR:
+    case TILE_COMP_ID_SERVO:
+    case TILE_COMP_ID_STEPPER:
+    case TILE_COMP_ID_ULTRASONIC:
+        tile_gpio_init(g_comp_pin, TILE_GPIO_OUT_PP); tile_gpio_write(g_comp_pin, 0); break;
+    default:
+        tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
+    }
+}
+
+int tile_component_read_model(int driver_id, const char *model, const char *channel)
+{
+    const char *ch = channel ? channel : "value";
+    const char *md = model ? model : g_comp_model;
+    int raw = 0, i = 0;
+    int addr = g_comp_addr;
+    printf("[component] read %s driver=%d channel=%s\n", md, driver_id, ch);
+    switch (driver_id) {
+    case TILE_COMP_ID_DHT:
+        /* 单总线启动时序 + 40bit 采样 */
+        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(20);
+        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
+        for (i = 0; i < 40; ++i) {
+            int wait = 0;
+            while (tile_gpio_read(g_comp_pin) && wait++ < 200) { }
+            raw = (raw << 1) | (tile_gpio_read(g_comp_pin) ? 1 : 0);
+        }
+        if (strstr(ch, "humidity")) return (raw >> 24) & 0xFF;
+        return ((raw >> 8) & 0xFF) + (((raw >> 16) & 0xFF) * 10) / 26;
+    case TILE_COMP_ID_DS18B20:
+        /* 1-Wire 复位 + 跳过 ROM(0xCC) + 启动转换(0x44) */
+        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(1);
+        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
+        raw = tile_gpio_read(g_comp_pin);
+        for (i = 0; i < 8; ++i) { tile_gpio_write(g_comp_pin, 0); tile_gpio_write(g_comp_pin, 1); }
+        return (raw & 0xFF) * 100 / 16;
+    case TILE_COMP_ID_TH_I2C: {
+        int reg = strstr(md, "SHT") ? 0xF3 : (strstr(md, "AHT") ? 0xAC : (strstr(md, "Si70") ? 0xE0 : 0x00));
+        if (addr == 0) addr = strstr(md, "SHT") ? 0x44 : (strstr(md, "AHT") ? 0x38 : 0x40);
+        raw = tile_i2c_read_reg(g_comp_bus, addr, reg);
+        if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
+        return ((raw & 0xFF) * 80 / 255) - 20;
+    }
+    case TILE_COMP_ID_THERMOCOUPLE:
+    case TILE_COMP_ID_SPI_FLASH:
+    case TILE_COMP_ID_DAC_ADC: {
+        uint8_t hi = tile_spi_transfer(g_comp_bus, 0x00);
+        uint8_t lo = tile_spi_transfer(g_comp_bus, 0x00);
+        raw = ((int)hi << 8) | lo;
+        if (driver_id == TILE_COMP_ID_THERMOCOUPLE) return (raw >> 3) / 4;
+        return raw;
+    }
+    case TILE_COMP_ID_ENV_PRESSURE:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA);
+        return strstr(ch, "pressure") ? (100000 + (raw & 0xFF) * 100) : (((raw & 0xFF) * 80 / 255) - 20) * 100;
+    case TILE_COMP_ID_CO2_I2C:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x61, 0x08);
+        return (raw & 0xFF) * 1600 / 255;
+    case TILE_COMP_ID_CO2_UART: {
+        uint8_t req[9] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79};
+        uint8_t resp[9] = {0};
+        tile_uart_send_bytes(g_comp_bus, req, 9);
+        tile_uart_recv(g_comp_bus, resp, 9);
+        if (resp[0] == 0xFF && resp[1] == 0x86) return ((int)resp[2] << 8) | resp[3];
+        return 0;
+    }
+    case TILE_COMP_ID_MQ_GAS:
+    case TILE_COMP_ID_LIGHT_ADC:
+    case TILE_COMP_ID_SOIL:
+    case TILE_COMP_ID_ENV_ADC:
+    case TILE_COMP_ID_POWER_ADC:
+    case TILE_COMP_ID_DUST_ADC: {
+        int adc = tile_adc_read(g_comp_bus, 0);
+        if (driver_id == TILE_COMP_ID_MQ_GAS) return (adc > 4095 ? 4095 : adc) * 5000 / 4095;
+        if (driver_id == TILE_COMP_ID_SOIL && strstr(ch, "humidity")) return 100 - (adc > 4095 ? 4095 : adc) * 100 / 4095;
+        return adc;
+    }
+    case TILE_COMP_ID_PIR:
+    case TILE_COMP_ID_TOUCH:
+    case TILE_COMP_ID_HALL:
+    case TILE_COMP_ID_INPUT_HID:
+    case TILE_COMP_ID_IR:
+        return tile_gpio_read(g_comp_pin);
+    case TILE_COMP_ID_ULTRASONIC:
+        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(1);
+        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
+        tile_gpio_write(g_comp_pin, 0);
+        for (i = 0; i < 30000; ++i) { if (tile_gpio_read(g_comp_pin)) raw++; }
+        return raw / 58 + 1;
+    case TILE_COMP_ID_TOF:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x00);
+        return (raw & 0xFF) * 10;
+    case TILE_COMP_ID_IMU:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, strstr(ch, "gyro") ? 0x43 : 0x3B);
+        return (int)(int16_t)raw;
+    case TILE_COMP_ID_POWER_I2C:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x40, strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02));
+        return raw;
+    case TILE_COMP_ID_WEIGHT:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x60, 0x00);
+        return raw;
+    case TILE_COMP_ID_IR_TEMP:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x5A, 0x07);
+        return ((raw & 0xFF) * 100) / 2 - 2000;
+    case TILE_COMP_ID_BIOMED:
+        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x57, 0x03);
+        return raw & 0xFF;
+    case TILE_COMP_ID_DUST_UART: {
+        uint8_t cmd[4] = {0xFF, 0x01, 0x86, 0x00};
+        uint8_t resp[32] = {0};
+        tile_uart_send_bytes(g_comp_bus, cmd, 4);
+        tile_uart_recv(g_comp_bus, resp, 32);
+        return ((int)resp[4] << 8) | resp[5];
+    }
+    default:
+        return tile_gpio_read(g_comp_pin);
+    }
+}
+
+void tile_component_write_model(int driver_id, const char *model, const char *channel, const char *value)
+{
+    const char *ch = channel ? channel : "value";
+    const char *val = value ? value : "1";
+    const char *md = model ? model : g_comp_model;
+    int iv = atoi(val);
+    int addr = g_comp_addr;
+    printf("[component] write %s driver=%d channel=%s value=%s\n", md, driver_id, ch, val);
+    switch (driver_id) {
+    case TILE_COMP_ID_RELAY:
+    case TILE_COMP_ID_LED:
+        if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) iv = 1;
+        if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
+        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
+        break;
+    case TILE_COMP_ID_BUZZER:
+        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
+        break;
+    case TILE_COMP_ID_SERVO:
+        if (iv < 0) iv = 0; if (iv > 180) iv = 180;
+        tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
+        break;
+    case TILE_COMP_ID_MOTOR:
+        if (iv < 0) iv = 0; if (iv > 100) iv = 100;
+        tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
+        break;
+    case TILE_COMP_ID_STEPPER:
+        tile_pwm_output("TIM4", "CH1", g_comp_pin, 200, 50);
+        tile_delay_ms((unsigned)(iv > 0 ? iv : 1) * 2);
+        tile_pwm_output("TIM4", "CH1", g_comp_pin, 200, 0);
+        break;
+    case TILE_COMP_ID_OLED:
+    case TILE_COMP_ID_LCD_CHAR:
+    case TILE_COMP_ID_TFT: {
+        size_t i;
+        for (i = 0; val[i] && i < 32; ++i) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x40, (unsigned char)val[i]);
+        break;
+    }
+    case TILE_COMP_ID_EEPROM:
+        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x50, 0x00, iv & 0xFF);
+        break;
+    case TILE_COMP_ID_RTC:
+        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x68, 0x00, iv & 0xFF);
+        break;
+    case TILE_COMP_ID_IO_EXPAND:
+        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x20, 0x01, iv & 0xFF);
+        break;
+    case TILE_COMP_ID_SPI_FLASH:
+    case TILE_COMP_ID_SDCARD:
+        tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        break;
+    case TILE_COMP_ID_DAC_ADC:
+        tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
+        break;
+    default:
+        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
+        break;
+    }
+}
+
+void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler)
+{
+    const char *edge = (event == 4 || event == 5) ? TILE_EDGE_FALLING : TILE_EDGE_RISING;
+    (void)driver_id;
+    (void)model;
+    tile_exti_attach(g_comp_pin, edge, handler);
+    printf("[component] %s event=%d callback registered\n", g_comp_model, event);
 }
 `

@@ -282,6 +282,24 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 		col.Children(func() {
 			if query != "" {
 				shown := 0
+				modelResults := SearchModelBlocks(query)
+				if len(modelResults) > 0 {
+					sectionLabel(c, p, "stack-line", "型号专属积木 · 按型号命中", fmt.Sprintf("%d 个", len(modelResults)))
+					for _, def := range modelResults {
+						cat := "module:" + def.FamilyID
+						sub := def.FamilyName + " · " + def.FamilyIface + " · " + def.Description
+						if def.ModelKind == "component" {
+							if cs := ComponentByID(def.FamilyID); cs != nil {
+								cat = "component:" + cs.Group
+							}
+							sub = def.FamilyName + " · " + def.FamilyIface + " · 型号专属积木，固定型号 " + def.ModelName
+						} else {
+							sub = def.ModelVendor + " · " + def.FamilyIface + " · " + def.Description
+						}
+						a.paletteItem(c, p, def.Type, "", def.Name, sub, cat)
+						shown++
+					}
+				}
 				for _, def := range blockDefs {
 					if def.Hidden {
 						continue
@@ -294,11 +312,11 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					shown++
 				}
 				for _, m := range ListModules() {
-					hay := strings.ToLower(m.Name + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir + " " + ModuleSeriesText(m.Category))
+					hay := strings.ToLower(m.Name + " " + m.Vendor + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir + " " + ModuleSeriesText(m.Category) + " " + strings.Join(m.Aliases, " "))
 					if !strings.Contains(hay, query) {
 						continue
 					}
-					a.paletteModuleItem(c, p, m)
+					a.paletteModelGroup(c, p, m)
 					shown++
 				}
 				for _, cs := range ListComponents() {
@@ -310,7 +328,7 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					shown++
 				}
 				if shown == 0 {
-					ui.Text(c, "没有匹配的积木、模块或元器件。试试搜索“GPIO”“LoRa”“UWB”“AT”“DHT22”“OLED”“MQ-2”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
+					ui.Text(c, "没有匹配的积木、模块或元器件。试试搜索“Ra-01”“E22-400T22S”“ESP-01S”“MQ-2”“DHT11”“HC-SR501”。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
 				}
 				return
 			}
@@ -358,50 +376,66 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
 				}
 			}
-			// Built-in Ai-Thinker module components grouped by category.
-			modCats := []struct {
-				id, title string
-			}{
-				{"lora", "LoRa 模块组件"},
-				{"g24", "2.4G 模块组件"},
-				{"rf433", "RF433 模块组件"},
-				{"uwb", "UWB 模块组件"},
+			// Multi-vendor wireless module library, every model expands to its own blocks.
+			modCats := []string{"lora", "lora_uart", "lorawan", "wifi", "nbiot", "cat1", "gsm", "ble", "gnss", "g24", "rf433", "uwb"}
+			modHints := map[string]string{
+				"lora":     "SPI 接口（SX127x / SX126x / LLCC68 / RFM9x / E22 / DRF 等）：初始化后直接接「LoRa 参数配置 → 进入接收 / 发送 → 收到消息回调」，全部通过 SPI 寄存器与命令控制。",
+				"lora_uart": "UART / AT 接口 LoRa 模组：通过串口 AT 指令配置频率、扩频因子、功率，支持收发、休眠与回调。",
+				"lorawan":  "LoRaWAN 模组（Ra-08 / E220 / LM401 等）：参数配置 → OTAA/ABP 入网 → 上行发送 / 下行接收。",
+				"wifi":     "乐鑫 / 安信可 ESP 系列 WiFi AT 模组：串口初始化 → AT 指令 / 连接热点 / TCP / MQTT / URC 监听。",
+				"nbiot":    "移远 / 中移 / 芯讯通 / 有方 NB-IoT 模组：串口初始化 → AT 指令 / 注网 / TCP / MQTT / URC。",
+				"cat1":     "4G Cat.1 模组：移远 / 合宙 / 中移 / 芯讯通，串口 AT 控制。",
+				"gsm":      "GSM / GPRS 模组：SIMCom / 移远 / 合宙。",
+				"ble":      "蓝牙串口 / BLE AT 模组：HC / JDY / DX 系列。",
+				"gnss":     "GNSS 定位模组：u-blox / 中科微 / 移远 / BN 系列，NMEA 接收与配置。",
+				"g24":      "2.4G SPI 模组（nRF24L01 / XL2400 / LT8920 / CC2500 / A7105 等）：SPI 寄存器配置与收发。",
+				"rf433":    "RF433 无线串口模组：AT 指令与透传收发。",
+				"uwb":      "UWB 模组：AT 测距与收发。",
 			}
-			for _, mc := range modCats {
-				first := true
+			for _, cat := range modCats {
+				mods := make([]ModuleSpec, 0)
 				for _, m := range ListModules() {
-					if m.Category != mc.id {
-						continue
+					if m.Category == cat {
+						mods = append(mods, m)
 					}
-					if first {
-						sectionLabel(c, p, moduleIconName(mc.id), mc.title, fmt.Sprintf("%d 款 · %d 个兼容型号", countModulesInCategory(mc.id), len(ModuleSeriesNames(mc.id))))
-						if mc.id == "lora" {
-							ui.Text(c, "全系列："+ModuleSeriesText("lora")).FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
-							ui.Text(c, "点击或拖入会添加「模块初始化」；其他参数配置、进入接收、休眠、RSSI/SNR、LoRaWAN 配置/入网/收发、监听消息与中断回调请用上方「无线模块操作」积木，并在属性面板选择对应型号。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 4)
-						}
-						first = false
-					}
-					a.paletteModuleItem(c, p, m)
+				}
+				if len(mods) == 0 {
+					continue
+				}
+				sectionLabel(c, p, moduleIconName(cat), ModuleCategoryLabel(cat)+" 模组 · 型号专属积木", fmt.Sprintf("%d 款", len(mods)))
+				if hint := modHints[cat]; hint != "" {
+					ui.Text(c, hint).FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+				}
+				for _, m := range mods {
+					a.paletteModelGroup(c, p, m)
 				}
 			}
 			// Component / sensor / actuator / display library.
 			components := ListComponents()
 			if len(components) > 0 {
-				sectionLabel(c, p, "sensor-line", "传感器与元器件库", fmt.Sprintf("%d 类 · 型号全部列出", len(components)))
-				ui.Text(c, "点击或拖入即可添加「元器件初始化」积木；下方与属性面板均完整列出同驱动的全部兼容型号，不省略、不偷懒。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
+				sectionLabel(c, p, "sensor-line", "传感器与元器件库 · 按具体型号", fmt.Sprintf("%d 类 · 点开型号拿专属积木", len(components)))
+				ui.Text(c, "每个元器件族都可展开：第一项为通用初始化，下面列出该族全部具体型号的专属积木（如「DHT11 读取温度」「MQ-2 读取气体浓度」「HC-SR501 人体感应」），支持按型号搜索。").FontSize(10.2).TextColor(p.Text4).Wrap().Padding(2, 8, 4, 2)
 				for _, group := range ComponentGroups() {
 					sectionLabel(c, p, componentGroupIconName(group), group, "")
 					for _, cs := range components {
 						if cs.Group != group {
 							continue
 						}
-						a.paletteComponentItem(c, p, cs)
+						a.paletteComponentFamily(c, p, cs)
 					}
 				}
 			}
-			ui.Text(c, fmt.Sprintf("现有 %d 个 Ai-Thinker 官方驱动模块（%d 个同驱动兼容型号）与 %d 类元器件/传感器，均可在属性面板查看完整型号列表。", len(ListModules()), totalModuleSeriesModels(), len(components))).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
+			ui.Text(c, fmt.Sprintf("现有 %d 个多厂商无线模组（%d 个独立型号）、%d 类元器件/传感器与 %d 个型号专属积木，均支持搜索结果直达。", len(ListModules()), totalModelBlockModels(), len(components), ModelBlockCount())).FontSize(10.3).TextColor(p.Text4).Wrap().Padding(6, 6, 8, 6)
 		})
 	})
+}
+
+func totalModelBlockModels() int {
+	seen := map[string]bool{}
+	for _, m := range ListModules() {
+		seen[m.Name] = true
+	}
+	return len(seen)
 }
 
 func countModulesInCategory(cat string) int {
@@ -469,6 +503,84 @@ func (a *App) paletteComponentItem(c *ui.Context, p palette, cs ComponentSpec) {
 	modelList := strings.Split(cs.Models, " / ")
 	sub := fmt.Sprintf("%s · 全部 %d 款：%s", cs.Interface, len(modelList), cs.Models)
 	a.paletteItem(c, p, "component.init", cs.ID, cs.Name, sub, "component:"+cs.Group)
+}
+
+// paletteExpandHeader renders an expandable model/family row. Click folds or
+// unfolds the model-specific blocks beneath it; only one group stays open so
+// long multi-vendor lists remain manageable.
+func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title, sub, accentKey, badgeText string) bool {
+	expanded := a.paletteExpanded == key
+	accent := categoryColor(accentKey, p)
+	row := ui.ButtonBase(c).FillWidth().Height(48).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Border(1, p.Border).Background(p.Surface2)
+	if expanded {
+		row = row.Border(1, p.Accent).Background(p.AccentSoft)
+	} else if row.Hovered() {
+		row = row.Background(p.Hover)
+	}
+	if row.Clicked() {
+		if expanded {
+			a.paletteExpanded = ""
+		} else {
+			a.paletteExpanded = key
+		}
+	}
+	row.Children(func() {
+		ui.Box(c).Width(30).Height(30).Radius(8).Background(accent.Alpha(0.14)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+			ui.Icon(c, remixIcon(iconName)).FontSize(16).TextColor(accent)
+		})
+		ui.Column(c).Grow(1).Gap(1).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+				ui.Text(c, fitRunes(title, 22)).FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
+				if badgeText != "" {
+					ui.Text(c, badgeText).FontSize(9.5).TextColor(p.Text3).Padding(1, 5).Radius(6).Background(p.Surface).SingleLine()
+				}
+			})
+			ui.Text(c, fitRunes(sub, 36)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+		})
+		chevron := "arrow-down-s-line"
+		if expanded {
+			chevron = "arrow-up-s-line"
+		}
+		ui.Icon(c, remixIcon(chevron)).FontSize(16).TextColor(p.Text3).Shrink(0)
+	})
+	return expanded
+}
+
+// paletteModelGroup renders one wireless module model; expanding it shows the
+// model's own init / config / send / receive / callback blocks.
+func (a *App) paletteModelGroup(c *ui.Context, p palette, m ModuleSpec) {
+	key := "mod:" + m.Name
+	defs := ModelBlocksForModule(m.Name)
+	sub := fmt.Sprintf("%s · %s · %s · %d 个型号专属积木", m.Vendor, m.Chip, m.Interface, len(defs))
+	expanded := a.paletteExpandHeader(c, p, key, moduleIconName(m.Category), m.Name, sub, "module:"+m.Category, fmt.Sprintf("%d", len(defs)))
+	if !expanded {
+		return
+	}
+	for _, def := range defs {
+		desc := def.Description
+		if def.OpType == "module.init" {
+			desc = "先拖入初始化块并接在程序开头，再把下方参数配置/收发/回调积木接在它后面"
+		}
+		a.paletteItem(c, p, def.Type, "", def.Name, desc, "module:"+m.Category)
+	}
+}
+
+// paletteComponentFamily renders one component family; expanding it lists the
+// generic entry plus every concrete model's own blocks.
+func (a *App) paletteComponentFamily(c *ui.Context, p palette, cs ComponentSpec) {
+	key := "fam:" + cs.ID
+	defs := ModelBlocksForFamily(cs.ID)
+	modelList := strings.Split(cs.Models, " / ")
+	sub := fmt.Sprintf("%s · %s · %d 个型号专属积木", cs.Interface, cs.Models, len(defs))
+	expanded := a.paletteExpandHeader(c, p, key, componentIconName(cs), cs.Name, sub, "component:"+cs.Group, fmt.Sprintf("%d 款", len(modelList)))
+	if !expanded {
+		return
+	}
+	a.paletteItem(c, p, "component.init", cs.ID, "通用 · "+cs.Name+" 初始化", fmt.Sprintf("全部 %d 款兼容型号通用入口，拖入后在属性面板选择型号", len(modelList)), "component:"+cs.Group)
+	for _, def := range defs {
+		desc := def.ModelName + " · " + def.Description
+		a.paletteItem(c, p, def.Type, "", def.Name, desc, "component:"+cs.Group)
+	}
 }
 
 func (a *App) routinesTab(c *ui.Context, p palette) {

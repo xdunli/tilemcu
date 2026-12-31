@@ -22,6 +22,7 @@ type ParamDef struct {
 	Help        string
 	Multiline   bool
 	Important   bool
+	Locked      bool // preset by a model-specific block; read-only in inspector
 }
 
 // BlockDef defines a block type in the visual language.
@@ -41,6 +42,17 @@ type BlockDef struct {
 	CodeTemplate string
 	// MatchRules lists reverse-engineered C patterns handled by the parser.
 	MatchRules []string
+	// Model-specific block metadata. OpType points at the shared operation
+	// implementation, while ModelName/ModelKind pin the exact module or
+	// component so blocks are truly per-model and searchable by model name.
+	OpType      string
+	ModelKind   string // "module" | "component"
+	ModelName   string
+	ModelVendor string
+	FamilyID    string
+	FamilyName  string
+	FamilyIface string
+	ModelIndex  int // 1-based position in catalog for UI grouping
 }
 
 const (
@@ -304,10 +316,17 @@ func buildBlockDefs() []*BlockDef {
 		Inputs: ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{
 			moduleParam("all"),
 			{Key: "spi", Label: "SPI 实例（LoRa/2.4G）", Kind: "select", Dynamic: "spi", Default: "SPI1"},
-			{Key: "uart", Label: "UART 实例（RF433/UWB）", Kind: "select", Dynamic: "uart", Default: "USART1"},
+			{Key: "uart", Label: "UART 实例（AT/串口模组）", Kind: "select", Dynamic: "uart", Default: "USART1"},
 			pinParam("cs", "CS 引脚（LoRa/2.4G）", "PA4"),
 			pinParam("irq", "IRQ 引脚（LoRa/2.4G）", "PB0"),
-			pinParam("rst_n", "RST 引脚（LoRa/2.4G）", "PB1"),
+			pinParam("rst_n", "RST 引脚（LoRa）", "PB1"),
+			pinParam("ce", "CE 引脚（2.4G）", "PB2"),
+			pinParam("sck", "SCK 引脚（SPI 时钟）", "PA5"),
+			pinParam("mosi", "MOSI 引脚（SPI 主机输出）", "PA7"),
+			pinParam("miso", "MISO 引脚（SPI 主机输入）", "PA6"),
+			{Key: "baud", Label: "串口波特率（UART 模组）", Kind: "select", Default: "115200", Options: []string{"9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"}},
+			pinParam("tx", "TX 引脚（UART 发送）", "PA9"),
+			pinParam("rx", "RX 引脚（UART 接收）", "PA10"),
 		}})
 	add(&BlockDef{Type: "module.send", Name: "无线发送", Category: "无线模块", Description: "通过选中的无线模块发送文本或字节数据。",
 		Inputs: ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{
@@ -566,7 +585,10 @@ func isLoRaFamilyOp(t string) bool {
 }
 
 func BlockDefByType(t string) *BlockDef {
-	return blockDefIndex[t]
+	if d := blockDefIndex[t]; d != nil {
+		return d
+	}
+	return modelBlockByType(t)
 }
 
 func BlocksForCategory(cat string) []*BlockDef {
@@ -582,6 +604,12 @@ func BlocksForCategory(cat string) []*BlockDef {
 func BlockLabel(b *Block, p *Project) string {
 	if b == nil {
 		return ""
+	}
+	if def := BlockDefByType(b.Type); def != nil && def.OpType != "" {
+		if b.Label != "" && b.Label != def.Name {
+			return b.Label
+		}
+		return def.Name
 	}
 	if b.Label != "" && b.Label != "undefined" {
 		// User custom labels win; otherwise use dynamic readable labels.
@@ -741,7 +769,17 @@ func BlockSummary(b *Block, p *Project) string {
 	if b == nil {
 		return ""
 	}
-	switch b.Type {
+	if def := BlockDefByType(b.Type); def != nil && def.OpType != "" && def.ModelKind == "component" {
+		if b.Type != "" && strings.HasPrefix(b.Type, "part.") {
+			channel := b.Params["channel"]
+			if channel != "" && (def.OpType == "component.read" || def.OpType == "component.write") {
+				return truncateText(channel+" · "+def.FamilyName, 30)
+			}
+			return def.FamilyName + " · " + def.ModelName
+		}
+	}
+	baseType := blockBaseType(b.Type)
+	switch baseType {
 	case "module.init":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			if m.Interface == "SPI" {

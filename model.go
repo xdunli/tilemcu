@@ -422,6 +422,19 @@ func NormalizeBlockParams(b *Block, chip *ChipSpec, p *Project, r *Routine) {
 	if chip == nil {
 		chip = ChipByName(DefaultChipName)
 	}
+	if def.OpType != "" {
+		if def.ModelKind == "module" && def.ModelName != "" {
+			b.Params["module"] = def.ModelName
+		}
+		if def.ModelKind == "component" {
+			if def.FamilyID != "" {
+				b.Params["component"] = def.FamilyID
+			}
+			if def.ModelName != "" {
+				b.Params["model"] = def.ModelName
+			}
+		}
+	}
 	for _, pd := range def.Params {
 		val := b.Params[pd.Key]
 		if val == "" {

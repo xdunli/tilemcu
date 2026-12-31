@@ -211,14 +211,26 @@ func iconBadge(c *ui.Context, iconName, text string, fg, bg ui.Color) ui.Element
 
 func moduleIconName(cat string) string {
 	switch cat {
-	case "lora":
+	case "lora", "lora_uart":
 		return "radar-line"
+	case "lorawan":
+		return "broadcast-line"
 	case "g24":
 		return "broadcast-line"
 	case "rf433":
 		return "radio-line"
 	case "uwb":
 		return "crosshair-2-line"
+	case "wifi":
+		return "wifi-line"
+	case "nbiot", "cat1":
+		return "signal-tower-line"
+	case "gsm":
+		return "smartphone-line"
+	case "ble":
+		return "bluetooth-line"
+	case "gnss":
+		return "map-pin-line"
 	}
 	return "wifi-line"
 }
@@ -335,7 +347,16 @@ func blockIconName(def *BlockDef) string {
 	if def == nil {
 		return "code-line"
 	}
-	t := def.Type
+	if def.ModelKind == "module" {
+		return moduleIconName(def.FamilyID)
+	}
+	if def.ModelKind == "component" {
+		if cs := ComponentByID(def.FamilyID); cs != nil {
+			return componentIconName(*cs)
+		}
+		return "sensor-line"
+	}
+	t := blockBaseType(def.Type)
 	switch t {
 	case "flow.loop", "flow.for":
 		return "loop-left-line"
@@ -409,6 +430,9 @@ func blockIconName(def *BlockDef) string {
 func blockIconForBlock(b *Block) string {
 	if b == nil {
 		return "code-line"
+	}
+	if def := BlockDefByType(b.Type); def != nil && def.ModelKind != "" {
+		return blockIconName(def)
 	}
 	switch {
 	case b.Type == "module.init" || strings.HasPrefix(b.Type, "module.") ||

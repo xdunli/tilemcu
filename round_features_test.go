@@ -62,20 +62,23 @@ func TestComponentLibraryAndModuleSeriesCompleteness(t *testing.T) {
 			t.Fatalf("DHT help should list %s, got %s", want, dhtHelp)
 		}
 	}
-	if got := len(ModuleSeriesNames("g24")); got != 14 {
-		t.Fatalf("2.4G series count=%d want 14 (10 NF models + 4 transceiver names)", got)
+	if got := len(ModuleSeriesNames("g24")); got < 20 {
+		t.Fatalf("2.4G series count=%d want 20+ multi-vendor models (ND/NRF24/XL2400/XL2422...)", got)
 	}
-	if !strings.Contains(ModuleSeriesText("g24"), "NF-03") || !strings.Contains(ModuleSeriesText("g24"), "NF-05-S") {
-		t.Fatalf("2.4G series text missing NF models: %s", ModuleSeriesText("g24"))
+	if !strings.Contains(ModuleSeriesText("g24"), "NF-03") || !strings.Contains(ModuleSeriesText("g24"), "NF-05-S") || !strings.Contains(ModuleSeriesText("g24"), "XL2400") {
+		t.Fatalf("2.4G series text missing NF/XL models: %s", ModuleSeriesText("g24"))
 	}
-	if got := len(ModuleSeriesNames("lora")); got != 14 {
-		t.Fatalf("LoRa series count=%d want 14", got)
+	if got := len(ModuleSeriesNames("lora")); got < 20 {
+		t.Fatalf("LoRa series count=%d want 20+ multi-vendor models", got)
 	}
 	seriesText := ModuleSeriesText("lora")
-	for _, want := range []string{"Ra-01", "Ra-02", "Ra-01H", "Ra-01S"} {
+	for _, want := range []string{"Ra-01", "Ra-02", "Ra-01H", "Ra-01S", "E19-433M20S2", "RFM95W-868S2"} {
 		if !strings.Contains(seriesText, want) {
 			t.Fatalf("LoRa series text missing %s: %s", want, seriesText)
 		}
+	}
+	if !strings.Contains(ModuleSeriesText("lora_uart"), "E220-400T22S") || !strings.Contains(ModuleSeriesText("lorawan"), "Ra-08") {
+		t.Fatalf("LoRa AT / LoRaWAN series missing models: %s | %s", ModuleSeriesText("lora_uart"), ModuleSeriesText("lorawan"))
 	}
 	// Make sure new palette blocks exist and parameters have defaults.
 	for _, typ := range []string{

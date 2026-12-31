@@ -10,14 +10,26 @@ import (
 
 func TestModulesAndChips(t *testing.T) {
 	mods := ListModules()
-	if len(mods) != 33 {
-		t.Fatalf("expected 33 Ai-Thinker modules, got %d", len(mods))
+	if len(mods) < 200 {
+		t.Fatalf("expected 200+ multi-vendor modules, got %d", len(mods))
 	}
 	cats := map[string]int{}
+	vendors := map[string]bool{}
 	for _, m := range mods {
 		cats[m.Category]++
+		vendors[m.Vendor] = true
 	}
-	if cats["lora"] != 14 || cats["g24"] != 14 || cats["rf433"] != 2 || cats["uwb"] != 3 {
+	for _, cat := range []string{"lora", "lora_uart", "lorawan", "wifi", "nbiot", "cat1", "gsm", "ble", "gnss", "g24", "rf433", "uwb"} {
+		if cats[cat] == 0 {
+			t.Fatalf("module category %s missing: %+v", cat, cats)
+		}
+	}
+	for _, v := range []string{"安信可", "亿佰特", "HopeRF", "Dorji", "Nordic", "乐鑫", "移远", "中移物联", "芯讯通", "合宙", "u-blox", "中科微"} {
+		if !vendors[v] {
+			t.Fatalf("module vendor missing: %s", v)
+		}
+	}
+	if len(cats) < 12 || cats["lora"] < 20 || cats["g24"] < 20 {
 		t.Fatalf("unexpected module category counts: %+v", cats)
 	}
 	for _, want := range []string{"ASR6601", "TL3238E1", "STM32F103C8T6", "ESP32-C3", "ESP8266EX", "STC32G12K128", "PY32F030K18T"} {

@@ -145,6 +145,7 @@ type App struct {
 	leftTab          int
 	centerTab        int
 	paletteSearch    string
+	paletteExpanded  string
 	showImportedHint bool
 	genFile          string
 
@@ -1045,6 +1046,9 @@ func applyComponentInitDefaults(b *Block, id string) {
 }
 
 func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
+	if pd.Locked {
+		return
+	}
 	val := raw
 	if pd.Kind == "routine" {
 		val = ""
@@ -1091,18 +1095,51 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 	if def == nil {
 		return nil
 	}
+	if def.OpType != "" {
+		// Model-specific blocks keep their exact model/family pinned.
+		if def.ModelKind == "module" && def.ModelName != "" {
+			b.Params["module"] = def.ModelName
+		}
+		if def.ModelKind == "component" {
+			if def.FamilyID != "" {
+				b.Params["component"] = def.FamilyID
+			}
+			if def.ModelName != "" {
+				b.Params["model"] = def.ModelName
+			}
+		}
+		out := make([]ParamDef, 0, len(def.Params))
+		for _, pd := range def.Params {
+			if !pd.Locked {
+				out = append(out, pd)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+		return out
+	}
 	if b.Type == "module.init" {
 		m := ModuleByName(b.Params["module"])
 		isSPI := m != nil && m.Interface == "SPI"
+		isG24 := m != nil && m.Category == "g24"
 		out := []ParamDef{}
 		for _, pd := range def.Params {
 			switch pd.Key {
-			case "uart":
+			case "uart", "baud", "tx", "rx":
 				if isSPI {
 					continue
 				}
-			case "spi", "cs", "irq", "rst_n":
+			case "spi", "cs", "irq", "sck", "mosi", "miso":
 				if !isSPI {
+					continue
+				}
+			case "rst_n":
+				if !isSPI || isG24 {
+					continue
+				}
+			case "ce":
+				if !isG24 {
 					continue
 				}
 			}
