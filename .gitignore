@@ -9,3 +9,9 @@ ai.local.json
 
 web/
 web-url.txt
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+  

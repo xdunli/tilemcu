@@ -102,11 +102,7 @@ build_one() {
   mkdir -p "$app/Contents/MacOS/i18n" "$app/Contents/Resources"
   GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build \
     -trimpath -ldflags "-s -w -X main.appVersion=${VERSION}" -o "$app/Contents/MacOS/tilemcu" .
-  if compgen -G "$ROOT/i18n/*.json" >/dev/null; then
-    cp "$ROOT"/i18n/*.json "$app/Contents/MacOS/i18n/"
-  else
-    rmdir "$app/Contents/MacOS/i18n" 2>/dev/null || true
-  fi
+  cp "$ROOT"/i18n/*.json "$app/Contents/MacOS/i18n/"
   cp "$ICNS" "$app/Contents/Resources/AppIcon.icns"
   cp "$ROOT/README.md" "$ROOT/LICENSE" "$app/Contents/Resources/"
   write_plist "$app/Contents/Info.plist"

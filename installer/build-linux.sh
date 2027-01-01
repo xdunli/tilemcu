@@ -62,11 +62,7 @@ build_one() {
   local appdir="$portable/TileMCU"
   mkdir -p "$appdir/i18n"
   install -m 0755 "$bin" "$appdir/tilemcu"
-  if compgen -G "$ROOT/i18n/*.json" >/dev/null; then
-    cp "$ROOT"/i18n/*.json "$appdir/i18n/"
-  else
-    rmdir "$appdir/i18n" 2>/dev/null || true
-  fi
+  cp "$ROOT"/i18n/*.json "$appdir/i18n/"
   cp "$ROOT/README.md" "$ROOT/LICENSE" "$appdir/"
   cp "$ROOT/assets/icon.png" "$appdir/tilemcu.png"
   write_desktop "$appdir/tilemcu.desktop"
@@ -84,11 +80,7 @@ build_one() {
     "$debroot/usr/share/icons/hicolor/512x512/apps" \
     "$debroot/usr/share/doc/tilemcu"
   install -m 0755 "$bin" "$debroot/usr/lib/tilemcu/tilemcu"
-  if compgen -G "$ROOT/i18n/*.json" >/dev/null; then
-    cp "$ROOT"/i18n/*.json "$debroot/usr/lib/tilemcu/i18n/"
-  else
-    rmdir "$debroot/usr/lib/tilemcu/i18n" 2>/dev/null || true
-  fi
+  cp "$ROOT"/i18n/*.json "$debroot/usr/lib/tilemcu/i18n/"
   ln -s ../lib/tilemcu/tilemcu "$debroot/usr/bin/tilemcu"
   write_desktop "$debroot/usr/share/applications/tilemcu.desktop"
   cp "$ROOT/assets/icon.png" "$debroot/usr/share/icons/hicolor/512x512/apps/tilemcu.png"
