@@ -64,17 +64,6 @@ type Issue struct {
 	Fixes    []FixAction
 }
 
-type PinUse struct {
-	Pin         string
-	RoutineID   string
-	RoutineName string
-	BlockID     string
-	BlockLabel  string
-	Field       string
-	Role        string
-	Category    string
-}
-
 // App owns all native UI state. Fields are mutated on the UI thread except
 // background work that is marshalled back through win.Update.
 type App struct {
@@ -137,6 +126,7 @@ type App struct {
 	settingsDefines     string
 	settingsIncludes    string
 	settingsLinker      string
+	settingsFlashBase   string
 	settingsStartup     string
 	settingsLibraries   string
 
@@ -1171,114 +1161,6 @@ func (a *App) applyFixNoUndo(fix FixAction) bool {
 
 // ---- Project validation and pin conflict fixes ----
 
-func collectPinUses(p *Project) []PinUse {
-	uses := []PinUse{}
-	addPin := func(r *Routine, b *Block, field, role, cat, pin string) {
-		pin = strings.TrimSpace(pin)
-		if pin == "" || pin == "-" {
-			return
-		}
-		uses = append(uses, PinUse{
-			Pin: pin, RoutineID: r.ID, RoutineName: r.Name, BlockID: b.ID,
-			BlockLabel: BlockLabel(b, p), Field: field, Role: role, Category: cat,
-		})
-	}
-	add := func(r *Routine, b *Block, field, role, cat string) {
-		addPin(r, b, field, role, cat, b.Params[field])
-	}
-	for _, r := range p.Routines {
-		for _, b := range r.Blocks {
-			if b.Disabled {
-				continue
-			}
-			bt := b.Type
-			if blockBaseType(bt) == "module.init" {
-				bt = "module.init"
-			}
-			switch bt {
-			case "gpio.init":
-				add(r, b, "pin", "GPIO 初始化", "gpio")
-			case "gpio.write":
-				add(r, b, "pin", "GPIO 输出", "gpio")
-			case "gpio.toggle":
-				add(r, b, "pin", "GPIO 翻转", "gpio")
-			case "gpio.read":
-				add(r, b, "pin", "GPIO 读取", "gpio")
-			case "pwm.output", "pwm.update":
-				add(r, b, "pin", "PWM 输出", "pwm")
-			case "wave.start", "wave.update":
-				add(r, b, "pin", "波形发生器输出", "pwm")
-			case "exti.attach":
-				add(r, b, "pin", "外部中断", "exti")
-			case "uart.init":
-				add(r, b, "tx", "UART TX", "uart")
-				add(r, b, "rx", "UART RX", "uart")
-			case "i2c.init":
-				add(r, b, "scl", "I2C SCL", "i2c")
-				add(r, b, "sda", "I2C SDA", "i2c")
-			case "spi.init":
-				add(r, b, "sck", "SPI SCK", "spi")
-				add(r, b, "mosi", "SPI MOSI", "spi")
-				add(r, b, "miso", "SPI MISO", "spi")
-				add(r, b, "cs", "SPI CS", "spi")
-			case "module.init":
-				m := ModuleByName(b.Params["module"])
-				if m != nil && m.Interface == "SPI" {
-					add(r, b, "cs", "模块 CS", "module")
-					add(r, b, "irq", "模块 IRQ", "module")
-					add(r, b, "rst_n", "模块 RST", "module")
-					if isPan3120PModule(m) {
-						addPin(r, b, "cps", "GC1131 CPS 前端控制", "module", pan3120GcPin(b, "cps"))
-						addPin(r, b, "csd", "GC1131 CSD 前端使能", "module", pan3120GcPin(b, "csd"))
-					}
-				}
-			case "component.init":
-				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
-					role := c.Name + " · " + c.Interface
-					tx := strings.TrimSpace(b.Params["tx"])
-					rx := strings.TrimSpace(b.Params["rx"])
-					scl := strings.TrimSpace(b.Params["scl"])
-					sda := strings.TrimSpace(b.Params["sda"])
-					switch {
-					case (tx != "" && tx != "-") || (rx != "" && rx != "-"):
-						add(r, b, "tx", role+" TX", "uart")
-						add(r, b, "rx", role+" RX", "uart")
-					case (scl != "" && scl != "-") || (sda != "" && sda != "-"):
-						add(r, b, "scl", role+" SCL", "i2c")
-						add(r, b, "sda", role+" SDA", "i2c")
-					default:
-						add(r, b, "pin", role, "component")
-						add(r, b, "pin2", role+" 引脚2", "component")
-						add(r, b, "pin3", role+" 引脚3", "component")
-					}
-				} else {
-					add(r, b, "pin", "元器件引脚", "component")
-				}
-			case "oled.init":
-				iface := strings.ToUpper(strings.TrimSpace(b.Params["interface"]))
-				if iface == "SPI" {
-					add(r, b, "sck", "OLED SPI SCK", "spi")
-					add(r, b, "mosi", "OLED SPI MOSI", "spi")
-					add(r, b, "miso", "OLED SPI MISO", "spi")
-					add(r, b, "cs", "OLED SPI CS", "spi")
-				} else {
-					add(r, b, "scl", "OLED I2C SCL", "i2c")
-					add(r, b, "sda", "OLED I2C SDA", "i2c")
-				}
-			case "component.sleep", "component.deep_sleep", "component.wake":
-				role := "元器件低功耗控制引脚"
-				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
-					role = c.Name + " · 低功耗"
-				}
-				add(r, b, "pin", role, "component")
-			case "power.lowpower":
-				add(r, b, "wake_pin", "MCU 低功耗唤醒引脚", "gpio")
-			}
-		}
-	}
-	return uses
-}
-
 func pickFreePin(chip *ChipSpec, field string, used map[string]bool) string {
 	if chip == nil {
 		return ""
@@ -1564,7 +1446,7 @@ func applyComponentInitDefaults(b *Block, id string) {
 	if b.Params == nil {
 		b.Params = map[string]string{}
 	}
-	if b.Type == "component.init" {
+	if blockBaseType(b.Type) == "component.init" {
 		b.Params["pin"] = c.DefaultPin
 		b.Params["pin2"] = c.DefaultPin2
 		b.Params["pin3"] = c.DefaultPin3
@@ -1602,6 +1484,27 @@ func applyComponentInitDefaults(b *Block, id string) {
 			delete(b.Params, "rx")
 			delete(b.Params, "scl")
 			delete(b.Params, "sda")
+		}
+		if m, ok := componentModelOverride(blockModelName(b)); ok {
+			b.Params["bus"] = m.bus
+			b.Params["address"] = m.addr
+			if m.pin != "" {
+				b.Params["pin"] = m.pin
+			}
+			if m.pin2 != "" {
+				b.Params["pin2"] = m.pin2
+			}
+			switch {
+			case strings.HasPrefix(m.bus, "I2C"):
+				b.Params["scl"], b.Params["sda"] = m.pin, m.pin2
+				delete(b.Params, "tx")
+				delete(b.Params, "rx")
+			case strings.HasPrefix(m.bus, "SPI"):
+				delete(b.Params, "scl")
+				delete(b.Params, "sda")
+				delete(b.Params, "tx")
+				delete(b.Params, "rx")
+			}
 		}
 	}
 }
@@ -1711,6 +1614,7 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 		isSPI := m != nil && m.Interface == "SPI"
 		isG24 := m != nil && m.Category == "g24"
 		isPanP := isPan3120PModule(m)
+		chipPH, freqPH := buildModuleInitPlaceholders(m)
 		out := []ParamDef{}
 		for _, pd := range def.Params {
 			switch pd.Key {
@@ -1742,6 +1646,10 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 					pd.Label = "GC1131 CSD 使能引脚（勿与 I2C/OLED 等复用）"
 				}
 				pd.Placeholder = ""
+			case "chip_model":
+				pd.Placeholder = chipPH
+			case "work_freq":
+				pd.Placeholder = freqPH
 			}
 			out = append(out, pd)
 		}
@@ -2161,180 +2069,12 @@ func (a *App) aiChatMeta() AIChatMeta {
 	return AIChatMeta{ProjectDirty: a.projectDirty, ProjectPath: a.projectPath}
 }
 
-// aiChatStartLLM runs the real LLM request off the UI thread and applies the
-// parsed actions on the UI thread, so the window stays responsive.
-func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
-	if a.proj == nil {
-		return
-	}
-	inputKind, inputText := aiDebugLastUserInput(a.proj)
-	rec := newAIDebugRecorderWithSource(inputKind, inputText, cfg, a.aiSource)
-	tracked := rec.wrap(aiChatDefaultCompletion)
-	if a.win == nil {
-		a.safelyRun("AI 回复处理", func() {
-			msgs := AIChatBuildRequestMessages(a.proj, meta)
-			raw, err := tracked(context.Background(), cfg, msgs)
-			if err == nil {
-				raw = aiChatCompletionWithRepair(context.Background(), cfg, msgs, raw, tracked)
-			}
-			var res AIChatResult
-			if err != nil {
-				res = AIChatApplyCompletionError(a.proj, err, meta)
-			} else {
-				res = AIChatApplyCompletion(a.proj, raw, meta)
-			}
-			rec.finish(a.proj, res, err)
-			a.applyAIChatResult(res)
-		})
-		return
-	}
-	projRef := a.proj
-	var msgs []map[string]string
-	if !isBrowserRuntime() {
-		msgs = AIChatBuildRequestMessages(projRef, meta)
-	}
-	a.aiChatBusy = true
-	a.aiChatGen++
-	gen := a.aiChatGen
-	a.redraw()
-	go func() {
-		if isBrowserRuntime() {
-			if err := awaitLazyAsset(lazyAssetKindAIPrompts); err != nil {
-				if a.win != nil {
-					a.win.Update(func() {
-						if gen != a.aiChatGen {
-							return
-						}
-						a.aiChatBusy = false
-						a.aiError = "AI 提示词资源加载失败：" + err.Error() + "，请重试发送。"
-						rec.finishFailure(a.proj, a.aiError)
-						a.toast(a.aiError)
-						a.redraw()
-					})
-				}
-				return
-			}
-			if err := awaitLazyAsset(lazyAssetKindProjectTemplates); err != nil {
-				if a.win != nil {
-					a.win.Update(func() {
-						if gen != a.aiChatGen {
-							return
-						}
-						a.aiChatBusy = false
-						a.aiError = "预设模板资源加载失败：" + err.Error() + "，请重试发送。"
-						rec.finishFailure(a.proj, a.aiError)
-						a.toast(a.aiError)
-						a.redraw()
-					})
-				}
-				return
-			}
-			msgs = AIChatBuildRequestMessages(projRef, meta)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout+5*time.Second)
-		defer cancel()
-		raw, err := tracked(ctx, cfg, msgs)
-		if err == nil {
-			// If the model emitted broken tool-call markup or invalid JSON
-			// that could not be recovered locally, ask it once to resend a
-			// clean JSON object before touching the project.
-			raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, tracked)
-		}
-		if a.win == nil {
-			return
-		}
-		a.win.Update(func() {
-			a.safelyRun("AI 回复处理", func() {
-				if gen != a.aiChatGen {
-					return
-				}
-				a.aiChatBusy = false
-				if a.proj != projRef {
-					a.redraw()
-					return
-				}
-				var res AIChatResult
-				if err != nil {
-					res = AIChatApplyCompletionError(a.proj, err, meta)
-				} else {
-					res = AIChatApplyCompletion(a.proj, raw, meta)
-				}
-				rec.finish(a.proj, res, err)
-				a.applyAIChatResult(res)
-				if res.NeedsAISettings {
-					a.aiSettingsOpen = true
-				}
-				a.redraw()
-			})
-		})
-	}()
-}
-
 func (a *App) aiChatSend(text string) {
 	a.safelyRun("AI 对话发送", func() { a.aiChatSendInner(text) })
 }
 
-func (a *App) aiChatSendInner(text string) {
-	text = strings.TrimSpace(text)
-	if text == "" || a.aiChatBusy || a.proj == nil {
-		return
-	}
-	a.aiInput = ""
-	aiAppendMessage(a.proj, "user", text, "text", nil)
-	a.aiChatScroll.Y = math.MaxFloat32
-	meta := a.aiChatMeta()
-	if res, handled := aiChatPreflightSend(a.proj, text, meta); handled {
-		a.applyAIChatResult(res)
-		a.redraw()
-		return
-	}
-	cfg := NormalizeAIConfig(a.aiCfg)
-	if aiNeedsAPIKey(cfg) {
-		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), meta)
-		a.applyAIChatResult(res)
-		a.aiSettingsOpen = true
-		a.redraw()
-		return
-	}
-	a.aiChatStartLLM(cfg, meta)
-}
-
 func (a *App) aiChatChoose(value string) {
 	a.safelyRun("AI 确认卡片操作", func() { a.aiChatChooseInner(value) })
-}
-
-func (a *App) aiChatChooseInner(value string) {
-	value = strings.TrimSpace(value)
-	if value == "" || a.proj == nil {
-		return
-	}
-	if a.aiChatBusy {
-		a.toast("AI 正在思考，请稍候…")
-		a.redraw()
-		return
-	}
-	label := aiChatLatestCardLabel(a.proj, value)
-	content := "点击：" + label
-	if value != label && !strings.HasPrefix(value, "__") {
-		content += "（" + value + "）"
-	}
-	aiAppendMessage(a.proj, "user", content, "choice", nil)
-	a.aiChatScroll.Y = math.MaxFloat32
-	meta := a.aiChatMeta()
-	if res, handled := aiChatPreflightChoice(a.proj, value, meta); handled {
-		a.applyAIChatResult(res)
-		a.redraw()
-		return
-	}
-	cfg := NormalizeAIConfig(a.aiCfg)
-	if aiNeedsAPIKey(cfg) {
-		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), meta)
-		a.applyAIChatResult(res)
-		a.aiSettingsOpen = true
-		a.redraw()
-		return
-	}
-	a.aiChatStartLLM(cfg, meta)
 }
 
 func (a *App) applyAIChatResult(res AIChatResult) {
@@ -2380,13 +2120,6 @@ func (a *App) applyAIChatResult(res AIChatResult) {
 	if b, _ := a.selectedBlock(); b == nil {
 		a.selectedBlockID = ""
 	}
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }
 
 // historyRestoreTo switches the project content to a traceable history node.
@@ -2528,7 +2261,7 @@ func (a *App) startAILayoutGeneration(prompt string, cfg AIConfig, targetChip *C
 	a.aiSummary = ""
 	a.status = "正在请求 AI 生成版图（目标芯片 " + targetChip.Name + "）…"
 	go func() {
-		res, err := GenerateAILayout(context.Background(), cfg, targetChip.Name, prompt, base)
+		res, err := generateAILayoutForPlatform(context.Background(), cfg, targetChip.Name, prompt, base)
 		if a.win == nil {
 			return
 		}

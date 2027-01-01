@@ -144,6 +144,12 @@ func TestMounRiverProjectCH32V307(t *testing.T) {
 	if !strings.Contains(linkerScript, "KEEP(*(.init))") {
 		t.Fatalf("RISC-V linker script should keep .init with valid syntax:\n%s", linkerScript)
 	}
+	if !strings.Contains(linkerScript, "FLASH (rx)  : ORIGIN = 0x00000000") {
+		t.Fatalf("CH32V linker script must link at 0x00000000 (WCH-Link rejects HEX offsets >= 0x08000000):\n%s", linkerScript)
+	}
+	if strings.Contains(linkerScript, "ORIGIN = 0x08000000") {
+		t.Fatalf("CH32V linker script must not use ARM flash alias 0x08000000:\n%s", linkerScript)
+	}
 }
 
 func TestMounRiverProjectCH32V003RV32EC(t *testing.T) {
@@ -188,6 +194,102 @@ func TestMounRiverProjectCH32V003RV32EC(t *testing.T) {
 	}
 	if files["mrs_v003.wvproj"] != "" {
 		t.Fatalf(".wvproj should be empty")
+	}
+}
+
+func TestMounRiverExcludesWasmAndRTThreadExtraSources(t *testing.T) {
+	p := NewProject("water-quality-box", "CH32V307VCT6")
+	p.Settings.TargetPlatform = "mounriver"
+	dir := t.TempDir()
+	if _, err := ExportProjectWithOptions(p, dir, ExportOptions{PinClockTXT: true, WasmSim: true, RTThread: true}); err != nil {
+		t.Fatalf("export mounriver with extras: %v", err)
+	}
+	for _, rel := range []string{
+		".cproject",
+		"wasm/Core/Src/main.c",
+		"rt-thread/applications/tilemcu_app.c",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("expected exported file %s: %v", rel, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".cproject"))
+	if err != nil {
+		t.Fatalf("read .cproject: %v", err)
+	}
+	re := regexp.MustCompile(`<entry\s+excluding="([^"]+)"[^>]*kind="sourcePath"\s+name=""/>`)
+	m := re.FindStringSubmatch(string(raw))
+	if len(m) != 2 {
+		t.Fatalf(".cproject missing sourceEntries exclusion entry:\n%s", string(raw))
+	}
+	excluded := strings.Split(m[1], "|")
+	have := map[string]bool{}
+	for _, e := range excluded {
+		have[e] = true
+	}
+	for _, want := range []string{
+		"obj", "wasm", "rt-thread", "MDK-ARM", "EWARM", "cmake",
+		".settings", ".vscode", ".pio", ".git", "Setup", "reports",
+	} {
+		if !have[want] {
+			t.Fatalf("MRS sourceEntries must exclude %q, got %q", want, m[1])
+		}
+	}
+	for _, keep := range []string{"Core", "drivers", "extra"} {
+		if have[keep] {
+			t.Fatalf("MRS sourceEntries must keep %q in build, got %q", keep, m[1])
+		}
+	}
+}
+
+func TestMounRiverReexportClearsStaleObjBuildCache(t *testing.T) {
+	p := NewProject("water-quality-box", "CH32V303CBT6")
+	p.Settings.TargetPlatform = "mounriver"
+	dir := t.TempDir()
+	if _, err := ExportProjectWithOptions(p, dir, ExportOptions{WasmSim: true, RTThread: true}); err != nil {
+		t.Fatalf("first export: %v", err)
+	}
+	stale := filepath.Join(dir, "obj", "rt-thread", "applications", "subdir.mk")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("stale rule"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExportProjectWithOptions(p, dir, ExportOptions{WasmSim: true, RTThread: true}); err != nil {
+		t.Fatalf("re-export: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "obj")); !os.IsNotExist(err) {
+		t.Fatalf("re-export should remove stale MRS obj/ cache, stat err=%v", err)
+	}
+}
+
+func TestArchLinkerFlashBaseDefaultAndCustom(t *testing.T) {
+	p := NewProject("water-quality-box", "CH32V303CBT6")
+	p.Settings.TargetPlatform = "mounriver"
+	files := targetFileMap(GenerateProjectForTarget(p))
+	linker := files["Core/Linker/generated_flash.ld"]
+	if !strings.Contains(linker, "FLASH (rx)  : ORIGIN = 0x00000000,") {
+		t.Fatalf("CH32V303CBT6 default flash origin wrong:\n%s", linker)
+	}
+	for _, want := range []string{"*(.sdata)", "*(.sdata.*)", "*(.sdata2.*)", "*(.sbss)", "*(.sbss*)", "__global_pointer$"} {
+		if !strings.Contains(linker, want) {
+			t.Fatalf("RISC-V linker script missing small-data section %q:\n%s", want, linker)
+		}
+	}
+	p.Settings.FlashBase = "0x00004000"
+	files = targetFileMap(GenerateProjectForTarget(p))
+	linker = files["Core/Linker/generated_flash.ld"]
+	if !strings.Contains(linker, "FLASH (rx)  : ORIGIN = 0x00004000") {
+		t.Fatalf("custom FlashBase not applied:\n%s", linker)
+	}
+	if !strings.Contains(files["Core/Inc/device.h"], "TILEMcu_FLASH_BASE 0x00004000U") {
+		t.Fatalf("custom FlashBase not reflected in device.h:\n%s", files["Core/Inc/device.h"])
+	}
+	p.Settings.FlashBase = "not-an-address"
+	files = targetFileMap(GenerateProjectForTarget(p))
+	if !strings.Contains(files["Core/Linker/generated_flash.ld"], "ORIGIN = 0x00000000") {
+		t.Fatalf("invalid FlashBase should fall back to RISC-V default:\n%s", files["Core/Linker/generated_flash.ld"])
 	}
 }
 
@@ -246,5 +348,37 @@ func TestMounRiverExportSwitchPreservesOldTarget(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, preserved)); err != nil {
 			t.Fatalf("old MounRiver file %s should be preserved when leaving MounRiver: %v", preserved, err)
 		}
+	}
+}
+
+func TestCH32VExportUsesRealHardwareBSPHooks(t *testing.T) {
+	p := NewProject("water-quality-box", "CH32V303CBT6")
+	p.Settings.TargetPlatform = "mounriver"
+	files := targetFileMap(GenerateProjectForTarget(p))
+	bsp := files["Core/Src/bsp_arch.c"]
+	for _, want := range []string{
+		"CH32V30x real hardware hooks",
+		"void bsp_hw_gpio_init(const char *pin, const char *mode)",
+		"void bsp_hw_i2c_write_bytes(",
+		"void bsp_hw_uart_init(",
+		"int bsp_hw_adc_read(",
+		"BSP_COMP_ID_DS18B20",
+		"ch32v_ds18b20_read_x10",
+		"CH32V_USART1_BASE",
+		"CH32V_ADC1_BASE",
+	} {
+		if !strings.Contains(bsp, want) {
+			t.Fatalf("CH32V bsp_arch.c missing hardware hook %q", want)
+		}
+	}
+	if strings.Contains(bsp, "ch32v_hw_uart_write") {
+		t.Fatalf("unexpected placeholder in CH32V bsp_arch.c")
+	}
+	// GD32VF103 is also riscv-gcc but uses the generic weak-hook layer.
+	gd := NewProject("gd32-generic", "GD32VF103C8T6")
+	gd.Settings.TargetPlatform = "mounriver"
+	gdFiles := targetFileMap(GenerateProjectForTarget(gd))
+	if strings.Contains(gdFiles["Core/Src/bsp_arch.c"], "CH32V30x real hardware hooks") {
+		t.Fatalf("GD32VF103 must keep generic weak hooks")
 	}
 }

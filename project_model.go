@@ -18,6 +18,7 @@ type ProjectSettings struct {
 	Defines         []string `json:"defines,omitempty"`
 	IncludePaths    []string `json:"includePaths,omitempty"`
 	LinkerScript    string   `json:"linkerScript,omitempty"`
+	FlashBase       string   `json:"flashBase,omitempty"` // optional FLASH ORIGIN override, e.g. 0x00000000 / 0x08000000; empty = architecture default
 	StartupFile     string   `json:"startupFile,omitempty"`
 	Libraries       []string `json:"libraries,omitempty"`
 	SelectedSources []string `json:"selectedSources,omitempty"`
@@ -113,6 +114,7 @@ func (p *Project) NormalizeSettings() {
 	s.IncludePaths = cleanStringList(s.IncludePaths)
 	s.Libraries = cleanStringList(s.Libraries)
 	s.LinkerScript = strings.TrimSpace(s.LinkerScript)
+	s.FlashBase = strings.TrimSpace(s.FlashBase)
 	s.StartupFile = strings.TrimSpace(s.StartupFile)
 }
 

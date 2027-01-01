@@ -193,6 +193,29 @@ func mounRiverLinkerValue(rel string) string {
 	return mounRiverWorkspaceQuote(clean)
 }
 
+// mounRiverSourceExcludes lists folders that must stay out of the MRS managed
+// build. The export folder may also contain optional extra packages (wasm,
+// rt-thread) or projects left behind after switching targets in the same
+// folder; those must not be discovered as MounRiver sources, otherwise MRS
+// generates subdir.mk rules for them with the wrong include paths.
+func mounRiverSourceExcludes() string {
+	return strings.Join([]string{
+		"obj",
+		"wasm",
+		"rt-thread",
+		"MDK-ARM",
+		"EWARM",
+		"cmake",
+		".settings",
+		".vscode",
+		".pio",
+		".git",
+		"Setup",
+		"reports",
+		".tilemcu_versions",
+	}, "|")
+}
+
 func mounRiverProjectFile(l platformLayout) string {
 	name := l.ProjectName
 	if name == "" {
@@ -432,7 +455,7 @@ func mounRiverCProjectFile(p *Project, l platformLayout, linkerPath, march, abi 
 	b.WriteString("            </toolChain>\n")
 	b.WriteString("          </folderInfo>\n")
 	b.WriteString("          <sourceEntries>\n")
-	b.WriteString("            <entry excluding=\"obj\" flags=\"VALUE_WORKSPACE_PATH|RESOLVED\" kind=\"sourcePath\" name=\"\"/>\n")
+	b.WriteString("            <entry excluding=\"" + xmlEscape(mounRiverSourceExcludes()) + "\" flags=\"VALUE_WORKSPACE_PATH|RESOLVED\" kind=\"sourcePath\" name=\"\"/>\n")
 	b.WriteString("          </sourceEntries>\n")
 	b.WriteString("        </configuration>\n")
 	b.WriteString("      </storageModule>\n")

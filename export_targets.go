@@ -61,3 +61,10 @@ func isGCCOnlySource(path string) bool {
 	}
 	return false
 }
+
+func normalizeExportTargetChoice(t string) string {
+	if canonical := canonicalExportTarget(t); canonical != "" {
+		return canonical
+	}
+	return "keil"
+}

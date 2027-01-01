@@ -220,6 +220,94 @@ func SaveProjectFileDirect(path string, p *Project) error {
 	return nil
 }
 
+// PersistProjectExportMeta writes only settings.targetPlatform and exportDir
+// back into an existing .tilemcu file. Unlike a full save it leaves unsaved
+// canvas edits alone, while still guaranteeing that an export target survives
+// closing and reopening the project.
+func PersistProjectExportMeta(path, target, exportDir string) error {
+	path = EnsureTileMCUExtension(strings.TrimSpace(path))
+	if path == "" {
+		return errors.New("保存路径为空")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return fmt.Errorf("解析工程文件失败：%w", err)
+	}
+	if root == nil {
+		return errors.New("工程文件内容为空")
+	}
+	var project map[string]json.RawMessage
+	wrapped := false
+	if wrappedRaw, ok := root["project"]; ok && len(bytes.TrimSpace(wrappedRaw)) > 0 {
+		var format string
+		_ = json.Unmarshal(root["format"], &format)
+		if format == "" || strings.Contains(strings.ToLower(format), "tilemcu") {
+			if err := json.Unmarshal(wrappedRaw, &project); err != nil {
+				return fmt.Errorf("解析工程内容失败：%w", err)
+			}
+			wrapped = true
+		}
+	}
+	if project == nil {
+		project = root
+	}
+	var settings map[string]json.RawMessage
+	if settingsRaw, ok := project["settings"]; ok && len(bytes.TrimSpace(settingsRaw)) > 0 {
+		if err := json.Unmarshal(settingsRaw, &settings); err != nil {
+			return fmt.Errorf("解析工程设置失败：%w", err)
+		}
+	}
+	if settings == nil {
+		settings = map[string]json.RawMessage{}
+	}
+	targetRaw, err := json.Marshal(normalizeExportTargetChoice(target))
+	if err != nil {
+		return err
+	}
+	settings["targetPlatform"] = targetRaw
+	settingsRaw, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	project["settings"] = settingsRaw
+	if strings.TrimSpace(exportDir) != "" {
+		dirRaw, err := json.Marshal(strings.TrimSpace(exportDir))
+		if err != nil {
+			return err
+		}
+		project["exportDir"] = dirRaw
+	}
+	var doc any = project
+	if wrapped {
+		projectRaw, err := json.MarshalIndent(project, "", "  ")
+		if err != nil {
+			return err
+		}
+		root["project"] = projectRaw
+		doc = root
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := path + ".export.tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // ProjectVersionsDir returns the directory holding automatic snapshots for the
 // given .tilemcu path.
 func ProjectVersionsDir(projectPath string) string {

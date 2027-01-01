@@ -12,6 +12,13 @@ typedef struct {
 } tile_fuzzy_pid_state_t;
 
 typedef struct {
+    float integral;
+    float prev_error;
+    unsigned last_ms;
+    int inited;
+} tile_pid_state_t;
+
+typedef struct {
     int phase;
 } tile_stepper_state_t;
 
@@ -85,6 +92,40 @@ static inline float tile_fuzzy_pid_step(tile_fuzzy_pid_state_t *st,
     if (integral_limit <= 0.0f) integral_limit = 100.0f;
     st->integral = tile_fpid_clampf(st->integral, -integral_limit, integral_limit);
     out = kp_eff * e + st->integral + kd_eff * de;
+    if (out_max < out_min) { float t = out_min; out_min = out_max; out_max = t; }
+    return tile_fpid_clampf(out, out_min, out_max);
+}
+
+static inline float tile_pid_step(tile_pid_state_t *st,
+    float kp, float ki, float kd, float out_min, float out_max,
+    float integral_limit, int reverse_action, float deadband,
+    unsigned sample_ms, float setpoint, float feedback)
+{
+    float e = reverse_action ? (feedback - setpoint) : (setpoint - feedback);
+    float dt, de, out;
+    unsigned now = tile_millis();
+
+    if (deadband > 0.0f && tile_fpid_absf(e) < deadband) e = 0.0f;
+    if (!st->inited) {
+        st->inited = 1;
+        st->last_ms = now;
+        st->prev_error = e;
+        st->integral = 0.0f;
+    }
+    if (sample_ms > 0U) {
+        dt = (float)sample_ms / 1000.0f;
+    } else {
+        dt = (float)(unsigned)(now - st->last_ms) / 1000.0f;
+        if (dt <= 0.0f) dt = 0.1f;
+        if (dt > 10.0f) dt = 10.0f;
+    }
+    st->last_ms = now;
+    de = (e - st->prev_error) / dt;
+    st->prev_error = e;
+    st->integral += ki * e * dt;
+    if (integral_limit <= 0.0f) integral_limit = 100.0f;
+    st->integral = tile_fpid_clampf(st->integral, -integral_limit, integral_limit);
+    out = kp * e + st->integral + kd * de;
     if (out_max < out_min) { float t = out_min; out_min = out_max; out_max = t; }
     return tile_fpid_clampf(out, out_min, out_max);
 }

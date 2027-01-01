@@ -292,7 +292,9 @@ func pinModeForBlock(b *Block, key string) string {
 			name = "模块"
 		}
 		if m := ModuleByName(name); m != nil && m.Interface != "" {
-			return fmt.Sprintf("%s, %s, %s", name, m.Interface, m.Chip)
+			chip := moduleChipForDisplay(b, m)
+			freq := moduleFreqForDisplay(b, m)
+			return fmt.Sprintf("%s, %s, 芯片 %s, 频段 %s", name, m.Interface, chip, freq)
 		}
 		return name
 	case "component.init":

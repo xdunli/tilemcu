@@ -9,13 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func normalizeExportTargetChoice(t string) string {
-	if canonical := canonicalExportTarget(t); canonical != "" {
-		return canonical
-	}
-	return "keil"
-}
-
 func exportTargetSummary(target string, p *Project) string {
 	name := sanitizeFileBase(p.Name)
 	switch normalizeExportTargetChoice(target) {
@@ -52,6 +45,50 @@ func exportTargetSummary(target string, p *Project) string {
 		return "MDK-ARM/" + name + ".uvproj + Core 源码"
 	}
 	return "MDK-ARM/" + name + ".uvprojx + .uvoptx + 启动文件 + .sct"
+}
+
+// rememberExportTargetInProject applies a successful export's target and
+// destination to the live project and persists them. For a saved .tilemcu
+// project only the target/exportDir metadata is patched on disk, so unsaved
+// canvas edits stay unsaved; a clean project stays clean because the on-disk
+// baseline now matches. Unsaved/browser projects are marked dirty so the
+// autosave draft carries the new target as well.
+func (a *App) rememberExportTargetInProject(target, dir string) error {
+	if a.proj == nil {
+		return nil
+	}
+	target = normalizeExportTargetChoice(target)
+	dir = strings.TrimSpace(dir)
+	wasClean := strings.TrimSpace(a.savedDigest) != "" && projectDigest(a.proj) == a.savedDigest
+	a.proj.EnsureSettings()
+	a.proj.Settings.TargetPlatform = target
+	if dir != "" {
+		a.proj.ExportDir = dir
+	}
+	a.invalidateProjectCaches()
+	path := strings.TrimSpace(a.projectPath)
+	persisted := false
+	if path != "" && !isBrowserRuntime() {
+		if err := PersistProjectExportMeta(path, target, dir); err != nil {
+			a.syncDirtyFromBaseline()
+			a.scheduleAutoSave()
+			return err
+		}
+		persisted = true
+	}
+	if wasClean && persisted {
+		a.savedDigest = projectDigest(a.proj)
+		a.projectDirty = false
+		a.autoSaveNotice = ""
+		return nil
+	}
+	if path == "" || isBrowserRuntime() {
+		a.syncDirtyFromBaseline()
+	}
+	if a.projectDirty {
+		a.scheduleAutoSave()
+	}
+	return nil
 }
 
 // syncRememberedExportDir restores the remembered export folder for the
@@ -235,21 +272,24 @@ func (a *App) exportProjectTo(dir, target string) {
 				return
 			}
 			// Remember both the export folder and the chosen target in the
-			// live project so subsequent Ctrl+E / 导出工程 updates in one click.
-			a.proj.EnsureSettings()
-			a.proj.Settings.TargetPlatform = res.Target
-			a.proj.ExportDir = res.Dest
-			a.invalidateProjectCaches()
+			// live project and .tilemcu so reopening / Ctrl+E keeps this platform.
 			a.lastExportDir = res.Dest
 			_ = SaveRememberedExportState(a.projectPath, a.proj.Name, res.Dest, opts)
+			persistErr := a.rememberExportTargetInProject(res.Target, res.Dest)
 			msg := fmt.Sprintf("已导出 %s 工程：%d 个文件", ExportTargetLabel(res.Target), len(res.Files))
 			if res.Preserved > 0 {
 				msg += fmt.Sprintf("，保留原工程文件 %d 个", res.Preserved)
+			}
+			if persistErr != nil {
+				msg += "；导出目标未能写回工程文件，已转自动保存重试：" + persistErr.Error()
 			}
 			a.status = msg
 			toast := fmt.Sprintf("已导出 %s（%d 个文件）", ExportTargetLabel(res.Target), len(res.Files))
 			if len(res.Warnings) > 0 {
 				toast += "（" + itoa(len(res.Warnings)) + " 条提示）"
+			}
+			if persistErr != nil {
+				toast = "已导出，但导出目标未能写回工程文件：" + persistErr.Error()
 			}
 			a.toast(toast)
 		})
@@ -299,18 +339,22 @@ func (a *App) exportProjectArchiveInBrowser(target string) {
 				return
 			}
 			res := archive.Result
-			a.proj.EnsureSettings()
-			a.proj.Settings.TargetPlatform = res.Target
-			a.invalidateProjectCaches()
 			_ = SaveRememberedExportOptions(opts)
+			persistErr := a.rememberExportTargetInProject(res.Target, "")
 			msg := fmt.Sprintf("已导出 %s 工程：%d 个文件，已下载 %s", ExportTargetLabel(res.Target), len(res.Files), archive.Filename)
 			if res.Preserved > 0 {
 				msg += fmt.Sprintf("，保留原工程文件 %d 个", res.Preserved)
+			}
+			if persistErr != nil {
+				msg += "；导出目标未能写回工程文件：" + persistErr.Error()
 			}
 			a.status = msg
 			toast := fmt.Sprintf("已导出 %s（%d 个文件）", ExportTargetLabel(res.Target), len(res.Files))
 			if len(res.Warnings) > 0 {
 				toast += "（" + itoa(len(res.Warnings)) + " 条提示）"
+			}
+			if persistErr != nil {
+				toast = "已导出，但导出目标未能写回工程文件：" + persistErr.Error()
 			}
 			a.toast(toast)
 			a.redraw()

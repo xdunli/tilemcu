@@ -57,6 +57,7 @@ func readExportManifest(dest string) *exportManifest {
 // target files untouched, so testing/comparing multiple IDE projects in one
 // folder does not delete the earlier output.
 func cleanupExportFiles(dest string, old *exportManifest, planned map[string]bool, preserved map[string]bool, prefix, target string) {
+	cleanupManagedBuildCache(dest, old, target)
 	if old == nil || old.Target != target {
 		return
 	}
@@ -70,6 +71,25 @@ func cleanupExportFiles(dest string, old *exportManifest, planned map[string]boo
 			pruneEmptyDirs(dest, filepath.Dir(full))
 		}
 	}
+}
+
+// cleanupManagedBuildCache removes MounRiver Studio's generated obj/ folder
+// when re-exporting over an existing TileMCU MounRiver project. Eclipse CDT
+// keeps stale subdir.mk rules (for previous wasm/rt-thread extras or old
+// include paths) in obj/ across an incremental build, so a re-export must
+// force MRS to regenerate makefiles from the new .cproject.
+func cleanupManagedBuildCache(dest string, old *exportManifest, target string) {
+	if canonicalExportTarget(target) != "mounriver" {
+		return
+	}
+	owned := old != nil && canonicalExportTarget(old.Target) == "mounriver"
+	if !owned {
+		raw, err := os.ReadFile(filepath.Join(dest, ".cproject"))
+		if err != nil || !strings.Contains(string(raw), "TileMCU generated MounRiver Studio project") {
+			return
+		}
+	}
+	_ = os.RemoveAll(filepath.Join(dest, "obj"))
 }
 
 func pruneEmptyDirs(root, dir string) {
