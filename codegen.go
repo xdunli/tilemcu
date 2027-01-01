@@ -35,7 +35,7 @@ func GenerateProject(p *Project) *GeneratedProject {
 	if lorawanInitModule != "" {
 		for _, r := range proj.Routines {
 			for _, b := range r.Blocks {
-				if strings.HasPrefix(blockBaseType(b.Type), "lorawan" + ".") {
+				if strings.HasPrefix(blockBaseType(b.Type), "lorawan"+".") {
 					if strings.TrimSpace(b.Params["module"]) == "" {
 						b.Params["module"] = lorawanInitModule
 					}
@@ -198,6 +198,33 @@ func lorawanNeedsSinglePrefix(m *ModuleSpec) bool {
 		return false
 	}
 	return m.Profile == "sx127x" || m.Profile == "sx126x"
+}
+
+// moduleWorkFreqMHz returns the user-entered work_freq (MHz) for the module.init
+// block that initializes the named module, or 0 when none was supplied. It lets
+// a gap module with no catalog frequency drive LoRaConfig's freq_mhz argument
+// without changing the driver header choice.
+func (g *genCtx) moduleWorkFreqMHz(moduleName string) float64 {
+	if g == nil || g.proj == nil {
+		return 0
+	}
+	for _, r := range g.proj.Routines {
+		if r == nil {
+			continue
+		}
+		for _, b := range r.Blocks {
+			if b == nil || blockBaseType(b.Type) != "module.init" {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(b.Params["module"]), strings.TrimSpace(moduleName)) {
+				continue
+			}
+			if mhz := parseModuleFreqMHz(b.Params["work_freq"]); mhz > 0 {
+				return mhz
+			}
+		}
+	}
+	return 0
 }
 
 // stripTileMarkers removes hidden line markers emitted by emitChain and records
@@ -390,7 +417,7 @@ func (g *genCtx) collect() {
 					}
 					g.arrays[name] = vals
 				}
-			case "flow.set", "flow.add", "bit.op", "math.op":
+			case "flow.set", "flow.add", "bit.op", "math.op", "math.clamp", "math.map":
 				if strings.TrimSpace(b.Params["variable"]) != "" {
 					g.addVar(b.Params["variable"])
 				}
@@ -414,6 +441,11 @@ func (g *genCtx) collect() {
 			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
 				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
 				"at.mqtt_publish", "component.read", "scope.metric", "power.metric", "key.read", "key.combo", "keypad.read":
+				if b.Type == "module.recv" {
+					if m := ModuleByName(b.Params["module"]); m != nil && m.Profile == "none" {
+						break
+					}
+				}
 				g.addVar(b.Params["variable"])
 				if b.Type == "module.recv" && strings.TrimSpace(b.Params["data_var"]) != "" {
 					g.addBuffer(b.Params["data_var"])
@@ -453,7 +485,7 @@ func (g *genCtx) collect() {
 				}
 			}
 			switch blockBaseType(b.Type) {
-			case "fuzzy_pid.step":
+			case "fuzzy_pid.step", "pid.step":
 				g.usesControlRuntime = true
 				g.addVar(fuzzyPIDOutputVar(b))
 			case "bldc.init", "bldc.hall_read", "bldc.encoder_init", "bldc.encoder_read",
@@ -489,7 +521,10 @@ func (g *genCtx) collect() {
 			}
 			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || strings.HasPrefix(b.Type, "gateway.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
-					g.usedModules[m.Name] = true
+					// Profile=none 模组无主机侧驱动：不产出驱动头，也不生成调用。
+					if m.Profile != "none" {
+						g.usedModules[m.Name] = true
+					}
 				} else {
 					g.warn("无线模块参数无效：" + b.Params["module"])
 				}
@@ -1162,7 +1197,7 @@ const isrSigUART = "(const uint8_t *data, int len)"
 // componentDriverID maps a component spec to a stable integer driver ID used
 // by the generated HAL calls.
 func componentDriverID(id string) int {
-	if alias, ok := componentDriverAlias[id]; ok {
+	if alias, ok := componentDriverAliasFor(id); ok {
 		id = alias
 	}
 	for i, c := range ListComponents() {
@@ -1691,7 +1726,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	case "pwm.stop":
 		out.WriteString(fmt.Sprintf("%stile_pwm_stop(%s, %s);\n", pad,
 			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"])))
-	case "fuzzy_pid.step", "pwm.dynamic", "relay.hysteresis", "stepper.move":
+	case "fuzzy_pid.step", "pid.step", "pwm.dynamic", "relay.hysteresis", "stepper.move":
 		out.WriteString(g.emitFuzzyControlBlock(b, pad))
 	default:
 		matchedFirst = false
@@ -1997,6 +2032,11 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		out.WriteString(fmt.Sprintf("%s%s = tile_rf24_link_value(%s, %d);\n", pad, v, nodeExpr, fieldCode))
 	case "module.init":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			chipFreqComment := moduleChipFreqComment(b, m)
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s（%s）为板级/电源/显示/裸SoC模组，无主机侧驱动：跳过初始化调用 · %s */\n", pad, m.Name, m.Interface, chipFreqComment))
+				break
+			}
 			prefix := ModulePrefix(*m)
 			if g.useMultiLoRa(m) {
 				inst := g.loraInstanceFor(b, m)
@@ -2022,8 +2062,8 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 				if profile == 0 {
 					busy = "-"
 				}
-				out.WriteString(fmt.Sprintf("%stilemcu_lora_init(%s, %d, %s, %s, %s, %s, %s, %s); /* 实例 %s · %s */\n", pad,
-					cStringLit(inst), profile, cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(m.Name), inst, m.Name))
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_init(%s, %d, %s, %s, %s, %s, %s, %s); /* 实例 %s · %s · %s */\n", pad,
+					cStringLit(inst), profile, cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(m.Name), inst, m.Name, chipFreqComment))
 				break
 			}
 			if m.Interface == "SPI" {
@@ -2048,8 +2088,8 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 						ce = "PB2"
 					}
 					out.WriteString(fmt.Sprintf("%stile_gpio_init(%s, TILE_GPIO_OUT_PP);\n%stile_gpio_write(%s, 0);\n", pad, cStringLit(ce), pad, cStringLit(ce)))
-					out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
-						cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(ce)))
+					out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s); /* %s */\n", pad, prefix,
+						cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(ce), chipFreqComment))
 				} else {
 					rst := b.Params["rst_n"]
 					if rst == "" {
@@ -2073,11 +2113,11 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 							cps = pan3120GcPin(b, "cps")
 							csd = pan3120GcPin(b, "csd")
 						}
-						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s, %s, %s);\n", pad, prefix,
-							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(cps), cStringLit(csd)))
+						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s, %s, %s); /* %s */\n", pad, prefix,
+							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(cps), cStringLit(csd), chipFreqComment))
 					} else {
-						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s);\n", pad, prefix,
-							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy)))
+						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s); /* %s */\n", pad, prefix,
+							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), chipFreqComment))
 					}
 				}
 			} else {
@@ -2091,7 +2131,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 					rx = "PA10"
 				}
 				out.WriteString(fmt.Sprintf("%stile_uart_init(%s, %d, %s, %s);\n", pad, cStringLit(b.Params["uart"]), baud, cStringLit(tx), cStringLit(rx)))
-				out.WriteString(fmt.Sprintf("%s%s_Init(%s);\n", pad, prefix, cStringLit(b.Params["uart"])))
+				out.WriteString(fmt.Sprintf("%s%s_Init(%s); /* %s */\n", pad, prefix, cStringLit(b.Params["uart"]), chipFreqComment))
 			}
 		} else {
 			g.warn("无线模块初始化块引用了未知模块")
@@ -2099,6 +2139,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.send":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过发送调用 */\n", pad, m.Name))
+				break
+			}
 			if g.useMultiLoRa(m) {
 				out.WriteString(fmt.Sprintf("%stilemcu_lora_send_text(%s, %s);\n", pad,
 					cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["data"])))
@@ -2108,6 +2152,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.recv":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过接收调用 */\n", pad, m.Name))
+				break
+			}
 			v := g.addVar(b.Params["variable"])
 			dataVar := ""
 			if strings.TrimSpace(b.Params["data_var"]) != "" {
@@ -2128,6 +2176,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.command":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过指令调用 */\n", pad, m.Name))
+				break
+			}
 			if g.useMultiLoRa(m) {
 				out.WriteString(fmt.Sprintf("%stilemcu_lora_command(%s, %s);\n", pad,
 					cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["command"])))
@@ -2137,6 +2189,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.sleep":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过睡眠调用 */\n", pad, m.Name))
+				break
+			}
 			if g.useMultiLoRa(m) {
 				out.WriteString(fmt.Sprintf("%stilemcu_lora_sleep(%s, 1); /* 低功耗睡眠 SLEEP */\n", pad, cStringLit(g.loraInstanceFor(b, m))))
 				break
@@ -2149,6 +2205,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.deep_sleep":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过深度睡眠调用 */\n", pad, m.Name))
+				break
+			}
 			ms := cIntValue(b.Params["duration_ms"], 60000)
 			if ms < 0 {
 				ms = 0
@@ -2165,6 +2225,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.wake":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if m.Profile == "none" {
+				out.WriteString(fmt.Sprintf("%s/* %s 无主机侧驱动（Profile=none）：跳过唤醒调用 */\n", pad, m.Name))
+				break
+			}
 			if g.useMultiLoRa(m) {
 				out.WriteString(fmt.Sprintf("%stilemcu_lora_wake(%s); /* 唤醒 */\n", pad, cStringLit(g.loraInstanceFor(b, m))))
 				break
@@ -2195,15 +2259,26 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if b.Params["crc"] != "关闭" {
 				crcOn = 1
 			}
+			// A user-supplied work_freq on the matching module.init block lets a
+			// gap module without catalog frequency drive LoRaConfig's freq_mhz.
+			// It only fills in when the block's own frequency was left at the
+			// generic 433.0 default (so an explicit lora.config frequency wins).
+			freqStr := b.Params["frequency"]
+			if strings.TrimSpace(freqStr) == "" || strings.TrimSpace(freqStr) == "433.0" || strings.TrimSpace(freqStr) == "433" {
+				if mhz := g.moduleWorkFreqMHz(m.Name); mhz > 0 {
+					freqStr = strconv.FormatFloat(mhz, 'f', -1, 64)
+				}
+			}
+			freqLit := cFloatLit(freqStr, 433.0)
 			if g.useMultiLoRa(m) {
 				out.WriteString(fmt.Sprintf("%stilemcu_lora_config(%s, %sf, %d, %d, %d, %d, 0x%02X, %d, %d); /* 实例 %s CR=%s */\n", pad,
-					cStringLit(g.loraInstanceFor(b, m)), cFloatLit(b.Params["frequency"], 433.0), cIntValue(b.Params["bandwidth"], 125),
+					cStringLit(g.loraInstanceFor(b, m)), freqLit, cIntValue(b.Params["bandwidth"], 125),
 					cIntValue(b.Params["sf"], 9), cr, cIntValue(b.Params["power"], 17), cHexValue(b.Params["sync"], 0x12)&0xFF, crcOn,
 					cIntValue(b.Params["preamble"], 8), g.loraInstanceFor(b, m), b.Params["cr"]))
 				break
 			}
 			out.WriteString(fmt.Sprintf("%s%s_LoraConfig(%sf, %d, %d, %d, %d, 0x%02X, %d, %d); /* CR=%s */\n", pad, ModulePrefix(*m),
-				cFloatLit(b.Params["frequency"], 433.0), cIntValue(b.Params["bandwidth"], 125), cIntValue(b.Params["sf"], 9), cr,
+				freqLit, cIntValue(b.Params["bandwidth"], 125), cIntValue(b.Params["sf"], 9), cr,
 				cIntValue(b.Params["power"], 17), cHexValue(b.Params["sync"], 0x12)&0xFF, crcOn, cIntValue(b.Params["preamble"], 8), b.Params["cr"]))
 		}
 	case "lora.start_receive":
@@ -2529,6 +2604,20 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if addrSpec == "" {
 				addrSpec = firstNonEmpty(c.DefaultAddr, "-")
 			}
+			if m, ok := componentModelOverride(firstNonEmpty(model, blockModelName(b))); ok {
+				if strings.HasPrefix(m.bus, "SPI") && !strings.Contains(strings.ToUpper(busSpec), "SPI") {
+					busSpec = m.bus
+					pinSpec = m.pin
+				} else if strings.HasPrefix(m.bus, "I2C") {
+					if !strings.Contains(strings.ToUpper(busSpec), "I2C") {
+						busSpec = m.bus
+					}
+					addrSpec = m.addr
+					if pinSpec == "" || strings.EqualFold(pinSpec, "GPIO") || pinSpec == "PA0" || pinSpec == c.DefaultPin {
+						pinSpec = m.pin + "," + m.pin2
+					}
+				}
+			}
 			if model != "" {
 				out.WriteString(fmt.Sprintf("%stile_component_init_model(%d, %s, %s, %s, %s); /* %s %s · %s */\n", pad,
 					componentDriverID(c.ID), cStringLit(model), cStringLit(pinSpec), cStringLit(busSpec), cStringLit(addrSpec), c.ID, c.Name, model))
@@ -2727,6 +2816,29 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		default:
 			out.WriteString(fmt.Sprintf("%s%s = (%s) + (%s);\n", pad, v, a, bv))
 		}
+	case "math.clamp":
+		id := sanitizeCIdent(b.ID)
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s{\n%s    double clamp_v_%s = (double)(%s);\n%s    double clamp_lo_%s = (double)(%s);\n%s    double clamp_hi_%s = (double)(%s);\n%s    if (clamp_lo_%s > clamp_hi_%s) { double t = clamp_lo_%s; clamp_lo_%s = clamp_hi_%s; clamp_hi_%s = t; }\n%s    if (clamp_v_%s < clamp_lo_%s) clamp_v_%s = clamp_lo_%s;\n%s    if (clamp_v_%s > clamp_hi_%s) clamp_v_%s = clamp_hi_%s;\n%s    %s = (int)(clamp_v_%s + (clamp_v_%s >= 0.0 ? 0.5 : -0.5));\n%s}\n",
+			pad, pad, id, cExpr(b.Params["value"]), pad, id, cExpr(b.Params["min"]), pad, id, cExpr(b.Params["max"]),
+			pad, id, id, id, id, id, id,
+			pad, id, id, id, id,
+			pad, id, id, id, id,
+			pad, v, id, id, pad))
+	case "math.map":
+		id := sanitizeCIdent(b.ID)
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s{\n%s    double map_span_%s = (double)(%s) - (double)(%s);\n%s    double map_v_%s = (double)(%s);\n%s    double map_omin_%s = (double)(%s);\n%s    double map_omax_%s = (double)(%s);\n%s    if (map_span_%s == 0.0) map_span_%s = 1.0;\n%s    map_v_%s = ((map_v_%s - (double)(%s)) * (map_omax_%s - map_omin_%s) / map_span_%s) + map_omin_%s;\n%s    if (map_omin_%s > map_omax_%s) { double t = map_omin_%s; map_omin_%s = map_omax_%s; map_omax_%s = t; }\n",
+			pad, pad, id, cExpr(b.Params["in_max"]), cExpr(b.Params["in_min"]), pad, id, cExpr(b.Params["value"]),
+			pad, id, cExpr(b.Params["out_min"]), pad, id, cExpr(b.Params["out_max"]),
+			pad, id, id,
+			pad, id, id, cExpr(b.Params["in_min"]), id, id, id, id,
+			pad, id, id, id, id, id, id))
+		if !strings.HasPrefix(strings.TrimSpace(b.Params["clamp"]), "否") {
+			out.WriteString(fmt.Sprintf("%s    if (map_v_%s < map_omin_%s) map_v_%s = map_omin_%s;\n%s    if (map_v_%s > map_omax_%s) map_v_%s = map_omax_%s;\n",
+				pad, id, id, id, id, pad, id, id, id, id))
+		}
+		out.WriteString(fmt.Sprintf("%s    %s = (int)(map_v_%s + (map_v_%s >= 0.0 ? 0.5 : -0.5));\n%s}\n", pad, v, id, id, pad))
 	case "string.op":
 		target := cVarName(b.Params["target"])
 		op := b.Params["op"]

@@ -99,10 +99,13 @@ func TestCH32V203C8T6RiscvSupportAndProject(t *testing.T) {
 		}
 	}
 	linker := files["Core/Linker/generated_flash.ld"]
-	for _, want := range []string{"OUTPUT_ARCH(riscv)", "ENTRY(_start)", "LENGTH = 224K", "LENGTH = 20K"} {
+	for _, want := range []string{"OUTPUT_ARCH(riscv)", "ENTRY(_start)", "ORIGIN = 0x00000000", "LENGTH = 224K", "LENGTH = 20K"} {
 		if !strings.Contains(linker, want) {
 			t.Errorf("linker script missing %q:\n%s", want, linker)
 		}
+	}
+	if !strings.Contains(device, "TILEMcu_FLASH_BASE 0x00000000U") {
+		t.Errorf("RISC-V device.h FLASH_BASE should be 0x00000000:\n%s", device)
 	}
 	startup := files["Core/Startup/gcc/startup_riscv.s"]
 	for _, want := range []string{"_start:", "la sp, _estack", "call main"} {
