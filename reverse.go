@@ -1,3 +1,5 @@
+//go:build !js || import_worker
+
 package main
 
 import (
@@ -29,10 +31,11 @@ type revCursor struct {
 }
 
 type revParser struct {
-	proj  *Project
-	r     *Routine
-	known map[string]string // C function name -> routine ID
-	stats ReverseStats
+	proj          *Project
+	r             *Routine
+	known         map[string]string // C function name -> routine ID
+	arduinoConsts map[string]string // literal constants seen in current routine
+	stats         ReverseStats
 }
 
 // ParseImportedBody converts a C function body into TileMCU blocks. Any
@@ -261,6 +264,20 @@ func isCIdentifier(s string) bool {
 	return !cKeywords[s]
 }
 
+// isDottedCIdent reports whether s is a dotted identifier/keyword chain such
+// as Serial.begin or WiFiClient.print (used by Arduino C++ libraries).
+func isDottedCIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, part := range strings.Split(s, ".") {
+		if !isCIdentifier(strings.TrimSpace(part)) {
+			return false
+		}
+	}
+	return true
+}
+
 // scanStatementEnd returns the index right after the next top-level ';'.
 func scanStatementEnd(src string, start, end int) int {
 	paren, bracket, brace := 0, 0, 0
@@ -343,6 +360,13 @@ func (p *revParser) parseOne(c *revCursor) revChain {
 	}
 	start := c.pos
 	ch := c.src[c.pos]
+
+	if ch == 'W' || ch == 'H' {
+		if chn, ok := p.parseHTTPClientSequence(c); ok {
+			return chn
+		}
+		c.pos = start
+	}
 
 	if ch == '{' {
 		end, ok := scanBalanced(c.src, c.pos, c.end, '{', '}')
@@ -636,6 +660,13 @@ func (p *revParser) rawStatement(raw string) revChain {
 	if strings.TrimSpace(stripCComments(raw)) == "" {
 		return revChain{}
 	}
+	if name, _, ok := parseSimpleCallStatement(strings.TrimSpace(raw)); ok {
+		switch name {
+		case "bsp_platform_init", "HAL_Init", "SystemClock_Config", "__disable_irq", "__enable_irq", "tile_platform_init":
+			// Generated board boilerplate: skip without creating a raw C block.
+			return revChain{}
+		}
+	}
 	if b := p.classifyStatement(raw); b != nil {
 		ch := revChain{entry: b.ID, tail: b.ID, tailPort: "out"}
 		if b.Type == "flow.break" || b.Type == "flow.continue" {
@@ -650,6 +681,9 @@ func (p *revParser) rawStatement(raw string) revChain {
 
 func (p *revParser) classifyStatement(raw string) *Block {
 	stmt := strings.TrimSpace(raw)
+	if b := p.classifyArduinoStatement(stmt); b != nil {
+		return b
+	}
 	name, args, ok := parseSimpleCallStatement(stmt)
 	if !ok {
 		return nil
@@ -659,23 +693,30 @@ func (p *revParser) classifyStatement(raw string) *Block {
 		return p.newBlock(typ, params)
 	}
 	switch name {
-	case "tile_delay_ms", "HAL_Delay":
+	case "tile_delay_ms", "bsp_delay_ms", "HAL_Delay":
 		if len(args) != 1 {
 			return nil
 		}
 		if n, ok := parseCIntLiteral(args[0]); ok && n >= 0 {
 			return mk("flow.delay", map[string]string{"ms": strconv.Itoa(n)})
 		}
-	case "tile_gpio_toggle":
+	case "tile_gpio_toggle", "bsp_gpio_toggle":
 		if len(args) == 1 {
 			if pin, ok := decodeCStringLiteral(args[0]); ok {
 				return mk("gpio.toggle", map[string]string{"pin": pin})
 			}
 		}
-	case "tile_gpio_write":
+	case "tile_gpio_write", "bsp_gpio_write":
 		if len(args) == 2 {
 			pin, ok1 := decodeCStringLiteral(args[0])
 			lv, ok2 := parseCIntLiteral(args[1])
+			if !ok2 {
+				if s := strings.TrimSpace(args[1]); s == "true" || s == "BSP_GPIO_HIGH" {
+					lv, ok2 = 1, true
+				} else if s == "false" || s == "BSP_GPIO_LOW" {
+					lv, ok2 = 0, true
+				}
+			}
 			if ok1 && ok2 && (lv == 0 || lv == 1) {
 				level := "低电平"
 				if lv == 1 {
@@ -684,7 +725,7 @@ func (p *revParser) classifyStatement(raw string) *Block {
 				return mk("gpio.write", map[string]string{"pin": pin, "level": level})
 			}
 		}
-	case "tile_gpio_init":
+	case "tile_gpio_init", "bsp_gpio_init":
 		if len(args) == 2 {
 			pin, ok1 := decodeCStringLiteral(args[0])
 			mode := map[string]string{
@@ -694,12 +735,18 @@ func (p *revParser) classifyStatement(raw string) *Block {
 				"TILE_GPIO_IN_PULLDOWN": "下拉输入",
 				"TILE_GPIO_IN_FLOATING": "浮空输入",
 				"TILE_GPIO_ANALOG":      "模拟输入",
+				"BSP_GPIO_OUT_PP":       "推挽输出",
+				"BSP_GPIO_OUT_OD":       "开漏输出",
+				"BSP_GPIO_IN_PULLUP":    "上拉输入",
+				"BSP_GPIO_IN_PULLDOWN":  "下拉输入",
+				"BSP_GPIO_IN_FLOATING":  "浮空输入",
+				"BSP_GPIO_ANALOG":       "模拟输入",
 			}[strings.TrimSpace(args[1])]
 			if ok1 && mode != "" {
 				return mk("gpio.init", map[string]string{"pin": pin, "mode": mode})
 			}
 		}
-	case "tile_uart_send":
+	case "tile_uart_send", "bsp_uart_send":
 		if len(args) == 2 {
 			inst, ok1 := decodeCStringLiteral(args[0])
 			data, ok2 := decodeCStringLiteral(args[1])
@@ -707,7 +754,7 @@ func (p *revParser) classifyStatement(raw string) *Block {
 				return mk("uart.send", map[string]string{"instance": inst, "data": data})
 			}
 		}
-	case "tile_uart_init":
+	case "tile_uart_init", "bsp_uart_init":
 		if len(args) == 4 {
 			inst, ok1 := decodeCStringLiteral(args[0])
 			baud, ok2 := parseCIntLiteral(args[1])
@@ -897,7 +944,7 @@ func parseSimpleCallStatement(stmt string) (string, []string, bool) {
 		return "", nil, false
 	}
 	name := strings.TrimSpace(call[:open])
-	if !isCIdentifier(name) {
+	if !isCIdentifier(name) && !isDottedCIdent(name) {
 		return "", nil, false
 	}
 	end, ok := scanBalanced(call, open, len(call), '(', ')')

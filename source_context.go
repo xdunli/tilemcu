@@ -29,41 +29,6 @@ func (c *CFileContext) SymbolCount() int {
 	return len(c.Includes) + len(c.Macros) + len(c.Typedefs) + len(c.Globals) + len(c.Prototypes)
 }
 
-// preprocLineAt reports whether src[i] is the '#' of a preprocessor directive
-// line, allowing leading spaces/tabs before '#'.
-func preprocLineAt(src string, i int) bool {
-	if i < 0 || i >= len(src) || src[i] != '#' {
-		return false
-	}
-	for j := i - 1; j >= 0; j-- {
-		switch src[j] {
-		case ' ', '\t', '\r':
-			continue
-		case '\n':
-			return true
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// skipPreprocLine advances past one preprocessor line, joining backslash-continued lines.
-func skipPreprocLine(src string, i int) int {
-	n := len(src)
-	for i < n {
-		if src[i] == '\\' && i+1 < n && src[i+1] == '\n' {
-			i += 2
-			continue
-		}
-		if src[i] == '\n' {
-			return i + 1
-		}
-		i++
-	}
-	return n
-}
-
 // StripCFunctionBodies removes top-level function definitions (including their
 // bodies) while preserving preprocessor lines, typedefs, globals and
 // prototypes. Braced non-function blocks (typedef struct, enum, initializer)

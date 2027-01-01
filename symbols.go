@@ -126,6 +126,11 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 	moduleSet := map[string]Symbol{}
 	funcNameSeen := map[string]string{}
 
+	// User-declared project variables appear first in the symbol table.
+	for _, v := range p.Variables {
+		addVar(v.Name, normalizeVarType(v.Type)+" = "+normalizeVarInit(normalizeVarType(v.Type), v.Init), "用户变量表")
+	}
+
 	for _, r := range p.Routines {
 		isMain := r.ID == p.MainRoutine
 		if !isMain || strings.TrimSpace(r.Signature) != "" {
@@ -154,9 +159,13 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 			}
 		}
 		for _, b := range r.Blocks {
-			switch b.Type {
+			switch blockBaseType(b.Type) {
+			case "var.define":
+				addVar(b.Params["name"], normalizeVarType(b.Params["type"])+" = "+firstNonEmpty(b.Params["init"], "0"), BlockLabel(b, p))
 			case "flow.set", "flow.add", "bit.op", "math.op":
 				addVar(b.Params["variable"], "流程变量", BlockLabel(b, p))
+			case "time.millis":
+				addVar(b.Params["variable"], "毫秒计时", BlockLabel(b, p))
 			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
 				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
 				"at.mqtt_publish", "component.read":
@@ -164,6 +173,8 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 			case "lora.read_signal":
 				addVar(b.Params["rssi_var"], "LoRa RSSI", BlockLabel(b, p))
 				addVar(b.Params["snr_var"], "LoRa SNR", BlockLabel(b, p))
+			case "lora.cad":
+				addVar(b.Params["result_var"], "LoRa CAD 检测结果", BlockLabel(b, p))
 			case "at.command":
 				addVar(b.Params["variable"], "AT 指令结果", BlockLabel(b, p))
 				if resp := strings.TrimSpace(b.Params["response"]); resp != "" {
