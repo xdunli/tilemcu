@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,7 +20,17 @@ type chipUsageEntry struct {
 	LastUsed int64  `json:"last_used"` // Unix nanoseconds
 }
 
-var chipUsageMu sync.Mutex
+var (
+	chipUsageMu         sync.Mutex
+	chipUsageCache      []chipUsageEntry
+	chipUsageCachePath  string
+	chipUsageCacheMod   time.Time
+	chipUsageCacheSize  int64
+	chipUsageCacheValid bool
+	chipUsageRevision   uint64
+)
+
+func chipUsageCacheRev() uint64 { return atomic.LoadUint64(&chipUsageRevision) }
 
 func chipUsageFilePath() string {
 	return filepath.Join(tileMCUConfigDir(), "chip_usage.json")
@@ -77,7 +88,31 @@ func loadChipUsageHistory() []chipUsageEntry {
 }
 
 func loadChipUsageHistoryLocked() []chipUsageEntry {
-	raw, err := os.ReadFile(chipUsageFilePath())
+	if isBrowserRuntime() {
+		raw, ok := browserConfigGet("chip_usage.json")
+		if !ok {
+			return nil
+		}
+		var stored []chipUsageEntry
+		if json.Unmarshal(raw, &stored) != nil {
+			return nil
+		}
+		return append([]chipUsageEntry(nil), normalizeChipUsage(stored)...)
+	}
+	path := chipUsageFilePath()
+	st, err := os.Stat(path)
+	if err != nil {
+		if chipUsageCacheValid {
+			atomic.AddUint64(&chipUsageRevision, 1)
+		}
+		chipUsageCacheValid = false
+		chipUsageCache = nil
+		return nil
+	}
+	if chipUsageCacheValid && chipUsageCachePath == path && st.ModTime().Equal(chipUsageCacheMod) && st.Size() == chipUsageCacheSize {
+		return append([]chipUsageEntry(nil), chipUsageCache...)
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
@@ -85,7 +120,14 @@ func loadChipUsageHistoryLocked() []chipUsageEntry {
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		return nil
 	}
-	return normalizeChipUsage(stored)
+	cached := normalizeChipUsage(stored)
+	chipUsageCache = cached
+	chipUsageCachePath = path
+	chipUsageCacheMod = st.ModTime()
+	chipUsageCacheSize = st.Size()
+	chipUsageCacheValid = true
+	atomic.AddUint64(&chipUsageRevision, 1)
+	return append([]chipUsageEntry(nil), cached...)
 }
 
 // recordChipUsage bumps a chip in the persisted "常用" history. It is called
@@ -118,6 +160,14 @@ func recordChipUsage(name string) {
 	if max := chipCommonLimit() * 3; max > 0 && len(history) > max {
 		history = history[:max]
 	}
+	if isBrowserRuntime() {
+		raw, err := json.MarshalIndent(history, "", "  ")
+		if err == nil {
+			_ = browserConfigSet("chip_usage.json", raw)
+		}
+		atomic.AddUint64(&chipUsageRevision, 1)
+		return
+	}
 	path := chipUsageFilePath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
@@ -130,7 +180,17 @@ func recordChipUsage(name string) {
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return
+	}
+	chipUsageCache = append([]chipUsageEntry(nil), history...)
+	chipUsageCachePath = path
+	if st, err := os.Stat(path); err == nil {
+		chipUsageCacheMod = st.ModTime()
+		chipUsageCacheSize = st.Size()
+		chipUsageCacheValid = true
+	}
+	atomic.AddUint64(&chipUsageRevision, 1)
 }
 
 func chipCommonLimit() int {
@@ -143,10 +203,11 @@ func chipCommonLimit() int {
 
 func briefByName(name string) (chipBrief, bool) {
 	key := strings.ToLower(strings.TrimSpace(name))
-	for _, b := range chipBriefs {
-		if b.ModelLower == key {
-			return b, true
-		}
+	if key == "" {
+		return chipBrief{}, false
+	}
+	if idx, ok := chipBriefByLower[key]; ok && idx >= 0 && idx < len(chipBriefs) {
+		return chipBriefs[idx], true
 	}
 	return chipBrief{}, false
 }
@@ -158,7 +219,7 @@ func commonChipBriefs(history []chipUsageEntry) []chipBrief {
 	limit := chipCommonLimit()
 	out := make([]chipBrief, 0, limit)
 	seen := map[string]bool{}
-	for _, e := range normalizeChipUsage(history) {
+	for _, e := range history {
 		if len(out) >= limit {
 			break
 		}

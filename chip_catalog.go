@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"fmt"
 	"regexp"
 	"sort"
@@ -18,14 +17,9 @@ import (
 //
 // The curated chips in chip.go stay first in the picker and keep their
 // hand-written pin tables; catalogue rows are materialised on demand so
-// loading 10k+ parts stays cheap in memory.
-//
-//go:embed assets/chips-vendor.tsv
-var vendorChipCatalogTSV string
-
-//go:embed assets/chips-stm32.tsv
-var stm32ChipCatalogTSV string
-
+// loading 10k+ parts stays cheap in memory. On the browser build the two TSV
+// files are external chunks (web/chunks/chip_catalog.json.gz) loaded after the
+// UI starts, while desktop builds keep them embedded.
 const (
 	chipPickerKindCommon  = "common"
 	chipPickerKindAll     = "all"
@@ -96,11 +90,33 @@ var (
 	catalogSpecCache  map[int]*ChipSpec
 	catalogMu         sync.Mutex
 	chipBriefs        []chipBrief
+	chipBriefByLower  map[string]int
 	chipVendorGroups  []ChipPickerGroup
 	chipCoreGroups    []ChipPickerGroup
 	chipFamilyGroups  []ChipPickerGroup
 	chipPickerIndexed bool
 )
+
+type chipPickerFilterCacheKey struct {
+	query    string
+	kind     string
+	id       string
+	page     int
+	pageSize int
+	usageRev uint64
+	sdkRev   uint64
+}
+
+type chipPickerFilterCacheEntry struct {
+	key    chipPickerFilterCacheKey
+	items  []chipBrief
+	total  int
+	pages  int
+	actual int
+}
+
+var chipPickerFilterCacheMu sync.Mutex
+var chipPickerFilterCache = make([]chipPickerFilterCacheEntry, 0, 8)
 
 var cortexCoreRe = regexp.MustCompile(`(?i)cortex-[am]\d+\+?`)
 var avrWordRe = regexp.MustCompile(`\bavr\b`)
@@ -220,10 +236,19 @@ var chipVendorLabels = map[string]string{
 }
 
 func initChipCatalog() {
+	reloadChipCatalogData()
+}
+
+// reloadChipCatalogData rebuilds the full chip index from the curated chips
+// plus the vendor/STM32 TSV catalogues. On the browser build it runs once at
+// startup with only curated chips and again when the lazy chip_catalog chunk
+// arrives, so the picker can update live after the UI is already visible.
+func reloadChipCatalogData() {
 	chipByName = make(map[string]*ChipSpec, len(chipDB))
 	for _, c := range chipDB {
 		chipByName[strings.ToLower(strings.TrimSpace(c.Name))] = c
 	}
+	catalogEntries = nil
 	catalogByName = map[string]int{}
 	catalogSpecCache = map[int]*ChipSpec{}
 	parseCatalogTSV(vendorChipCatalogTSV, false)
@@ -231,6 +256,10 @@ func initChipCatalog() {
 	buildChipBriefs()
 	buildChipPickerGroups()
 	chipPickerIndexed = true
+	chipPromptAliases = buildChipPromptAliases()
+	chipPickerFilterCacheMu.Lock()
+	chipPickerFilterCache = chipPickerFilterCache[:0]
+	chipPickerFilterCacheMu.Unlock()
 }
 
 func parseCatalogTSV(data string, stm32 bool) {
@@ -815,6 +844,16 @@ func buildChipBriefs() {
 			Order:       offset + i,
 		})
 	}
+	chipBriefByLower = make(map[string]int, len(chipBriefs))
+	for i := range chipBriefs {
+		key := chipBriefs[i].ModelLower
+		if key == "" {
+			continue
+		}
+		if _, exists := chipBriefByLower[key]; !exists {
+			chipBriefByLower[key] = i
+		}
+	}
 }
 
 func parseClockMHz(s string) int {
@@ -963,6 +1002,86 @@ func chipCatalogPrefix(prefix string) *ChipSpec {
 // filterChipPicker searches the lightweight index. kind is one of all,
 // curated, vendor, core, family; id narrows vendor/core/family buckets.
 func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipBrief, total, pages, actualPage int) {
+	key := chipPickerFilterCacheKey{query: strings.ToLower(strings.TrimSpace(query)), kind: kind, id: id, page: page, pageSize: pageSize, usageRev: chipUsageCacheRev(), sdkRev: currentChipSDKSummaryRev()}
+	chipPickerFilterCacheMu.Lock()
+	for i := range chipPickerFilterCache {
+		if chipPickerFilterCache[i].key == key {
+			e := chipPickerFilterCache[i]
+			chipPickerFilterCacheMu.Unlock()
+			return append([]chipBrief(nil), e.items...), e.total, e.pages, e.actual
+		}
+	}
+	chipPickerFilterCacheMu.Unlock()
+	items, total, pages, actualPage = filterChipPickerUncached(query, kind, id, page, pageSize)
+	chipPickerFilterCacheMu.Lock()
+	if len(chipPickerFilterCache) >= 8 {
+		copy(chipPickerFilterCache, chipPickerFilterCache[1:])
+		chipPickerFilterCache = chipPickerFilterCache[:7]
+	}
+	chipPickerFilterCache = append(chipPickerFilterCache, chipPickerFilterCacheEntry{
+		key: key, items: append([]chipBrief(nil), items...), total: total, pages: pages, actual: actualPage,
+	})
+	chipPickerFilterCacheMu.Unlock()
+	return items, total, pages, actualPage
+}
+
+// chipPickerTier orders chips by immediate availability:
+//   - 0: usable now (synthesized support or device pack already cached)
+//   - 1: a matching pack exists but has to be downloaded first
+//   - 2: no support pack matched (kept outside the main usable list)
+func chipPickerTier(name string) int {
+	s := ChipSDKSummary(name)
+	switch {
+	case !s.OK:
+		return 2
+	case s.Ready:
+		return 0
+	default:
+		return 1
+	}
+}
+
+func sortChipBriefsByTier(items []chipBrief) {
+	if len(items) < 2 {
+		return
+	}
+	tiers := make([]int, len(items))
+	ready := true
+	for i := range items {
+		tiers[i] = chipPickerTier(items[i].Name)
+		if tiers[i] != 0 {
+			ready = false
+		}
+	}
+	if ready {
+		return
+	}
+	idx := make([]int, len(items))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(i, j int) bool {
+		a, b := idx[i], idx[j]
+		if tiers[a] != tiers[b] {
+			return tiers[a] < tiers[b]
+		}
+		// 2026-12-26: within the same SDK-availability tier, curated chips come
+		// before the imported vendor catalogue, so the default picker starts with
+		// the familiar STM32F407VGT6 / STM32F103C8T6 parts instead of an
+		// arbitrary CubeMX wildcard part.
+		if items[a].Curated != items[b].Curated {
+			return items[a].Curated
+		}
+		return items[a].Order < items[b].Order
+	})
+	out := make([]chipBrief, len(items))
+	for i, at := range idx {
+		out[i] = items[at]
+	}
+	copy(items, out)
+}
+
+func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items []chipBrief, total, pages, actualPage int) {
 	if pageSize <= 0 {
 		pageSize = 80
 	}
@@ -986,6 +1105,7 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 	// history this is exactly the curated list.
 	if queryRaw == "" && kind == chipPickerKindCommon {
 		common := commonChipBriefs(loadChipUsageHistory())
+		sortChipBriefsByTier(common)
 		return paginateChipBriefs(common, page, pageSize)
 	}
 	// Hot path: the full catalogue list with no keyword can be sliced
@@ -1001,11 +1121,14 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 		if end > total {
 			end = total
 		}
-		return append([]chipBrief(nil), chipBriefs[start:end]...), total, pages, actualPage
+		out := append([]chipBrief(nil), chipBriefs[start:end]...)
+		sortChipBriefsByTier(out)
+		return out, total, pages, actualPage
 	}
 	type match struct {
 		idx   int
 		score int
+		tier  int
 	}
 	matched := make([]match, 0, 128)
 	for i := range chipBriefs {
@@ -1074,17 +1197,24 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 				score += 4
 			}
 		}
-		matched = append(matched, match{idx: i, score: score})
+		matched = append(matched, match{idx: i, score: score, tier: chipPickerTier(b.Name)})
 	}
 	total = len(matched)
-	if len(tokens) > 0 {
-		sort.SliceStable(matched, func(i, j int) bool {
-			if matched[i].score != matched[j].score {
-				return matched[i].score > matched[j].score
-			}
-			return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
-		})
-	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		if len(tokens) > 0 && matched[i].score != matched[j].score {
+			return matched[i].score > matched[j].score
+		}
+		if matched[i].tier != matched[j].tier {
+			return matched[i].tier < matched[j].tier
+		}
+		// 2026-12-26: keep curated chips ahead of the imported catalogue within
+		// the same SDK-availability tier.
+		ci, cj := chipBriefs[matched[i].idx].Curated, chipBriefs[matched[j].idx].Curated
+		if ci != cj {
+			return ci
+		}
+		return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
+	})
 	actualPage = clampPage(total)
 	start := actualPage * pageSize
 	if start >= total {
@@ -1104,10 +1234,11 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 // chipPickDefault returns the brief for the current chip if present.
 func chipPickDefault(name string) string {
 	key := strings.ToLower(strings.TrimSpace(name))
-	for _, b := range chipBriefs {
-		if b.ModelLower == key {
-			return b.Name
-		}
+	if key == "" {
+		return ""
+	}
+	if idx, ok := chipBriefByLower[key]; ok && idx >= 0 && idx < len(chipBriefs) {
+		return chipBriefs[idx].Name
 	}
 	return ""
 }

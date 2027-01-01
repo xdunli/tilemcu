@@ -12,13 +12,14 @@ const maxSearchHits = 500
 // SearchOptions controls which parts of a project a text search covers.
 type SearchOptions struct {
 	MatchCase       bool
+	IncludeRoutines bool
 	IncludeBlocks   bool
 	IncludeBusiness bool
 	IncludeSources  bool
 }
 
 func DefaultSearchOptions() SearchOptions {
-	return SearchOptions{IncludeBlocks: true, IncludeBusiness: true, IncludeSources: true}
+	return SearchOptions{IncludeRoutines: true, IncludeBlocks: true, IncludeBusiness: true, IncludeSources: true}
 }
 
 // SearchHit locates one textual match in a project. Line and Column are
@@ -51,9 +52,54 @@ func (h SearchHit) KindLabel() string {
 		return "业务代码"
 	case "source":
 		return "源码文件"
+	case "source.path":
+		return "源码文件名"
 	default:
 		return "匹配"
 	}
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func foldASCII(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+// indexFoldASCII is a zero-allocation case-insensitive index for ASCII
+// needles. UTF-8 continuation bytes are always >= 0x80, so folding only ASCII
+// bytes cannot create false matches inside multibyte characters.
+func indexFoldASCII(s, q string) int {
+	if q == "" {
+		return 0
+	}
+	n := len(q)
+	first := foldASCII(q[0])
+	for i := 0; i+n <= len(s); i++ {
+		if foldASCII(s[i]) != first {
+			continue
+		}
+		ok := true
+		for j := 1; j < n; j++ {
+			if foldASCII(s[i+j]) != foldASCII(q[j]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return i
+		}
+	}
+	return -1
 }
 
 func searchIndex(s, query string, matchCase bool) (int, bool) {
@@ -62,6 +108,10 @@ func searchIndex(s, query string, matchCase bool) (int, bool) {
 	}
 	if matchCase {
 		i := strings.Index(s, query)
+		return i, i >= 0
+	}
+	if isASCII(query) {
+		i := indexFoldASCII(s, query)
 		return i, i >= 0
 	}
 	low := strings.ToLower(s)
@@ -92,23 +142,31 @@ func searchPreview(text string) string {
 }
 
 func searchLines(content, query string, matchCase bool, kind, file string, out *[]SearchHit, truncated *bool) {
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	for idx, line := range lines {
+	start := 0
+	for lineNo := 1; start <= len(content); lineNo++ {
 		if len(*out) >= maxSearchHits {
 			*truncated = true
 			return
 		}
-		pos, ok := searchIndex(line, query, matchCase)
-		if !ok {
-			continue
+		line := content[start:]
+		if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+			line = line[:nl]
 		}
-		*out = append(*out, SearchHit{
-			Kind:    kind,
-			File:    file,
-			Line:    idx + 1,
-			Column:  runeColumn(line, pos),
-			Preview: searchPreview(line),
-		})
+		line = strings.TrimSuffix(line, "\r")
+		if pos, ok := searchIndex(line, query, matchCase); ok {
+			*out = append(*out, SearchHit{
+				Kind:    kind,
+				File:    file,
+				Line:    lineNo,
+				Column:  runeColumn(line, pos),
+				Preview: searchPreview(line),
+			})
+		}
+		nl := strings.IndexByte(content[start:], '\n')
+		if nl < 0 {
+			break
+		}
+		start += nl + 1
 	}
 }
 
@@ -133,7 +191,7 @@ func SearchProject(p *Project, query string, opts SearchOptions) ([]SearchHit, b
 		return true
 	}
 
-	if opts.IncludeBlocks {
+	if opts.IncludeRoutines {
 		for _, r := range p.Routines {
 			if r == nil {
 				continue
@@ -142,15 +200,53 @@ func SearchProject(p *Project, query string, opts SearchOptions) ([]SearchHit, b
 				truncated = true
 				break
 			}
-			if pos, ok := searchIndex(r.Name, query, opts.MatchCase); ok {
+			type routineField struct {
+				label string
+				text  string
+			}
+			fields := []routineField{}
+			if name := strings.TrimSpace(r.Name); name != "" {
+				fields = append(fields, routineField{"名称", name})
+			}
+			if id := strings.TrimSpace(r.ID); id != "" && id != strings.TrimSpace(r.Name) {
+				fields = append(fields, routineField{"函数名", id})
+			}
+			if sig := strings.TrimSpace(r.Signature); sig != "" {
+				fields = append(fields, routineField{"签名", sig})
+			}
+			if ref := strings.TrimSpace(r.SourceRef); ref != "" {
+				fields = append(fields, routineField{"来源", ref})
+			}
+			for _, field := range fields {
+				pos, ok := searchIndex(field.text, query, opts.MatchCase)
+				if !ok {
+					continue
+				}
+				preview := field.text
+				if len(fields) > 1 {
+					preview = field.label + "：" + field.text
+				}
 				add(SearchHit{
 					Kind:        "routine",
 					RoutineID:   r.ID,
 					RoutineName: r.Name,
 					Line:        1,
-					Column:      runeColumn(r.Name, pos),
-					Preview:     searchPreview(r.Name),
+					Column:      runeColumn(field.text, pos),
+					Preview:     searchPreview(preview),
 				})
+				break
+			}
+		}
+	}
+
+	if opts.IncludeBlocks {
+		for _, r := range p.Routines {
+			if r == nil {
+				continue
+			}
+			if len(hits) >= maxSearchHits {
+				truncated = true
+				break
 			}
 			for _, b := range r.Blocks {
 				if b == nil {
@@ -230,6 +326,16 @@ func SearchProject(p *Project, query string, opts SearchOptions) ([]SearchHit, b
 		}
 		sort.Strings(paths)
 		for _, path := range paths {
+			if pos, ok := searchIndex(path, query, opts.MatchCase); ok {
+				if !add(SearchHit{
+					Kind:    "source.path",
+					File:    path,
+					Column:  runeColumn(path, pos),
+					Preview: path,
+				}) {
+					break
+				}
+			}
 			content, ok := p.ExtraSources[path]
 			if !ok {
 				content = p.ImportedFiles[path]
@@ -270,10 +376,40 @@ func replaceAllText(s, query, replacement string, matchCase bool) (string, int) 
 }
 
 type ReplaceResult struct {
-	Total  int
-	Blocks int
-	Code   int
-	Source int
+	Total        int
+	Routines     int
+	Blocks       int
+	Code         int
+	Source       int
+	RoutineIDMap map[string]string `json:"-"`
+}
+
+func rewriteRoutineIDRefs(p *Project, oldID, newID string) {
+	if p == nil || oldID == "" || newID == "" || oldID == newID {
+		return
+	}
+	if p.MainRoutine == oldID {
+		p.MainRoutine = newID
+	}
+	for _, r := range p.Routines {
+		if r == nil {
+			continue
+		}
+		for _, b := range r.Blocks {
+			if b != nil && b.Type == "call.routine" && b.Params != nil && b.Params["routine"] == oldID {
+				b.Params["routine"] = newID
+			}
+		}
+	}
+}
+
+func routineIDInUse(p *Project, id string, except *Routine) bool {
+	for _, r := range p.Routines {
+		if r != nil && r != except && r.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ReplaceAllInProject replaces every occurrence of query in the selected
@@ -287,15 +423,39 @@ func ReplaceAllInProject(p *Project, query, replacement string, opts SearchOptio
 	if query == "" {
 		return res
 	}
-	if opts.IncludeBlocks {
+	if opts.IncludeRoutines {
+		res.RoutineIDMap = map[string]string{}
 		for _, r := range p.Routines {
 			if r == nil {
 				continue
 			}
 			if next, n := replaceAllText(r.Name, query, replacement, opts.MatchCase); n > 0 {
 				r.Name = next
-				res.Blocks += n
+				res.Routines += n
 				res.Total += n
+			}
+			if next, n := replaceAllText(r.ID, query, replacement, opts.MatchCase); n > 0 && strings.TrimSpace(next) != "" && !routineIDInUse(p, next, r) {
+				oldID := r.ID
+				r.ID = next
+				rewriteRoutineIDRefs(p, oldID, next)
+				if res.RoutineIDMap == nil {
+					res.RoutineIDMap = map[string]string{}
+				}
+				res.RoutineIDMap[oldID] = next
+				res.Routines += n
+				res.Total += n
+			}
+			if next, n := replaceAllText(r.Signature, query, replacement, opts.MatchCase); n > 0 {
+				r.Signature = next
+				res.Routines += n
+				res.Total += n
+			}
+		}
+	}
+	if opts.IncludeBlocks {
+		for _, r := range p.Routines {
+			if r == nil {
+				continue
 			}
 			for _, b := range r.Blocks {
 				if b == nil {
@@ -376,12 +536,22 @@ func ReplaceSearchHit(p *Project, query, replacement string, opts SearchOptions,
 		if r == nil {
 			return false
 		}
-		next, n := replaceAllText(r.Name, query, replacement, opts.MatchCase)
-		if n == 0 {
-			return false
+		changed := false
+		if next, n := replaceAllText(r.Name, query, replacement, opts.MatchCase); n > 0 {
+			r.Name = next
+			changed = true
 		}
-		r.Name = next
-		return true
+		if next, n := replaceAllText(r.ID, query, replacement, opts.MatchCase); n > 0 && strings.TrimSpace(next) != "" && !routineIDInUse(p, next, r) {
+			oldID := r.ID
+			r.ID = next
+			rewriteRoutineIDRefs(p, oldID, next)
+			changed = true
+		}
+		if next, n := replaceAllText(r.Signature, query, replacement, opts.MatchCase); n > 0 {
+			r.Signature = next
+			changed = true
+		}
+		return changed
 	case "block.label":
 		r, b, _ := p.FindBlock(hit.BlockID)
 		if b == nil || r == nil {

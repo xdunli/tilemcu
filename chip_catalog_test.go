@@ -180,9 +180,13 @@ func TestChipPickerSearchAndClassification(t *testing.T) {
 		}
 	}
 
+	// 2026-12-26: default picker sorts by SDK availability tier first
+	// (usable-now > needs-download > unsupported), then curated order.
+	// The first entries are curated chips with immediately usable SDK support
+	// (STM32F407VET6 / STM32F407VGT6 / STM32F103C8T6), not a fixed single part.
 	first, total, pages, _ := filterChipPicker("", chipPickerKindAll, "", 0, chipPickerPageSize)
-	if first[0].Name != "STM32F407VGT6" {
-		t.Fatalf("default picker order should start with curated chips, got %s", first[0].Name)
+	if len(first) == 0 || !first[0].Curated || chipPickerTier(first[0].Name) != 0 {
+		t.Fatalf("default picker should start with ready curated chips, got %+v", first[0])
 	}
 	_, _, pages2, lastPage := filterChipPicker("", chipPickerKindAll, "", 99999, chipPickerPageSize)
 	if pages2 != pages || lastPage != pages-1 {
