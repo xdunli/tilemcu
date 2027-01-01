@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (

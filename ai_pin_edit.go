@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (
@@ -215,22 +217,4 @@ func aiReplyClaimsActualModification(reply string) bool {
 		}
 	}
 	return false
-}
-
-func historyNodeCopyText(n HistoryNode) string {
-	var b strings.Builder
-	b.WriteString(historyKindLabel(n.Kind))
-	if strings.TrimSpace(n.Label) != "" {
-		b.WriteString("：")
-		b.WriteString(n.Label)
-	}
-	if strings.TrimSpace(n.At) != "" {
-		b.WriteString("\n时间：")
-		b.WriteString(n.At)
-	}
-	if strings.TrimSpace(n.Detail) != "" {
-		b.WriteString("\n详情：\n")
-		b.WriteString(n.Detail)
-	}
-	return strings.TrimSpace(b.String())
 }

@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (
@@ -5,76 +7,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 )
 
 // ---- Persisted conversational AI model ----
-
-type AIChatOption struct {
-	Label       string `json:"label"`
-	Value       string `json:"value"`
-	Description string `json:"description,omitempty"`
-}
-
-type AIChatCard struct {
-	ID          string         `json:"id,omitempty"`
-	Title       string         `json:"title,omitempty"`
-	Prompt      string         `json:"prompt,omitempty"`
-	Options     []AIChatOption `json:"options,omitempty"`
-	AllowInput  bool           `json:"allowInput,omitempty"`
-	Placeholder string         `json:"placeholder,omitempty"`
-}
-
-type AIChatMessage struct {
-	ID      string      `json:"id,omitempty"`
-	Role    string      `json:"role"` // user / assistant
-	Content string      `json:"content"`
-	At      string      `json:"at,omitempty"`
-	Kind    string      `json:"kind,omitempty"` // text / card / confirm
-	Card    *AIChatCard `json:"card,omitempty"`
-}
-
-type AIChatPendingOp struct {
-	ID           string           `json:"id,omitempty"`
-	Kind         string           `json:"kind"`
-	Title        string           `json:"title"`
-	Summary      string           `json:"summary"`
-	ConfirmLabel string           `json:"confirmLabel,omitempty"`
-	RoutineID    string           `json:"routineId,omitempty"`
-	BlockIDs     []string         `json:"blockIds,omitempty"`
-	ChipName     string           `json:"chipName,omitempty"`
-	Actions      []map[string]any `json:"actions,omitempty"`
-}
-
-type AIChatFlow struct {
-	Stage        string           `json:"stage,omitempty"` // chip_family, chip_part, peripheral, interface, content, font, line, confirm
-	RawPrompt    string           `json:"rawPrompt,omitempty"`
-	Intent       string           `json:"intent,omitempty"`
-	Family       string           `json:"family,omitempty"`
-	ChipQuery    string           `json:"chipQuery,omitempty"`
-	Chip         string           `json:"chip,omitempty"`
-	Peripheral   string           `json:"peripheral,omitempty"`
-	Interface    string           `json:"interface,omitempty"`
-	Content      string           `json:"content,omitempty"`
-	ContentAsked bool             `json:"contentAsked,omitempty"`
-	Font         string           `json:"font,omitempty"`
-	Line         string           `json:"line,omitempty"`
-	DelayMS      int              `json:"delayMs,omitempty"`
-	Pending      *AIChatPendingOp `json:"pending,omitempty"`
-}
-
-type AIChatResult struct {
-	Reply           string
-	ProjectChanged  bool
-	Replaced        bool
-	RoutineID       string
-	HistoryNodeID   string
-	NeedsSave       bool
-	RequestSave     bool
-	NeedsAISettings bool
-	Card            *AIChatCard
-	Summary         string
-}
 
 // buildAIChatBlockDefs adds the array variable block requested by the
 // conversational assistant's loop carousel pattern.
@@ -122,8 +57,6 @@ func parseCArrayValues(raw string) ([]string, bool) {
 	return out, true
 }
 
-func aiNow() string { return time.Now().Format("15:04:05") }
-
 func aiEnsureFlow(p *Project) *AIChatFlow {
 	if p.AIChatFlow == nil {
 		p.AIChatFlow = &AIChatFlow{}
@@ -135,31 +68,7 @@ func aiClearFlow(p *Project) {
 	p.AIChatFlow = &AIChatFlow{}
 }
 
-func aiAppendMessage(p *Project, role, content, kind string, card *AIChatCard) *AIChatMessage {
-	if p == nil {
-		return nil
-	}
-	msg := AIChatMessage{
-		ID:      fmt.Sprintf("msg-%d", len(p.AIChat)+1),
-		Role:    role,
-		Content: content,
-		At:      aiNow(),
-		Kind:    kind,
-		Card:    card,
-	}
-	if kind == "" {
-		kind = "text"
-		msg.Kind = kind
-	}
-	p.AIChat = append(p.AIChat, msg)
-	return &p.AIChat[len(p.AIChat)-1]
-}
 
-// EnsureAIChatGreeting keeps a stable greeting available without polluting the
-// persisted transcript or dirty state.
-func AIChatGreeting() string {
-	return "你好，直接说需求即可，例如「用 STM32 做 OLED 显示 123」。我会先确认型号与细节，再生成可编辑工程。"
-}
 
 func aiChipSummaryLine(p *Project) string {
 	if p == nil || strings.TrimSpace(p.Chip) == "" {

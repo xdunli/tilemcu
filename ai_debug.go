@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (
@@ -21,47 +23,6 @@ const (
 	aiDebugMaxBody     = 4000
 	aiDebugMaxTail     = 2000
 )
-
-type AIDebugAttempt struct {
-	Transport  string `json:"transport,omitempty"` // browser-proxy / browser-php-proxy / desktop-http / browser-direct
-	Path       string `json:"path,omitempty"`
-	URL        string `json:"url,omitempty"`
-	Mode       int    `json:"mode,omitempty"`
-	Status     int    `json:"status,omitempty"`
-	DurationMs int64  `json:"durationMs,omitempty"`
-	Body       string `json:"body,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Note       string `json:"note,omitempty"`
-}
-
-type AIDebugCall struct {
-	Index         int              `json:"index"`
-	At            string           `json:"at,omitempty"`
-	DurationMs    int64            `json:"durationMs,omitempty"`
-	Model         string           `json:"model,omitempty"`
-	Endpoint      string           `json:"endpoint,omitempty"`
-	ConfigSource  string           `json:"configSource,omitempty"`
-	MessagesCount int              `json:"messagesCount,omitempty"`
-	RequestTail   string           `json:"requestTail,omitempty"`
-	RawResponse   string           `json:"rawResponse,omitempty"`
-	Error         string           `json:"error,omitempty"`
-	Attempts      []AIDebugAttempt `json:"attempts,omitempty"`
-}
-
-type AIDebugTurn struct {
-	At           string        `json:"at,omitempty"`
-	Kind         string        `json:"kind,omitempty"`    // send / choose
-	Runtime      string        `json:"runtime,omitempty"` // browser / desktop
-	Page         string        `json:"page,omitempty"`
-	UserInput    string        `json:"userInput,omitempty"`
-	ConfigSource string        `json:"configSource,omitempty"` // builtin / user / env / custom
-	Model        string        `json:"model,omitempty"`
-	Endpoint     string        `json:"endpoint,omitempty"`
-	Calls        []AIDebugCall `json:"calls,omitempty"`
-	Reply        string        `json:"reply,omitempty"`
-	Error        string        `json:"error,omitempty"`
-	DurationMs   int64         `json:"durationMs,omitempty"`
-}
 
 type aiDebugAttemptsKey struct{}
 

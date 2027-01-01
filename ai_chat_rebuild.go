@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (
@@ -575,18 +577,6 @@ func aiChatGenericRebuildProposalResult(p *Project, meta AIChatMeta) (AIChatResu
 		return aiChatTemplateProposalResult(p, meta, tpl), true
 	}
 	return AIChatResult{}, false
-}
-
-func aiAssistantIsFailedReply(m *AIChatMessage) bool {
-	if m == nil || m.Role != "assistant" || m.Card != nil {
-		return false
-	}
-	for _, kw := range []string{"AI 请求失败：", "AI 请求失败:", "本次 AI 请求的原始返回", "AI 返回了空内容", "请求 AI 接口失败"} {
-		if strings.Contains(m.Content, kw) {
-			return true
-		}
-	}
-	return false
 }
 
 func aiLastActionableAssistantBeforeCurrent(p *Project) *AIChatMessage {

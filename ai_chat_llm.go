@@ -1,3 +1,5 @@
+//go:build !js || ai_worker
+
 package main
 
 import (
@@ -14,10 +16,6 @@ import (
 // AIChatMeta carries UI-side context that is not part of the persisted project
 // document (e.g. whether the project has unsaved changes) into the LLM prompt
 // and confirmation cards.
-type AIChatMeta struct {
-	ProjectDirty bool
-	ProjectPath  string
-}
 
 type aiChatCompletionFunc func(ctx context.Context, cfg AIConfig, messages []map[string]string) (string, error)
 
