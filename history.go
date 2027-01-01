@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,6 +87,22 @@ func EnsureProjectHistory(p *Project) *ProjectTimeline {
 		}}
 		h.Current = id
 	}
+	// Keep the sequence strictly ahead of every existing node id. A restored
+	// draft or an older build may carry a stale/duplicated NextSeq; allocating
+	// an id that already exists creates a self-referential parent link and can
+	// make later history walks run forever.
+	maxSeq := 0
+	for i := range h.Nodes {
+		id := h.Nodes[i].ID
+		if len(id) > 1 && id[0] == 'h' {
+			if n, err := strconv.Atoi(id[1:]); err == nil && n > maxSeq {
+				maxSeq = n
+			}
+		}
+	}
+	if h.NextSeq <= maxSeq {
+		h.NextSeq = maxSeq + 1
+	}
 	if h.NextSeq <= 0 {
 		h.NextSeq = len(h.Nodes) + 1
 	}
@@ -93,6 +110,23 @@ func EnsureProjectHistory(p *Project) *ProjectTimeline {
 		h.Current = h.Nodes[len(h.Nodes)-1].ID
 	}
 	return h
+}
+
+// nextHistoryNodeID allocates a fresh unique hN id for the timeline.
+func nextHistoryNodeID(h *ProjectTimeline) string {
+	if h == nil {
+		return ""
+	}
+	for {
+		h.NextSeq++
+		if h.NextSeq <= 0 {
+			h.NextSeq = 1
+		}
+		id := fmt.Sprintf("h%d", h.NextSeq)
+		if historyNodeIndex(h, id) < 0 {
+			return id
+		}
+	}
 }
 
 func historyNodeIndex(h *ProjectTimeline, id string) int {
@@ -184,8 +218,7 @@ func BeginHistoryEdit(p *Project, label string) {
 	if strings.TrimSpace(label) == "" {
 		label = "手动编辑"
 	}
-	h.NextSeq++
-	id := fmt.Sprintf("h%d", h.NextSeq)
+	id := nextHistoryNodeID(h)
 	n := HistoryNode{
 		ID: id, Parent: parent, Kind: "manual", Label: label, At: shortHistoryTime(),
 		Snapshot: ProjectContentSnapshot(p),
@@ -204,8 +237,7 @@ func RecordHistoryNode(p *Project, kind, label, detail string) string {
 	h := EnsureProjectHistory(p)
 	historyPruneDescendants(h)
 	parent := h.Current
-	h.NextSeq++
-	id := fmt.Sprintf("h%d", h.NextSeq)
+	id := nextHistoryNodeID(h)
 	if strings.TrimSpace(label) == "" {
 		label = historyKindLabel(kind)
 	}
@@ -358,12 +390,17 @@ func HistoryBranchNodes(p *Project) []HistoryNode {
 		}
 	}
 	cur := h.Current
-	for {
+	seen := map[string]bool{}
+	for cur != "" && !seen[cur] {
+		seen[cur] = true
 		ch := children[cur]
 		if len(ch) == 0 {
 			break
 		}
 		next := ch[len(ch)-1]
+		if seen[next.ID] {
+			break
+		}
 		out = append(out, next)
 		cur = next.ID
 	}

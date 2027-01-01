@@ -220,6 +220,7 @@ func (a *App) restoreRecoveredDraft() bool {
 	a.syncEditors()
 	stamp := recoveredAt.Format("2006-01-02 15:04:05")
 	a.autoSaveNotice = "已恢复未保存内容"
+	a.recoveredDraftAtStartup = true
 	where := "新建工程草稿"
 	if a.projectPath != "" {
 		where = a.projectPath

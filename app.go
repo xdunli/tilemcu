@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -49,10 +51,15 @@ type FixAction struct {
 	ParamKey  string
 	NewValue  string
 	Delete    bool
+	// Op identifies a project-level repair action (adding missing init/font
+	// blocks, fixing OLED order, connecting disconnected chains). Empty Op keeps
+	// the classic delete/param replacement behavior.
+	Op string
 }
 
 type Issue struct {
 	Severity string // error, warn, info
+	Tag      string // short category label shown in the health panel
 	Message  string
 	Fixes    []FixAction
 }
@@ -71,23 +78,26 @@ type PinUse struct {
 // App owns all native UI state. Fields are mutated on the UI thread except
 // background work that is marshalled back through win.Update.
 type App struct {
-	win  *mygo.Window
-	proj *Project
+	win             *mygo.Window
+	windowMaximized bool
+	proj            *Project
 
 	curRoutineID     string
 	selectedBlockID  string
 	selectedEdgeID   string
 	selectedBlockIDs map[string]bool
+	selectedEdgeIDs  map[string]bool
 	clipboard        *BlockClipboard
 
-	marqueeArmed   bool
-	marqueeActive  bool
-	marqueeAdd     bool
-	marqueeStartWX float32
-	marqueeStartWY float32
-	marqueeCurWX   float32
-	marqueeCurWY   float32
-	marqueeBase    map[string]bool
+	marqueeArmed     bool
+	marqueeActive    bool
+	marqueeAdd       bool
+	marqueeStartWX   float32
+	marqueeStartWY   float32
+	marqueeCurWX     float32
+	marqueeCurWY     float32
+	marqueeBase      map[string]bool
+	marqueeBaseEdges map[string]bool
 
 	symCache *SymbolTable
 	symDirty bool
@@ -97,6 +107,11 @@ type App struct {
 	genCacheProj     *Project
 	genCacheRev      uint64
 	genCache         *GeneratedProject
+	genLoadingProj   *Project
+	genLoadingRev    uint64
+	genFailedProj    *Project
+	genFailedRev     uint64
+	genFailMsg       string
 	issueCacheProj   *Project
 	issueCacheRev    uint64
 	issueCache       []Issue
@@ -114,14 +129,57 @@ type App struct {
 	paletteSearchCache *paletteSearchData
 
 
-	settingsOpen      bool
-	settingsChip      string
-	settingsDraft     ProjectSettings
-	settingsDefines   string
-	settingsIncludes  string
-	settingsLinker    string
-	settingsStartup   string
-	settingsLibraries string
+	settingsOpen        bool
+	settingsTab         string
+	settingsButtonsOpen bool
+	settingsChip        string
+	settingsDraft       ProjectSettings
+	settingsDefines     string
+	settingsIncludes    string
+	settingsLinker      string
+	settingsStartup     string
+	settingsLibraries   string
+
+	// Interface layout preferences (persisted in preferences.json).
+	uiMode               string
+	toolbarPrefs         map[string]string
+	panelPrefs           map[string]string
+	rightPanelMoreOpen   bool
+	simpleInfoPanelOpen  bool // simple mode: user opened the on-demand 变量与引脚 panel
+	settingsUIMode       string
+	settingsToolbarPrefs map[string]string
+	settingsPanelPrefs   map[string]string
+
+	// One-time first-run mode-switch banner shown over the canvas for three
+	// seconds; UIModeHintSeen in preferences.json ensures it only appears once.
+	modeHintEligible bool
+	modeHintVisible  bool
+	modeHintStart    time.Time
+	modeHintTimer    *time.Timer
+	modeHintGen      int
+
+	// Interface language runtime (external i18n bundles, persisted in
+	// preferences.json). uiLanguage is the active locale; the settings dialog
+	// selects by native language name.
+	uiLanguage             string
+	settingsLanguageChoice string
+	languageLoading        bool
+	languageError          string
+	languageLoadSeq        int
+
+	// OLED image bitmap editor modal + last image folder.
+	oledImgOpen  bool
+	oledImgDraft oledImageDraft
+	lastImageDir string
+
+	// OLED pixel art board modal (draws custom font glyphs / images).
+	pixelArtOpen     bool
+	pixelArtDraft    pixelArtDraft
+	pixelArtRect     ui.Rect
+	pixelArtPainting bool
+	pixelArtPaintVal bool
+	pixelArtLastX    int
+	pixelArtLastY    int
 
 	// Searchable chip picker modal (full 10k+ catalogue).
 	chipPickerOpen   bool
@@ -132,14 +190,37 @@ type App struct {
 	chipPickerChoice string
 	chipPickerPage   int
 
+	// Background SDK pack downloads shown in the bottom-right corner.
+	sdkDownloadMu sync.Mutex
+	sdkDownloads  map[string]*sdkDownloadTask
+
 	// Single-file project workspace state.
-	projectPath       string
-	lastProjectDir    string
-	templateOpen      bool
-	versionOpen       bool
-	versions          []ProjectVersion
-	versionRestoring  bool
-	routineFileFilter string
+	projectPath          string
+	lastProjectDir       string
+	templateOpen         bool
+	userTemplates        []UserProjectTemplate
+	myTemplateSaveOpen   bool
+	myTemplateSaveEditID string
+	myTemplateSaveName   string
+	myTemplateSaveDesc   string
+	myTemplateSaveError  string
+	myTemplateSaveReturn bool
+	templateCategory     string
+	templateQuery        string
+	// Template picker filter/paging state: the text field updates templateQuery
+	// immediately, while filtering is debounced and applied to templateAppliedQuery;
+	// templateShown bounds how many cards are built per frame.
+	templateAppliedQuery string
+	templateQueryPending bool
+	templateQueryGen     int
+	templateShown        int
+	templateScroll       ui.ScrollState
+	versionOpen          bool
+	versions             []ProjectVersion
+	versionRestoring     bool
+	routineFileFilter    string
+	routineScroll        ui.ScrollState
+	routineRevealID      string
 
 	// Unsaved-change tracking, autosave and crash confirmation modal.
 	projectDirty       bool
@@ -152,31 +233,74 @@ type App struct {
 	autoSaveLastDigest string
 	autoSaveNotice     string
 
+	// Set when newApp restored an autosave draft at startup; the main entry
+	// then keeps the draft instead of reopening an older on-disk project.
+	recoveredDraftAtStartup bool
+
 	// Export dialog / remembered export destination state.
 	exportOpen        bool
 	exportDirDraft    string
 	exportTargetDraft string
 	exportPicking     bool
+	// Optional report / migration extras selected in the export dialog.
+	exportOptionsReady bool
+	exportReportTXT    bool
+	exportReportPDF    bool
+	exportDeviceTree   bool
+	exportWasm         bool
+	exportRTThread     bool
 
 	// Local compile check state.
 	compileOpen       bool
 	compileRunning    bool
 	compileResult     *CompileResult
+	compileBusyText   string
 	compileCompiler   string
 	compileShowOutput bool
 	compileGen        int
+	// One-step build → flash pipeline: when a compile finishes with firmware,
+	// automatically open the flash dialog and start writing when possible.
+	compileAndFlashPending bool
 
-	themeDark        bool
-	leftTab          int
-	centerTab        int
-	paletteSearch    string
-	paletteExpanded  string
-	showImportedHint bool
-	genFile          string
-	treeCollapsed    map[string]bool
+	themeDark             bool
+	leftSidebarWidth      float32
+	rightSidebarWidth     float32
+	leftSidebarCollapsed  bool
+	rightSidebarCollapsed bool
+	sidebarDragSide       int // 0 none, 1 left divider, 2 right divider
+	leftTab               int
+	centerTab             int
+	// Desktop right-panel split: upper inspector pane / lower tabbed pane.
+	rightPanelBottomTab    int
+	rightPanelBottomHeight float32
+	// Mobile single-pane workspace (phones and narrow tablets).
+	mobilePane           string // ""/"workspace", "blocks", "props", "ai"
+	mobileFilePickerOpen bool
+	mobileFileSearch     string
+	mobileContextOpen    bool
+	paletteSearch        string // committed query used to filter the palette
+	paletteSearchDraft   string // input draft; only applied on Search click / Enter
+	paletteExpanded      string
+	paletteSimpleAll     bool // simple mode: user chose to expand the full block library
+	showImportedHint     bool
+	genFile              string
+	treeCollapsed        map[string]bool
 
-	paramBufs map[string]*string
-	labelEdit string
+	paramBufs       map[string]*string
+	paramChecks     map[string]*bool
+	paramCheckModel map[string]string
+	varPickBufs     map[string]*string
+	labelEdit       string
+
+	// Project-level user variable editor state.
+	varNewName string
+	varNewType string
+	varNewInit string
+
+	// Cached variable reference counts keyed by project revision.
+	varUseCacheProj *Project
+	varUseCacheRev  uint64
+	varUseCache     map[string]int
 
 	routineNameEdit string
 	projectNameEdit string
@@ -210,13 +334,28 @@ type App struct {
 	panStartMY   float32
 	panStartPanX float32
 	panStartPanY float32
+	minimapDrag  bool
 
-	linkFromID    string
-	linkFromPort  string
-	linkMouseX    float32
-	linkMouseY    float32
-	linkHoverID   string
-	linkHoverPort string
+	linkFromID       string
+	linkFromPort     string
+	linkAnchorOutput bool
+	linkClickArmed   bool
+	linkMoved        bool
+	linkPressX       float32
+	linkPressY       float32
+	linkMouseX       float32
+	linkMouseY       float32
+	linkHoverID      string
+	linkHoverPort    string
+	pointerTouch     bool
+
+	// Two-finger pinch on a touchscreen canvas (canvas_pinch.go).
+	pinchActive          bool
+	pinchLatch           bool // suppress single-finger pointer events until all fingers lift
+	pinchZoomEventLatch  bool // Safari gesture events (InputZoom) own the current pinch
+	pinchID0, pinchID1   uint64
+	pinchLastDist        float32
+	pinchMidX, pinchMidY float32
 
 	paletteDrag *paletteDragState
 
@@ -226,10 +365,15 @@ type App struct {
 	pinoutH     float32
 	pinoutRects map[string]ui.Rect
 
+	// Bulk pin remap target input inside the pinout panel.
+	pinRemapFrom string
+	pinRemapTo   string
+
 	aiOpen         bool
 	aiSettingsOpen bool
 	aiChatBusy     bool
 	aiChatGen      int
+	aiChatScroll   ui.ScrollState
 	aiPrompt       string
 	aiInput        string
 	aiCfg          AIConfig
@@ -254,20 +398,61 @@ type App struct {
 	busyText  string
 	status    string
 
+	// Unified prompt shown in the browser build when a desktop-only feature
+	// (compile, flash, local folders, version snapshots, unsupported Web Serial
+	// browsers, etc.) is requested.
+	browserUnsupportedOpen   bool
+	browserUnsupportedKind   string
+	browserUnsupportedDetail string
+
 	// Project-wide search/replace modal.
 	searchOpen      bool
 	searchQuery     string
 	searchReplace   string
 	searchMatchCase bool
 	searchBlocks    bool
+	searchRoutines  bool
 	searchBusiness  bool
 	searchSources   bool
 	searchHits      []SearchHit
 	searchTruncated bool
+	searchPending   bool
+	searchShown     int
+	searchGen       int
+	searchScroll    ui.ScrollState
 
-	// Quick command palette (Ctrl+Shift+P).
-	commandOpen  bool
-	commandQuery string
+	// Quick command palette (Ctrl+Shift+P) and quick block insert (Ctrl+Shift+I).
+	commandOpen         bool
+	commandQuery        string
+	commandActive       int
+	commandLastQuery    string
+	commandScroll       ui.ScrollState
+	commandInsertOnly   bool
+	commandInsertUsePos bool
+	commandInsertWX     float32
+	commandInsertWY     float32
+	favoriteBlocks      map[string]bool
+	// Smart wiring target remembered while the quick-insert palette is open.
+	wireInsertEdgeID  string
+	wireInsertAfterID string
+
+	// Reusable block snippets ("代码片段库"), persisted per-user.
+	snippets             []BlockSnippet
+	snippetOpen          bool
+	snippetQuery         string
+	snippetScroll        ui.ScrollState
+	snippetDeleteID      string
+	snippetSaveOpen      bool
+	snippetSaveRoutineID string
+	snippetSaveIDs       []string
+	snippetSaveName      string
+	snippetSaveDesc      string
+	snippetSaveError     string
+
+	// Inline project-variable rename (syncs every block/expression reference).
+	varRenameOld   string
+	varRenameValue string
+	varRenameError string
 
 	// Firmware flashing dialog.
 	flashOpen         bool
@@ -288,14 +473,22 @@ type App struct {
 	serialPort      string
 	serialBaud      string
 	serialEOL       string
+	serialEncoding  string
 	serialInput     string
 	serialData      string
+	serialPending   []byte
 	serialError     string
 	serialConnected bool
 	serialDev       SerialDevice
 	serialRX        int
 	serialTX        int
 	serialScroll    ui.ScrollState
+
+	// Saved / recent serial commands (quick-send bar in the monitor).
+	serialCmdPick    string
+	serialSavedCmds  []string
+	serialRecentCmds []string
+	serialCmdLoaded  bool
 
 	// Recently opened .tilemcu files (persisted in AppData).
 	recentProjects []RecentProjectEntry
@@ -305,6 +498,27 @@ type App struct {
 	lastExportDir string
 
 	pendingToast string
+
+	// Multi-selection batch parameter editor.
+	batchParamOpen      bool
+	batchParamRoutineID string
+	batchParamIDs       []string
+	batchParamFields    []BatchParamField
+	batchParamBuffers   map[string]*string
+	batchParamChecks    map[string]*bool
+	batchParamChecked   []bool
+	batchParamError     string
+
+	// Similar-block selection + batch free-pin allocator.
+	batchPinOpen      bool
+	batchPinRoutineID string
+	batchPinIDs       []string
+	batchPinFields    []batchPinField
+	batchPinKey       string
+	batchPinPick      string
+	batchPinError     string
+	batchPinNotice    string
+	batchPinResult    []BatchPinAssignment
 
 	// Shared rename modal opened from right-click menus (routine/source/block).
 	renameOpen   bool
@@ -316,36 +530,56 @@ type App struct {
 
 func newApp() *App {
 	a := &App{
-		proj:            NewDemoProject(),
-		curRoutineID:    "main",
-		themeDark:       true,
-		paramBufs:       map[string]*string{},
-		zoom:            1,
-		aiCfg:           LoadAIConfig(),
-		lastImportDir:   defaultStartDir(),
-		lastExportDir:   defaultExportDir(),
-		lastProjectDir:  defaultStartDir(),
-		compileCompiler: "auto",
-		searchBlocks:    true,
-		searchBusiness:  true,
-		searchSources:   true,
-		flashBaud:       "460800",
-		serialBaud:      "115200",
-		serialEOL:       "\\r\\n (CRLF)",
-		recentProjects:  LoadRecentProjects(),
+		proj:                   NewDemoProject(),
+		curRoutineID:           "main",
+		themeDark:              true,
+		mobilePane:             "workspace",
+		leftSidebarWidth:       leftSidebarDefaultWidth,
+		rightSidebarWidth:      rightSidebarDefaultWidth,
+		rightPanelBottomHeight: rightPanelBottomDefaultHeight,
+		paramBufs:              map[string]*string{},
+		paramChecks:            map[string]*bool{},
+		paramCheckModel:        map[string]string{},
+		zoom:                   1,
+		aiCfg:                  LoadAIConfig(),
+		lastImportDir:          defaultStartDir(),
+		lastExportDir:          defaultExportDir(),
+		lastProjectDir:         defaultStartDir(),
+		compileCompiler:        "auto",
+		searchBlocks:           true,
+		searchRoutines:         true,
+		searchBusiness:         true,
+		searchSources:          true,
+		flashBaud:              "460800",
+		serialBaud:             "115200",
+		serialEOL:              "\\r\\n (CRLF)",
+		serialEncoding:         "自动（UTF-8 / GBK）",
+		recentProjects:         LoadRecentProjects(),
+		snippets:               LoadBlockSnippets(),
+		userTemplates:          LoadUserProjectTemplates(),
 	}
 	a.reloadAIConfig()
 	a.aiDraft = userAIConfigDraft()
+	hadUIPrefs := uiPreferencesFileExists()
+	uiPrefs := loadUIPreferences()
+	a.modeHintEligible = !hadUIPrefs && !uiPrefs.UIModeHintSeen
+	a.loadLayoutPreferencesFrom(uiPrefs)
+	a.uiLanguage = defaultLocale
+	a.settingsLanguageChoice = localeNativeName(defaultLocale)
+	a.favoriteBlocks = loadFavoriteBlockKeys()
 	a.selectedBlockIDs = map[string]bool{}
 	a.symDirty = true
 	a.syncEditors()
 	a.pendingFit = true
 	a.syncRememberedExportDir()
 	a.savedDigest = projectDigest(a.proj)
-	a.status = "示例工程「LED 闪烁」已载入：在画布上拖动代码块，或从左侧点击 / 拖入积木"
+	if a.uiMode == uiModePro {
+		a.status = "示例工程「LED 闪烁」已载入"
+	}
 	// If the previous process exited unexpectedly while edits were unsaved,
 	// restore that work automatically instead of showing the demo project.
 	a.restoreRecoveredDraft()
+	a.startFirstRunModeHintIfNeeded()
 	return a
 }
 
@@ -426,6 +660,9 @@ func (a *App) clearSelection() {
 	if a.selectedBlockIDs != nil {
 		a.selectedBlockIDs = map[string]bool{}
 	}
+	if a.selectedEdgeIDs != nil {
+		a.selectedEdgeIDs = map[string]bool{}
+	}
 	a.paramBufs = map[string]*string{}
 	a.labelEdit = ""
 }
@@ -435,18 +672,31 @@ func (a *App) selectBlock(id string) {
 		a.clearSelection()
 		return
 	}
-	if a.selectedBlockID == id && a.selectedEdgeID == "" && (a.selectedBlockIDs == nil || (a.selectedBlockIDs[id] && len(a.selectedBlockIDs) == 1)) {
+	if a.isSimpleMode() {
+		a.simpleInfoPanelOpen = false
+		a.rightSidebarCollapsed = false
+	}
+	if a.selectedBlockID == id && a.selectedEdgeID == "" && len(a.selectedEdgeSet()) == 0 && (a.selectedBlockIDs == nil || (a.selectedBlockIDs[id] && len(a.selectedBlockIDs) == 1)) {
 		return
 	}
 	a.selectedBlockID = id
 	a.selectedBlockIDs = map[string]bool{id: true}
 	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
 	a.editSessionActive = false
 	a.refreshBlockBuffers()
 }
 
 func (a *App) selectEdge(id string) {
+	if id != "" && a.isSimpleMode() {
+		a.simpleInfoPanelOpen = false
+		a.rightSidebarCollapsed = false
+	}
 	a.selectedEdgeID = id
+	a.selectedEdgeIDs = map[string]bool{}
+	if id != "" {
+		a.selectedEdgeIDs[id] = true
+	}
 	a.selectedBlockID = ""
 	if a.selectedBlockIDs != nil {
 		a.selectedBlockIDs = map[string]bool{}
@@ -463,6 +713,7 @@ func (a *App) selectRoutine(id string) {
 		return
 	}
 	a.curRoutineID = id
+	a.clearLinkState()
 	a.clearSelection()
 	a.editSessionActive = false
 	a.pendingFit = true
@@ -548,6 +799,7 @@ func (a *App) restoreEntry(e undoEntry) {
 	}
 	a.selectedBlockID = e.blockID
 	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
 	a.selectedBlockIDs = map[string]bool{}
 	if b, _ := a.selectedBlock(); b == nil {
 		a.selectedBlockID = ""
@@ -556,6 +808,7 @@ func (a *App) restoreEntry(e undoEntry) {
 	}
 	a.marqueeArmed, a.marqueeActive = false, false
 	a.marqueeBase = nil
+	a.marqueeBaseEdges = nil
 	a.dragOrigins = nil
 	a.symDirty = true
 	a.paramBufs = map[string]*string{}
@@ -705,38 +958,56 @@ func (a *App) deleteSelectionAction() {
 		a.deleteSelectedBlocks()
 		return
 	}
-	if a.selectedEdgeID != "" {
-		a.deleteSelectedEdge()
+	if len(a.selectedEdgeSet()) > 0 {
+		a.deleteSelectedEdges()
 		return
 	}
-	a.status = "先点击画布上的积木或连线，再按 Del / Backspace 删除"
+	a.status = "先点击或框选画布上的积木/连线，再按 Del / Backspace 删除"
 }
 
 func (a *App) duplicateSelectedBlock() {
 	a.duplicateSelectedBlocks()
 }
 
+// deleteSelectedEdge keeps the single-edge entry point; multi-edge deletion
+// goes through deleteSelectedEdges.
 func (a *App) deleteSelectedEdge() {
+	a.deleteSelectedEdges()
+}
+
+func (a *App) deleteSelectedEdges() {
 	r := a.currentRoutine()
-	if a.selectedEdgeID == "" || r == nil {
+	ids := a.selectedEdgeIDsInOrder()
+	if len(ids) == 0 || r == nil {
 		return
 	}
-	found := false
+	remove := map[string]bool{}
+	for _, id := range ids {
+		remove[id] = true
+	}
+	found := 0
 	for _, e := range r.Edges {
-		if e.ID == a.selectedEdgeID {
-			found = true
-			break
+		if remove[e.ID] {
+			found++
 		}
 	}
-	if !found {
+	if found == 0 {
 		a.selectedEdgeID = ""
+		a.selectedEdgeIDs = map[string]bool{}
 		return
 	}
 	a.pushUndo()
-	a.proj.RemoveEdge(r, a.selectedEdgeID)
+	for _, id := range ids {
+		a.proj.RemoveEdge(r, id)
+	}
 	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
 	a.editSessionActive = false
-	a.status = "已删除连线"
+	if found == 1 {
+		a.status = "已删除连线（代码块保留）"
+	} else {
+		a.status = fmt.Sprintf("已删除 %d 条连线（代码块保留）", found)
+	}
 }
 
 func (a *App) autoLayoutAction() {
@@ -836,47 +1107,75 @@ func (a *App) applyChipChange(newChip string) {
 	chip := ChipByName(newChip)
 	recordChipUsage(chip.Name)
 	a.status = fmt.Sprintf("已切换芯片：%s（%s / %s），引脚已自动适配", chip.Name, chip.Core, chip.Package)
+	a.retrySDKSupportOnDemand(true)
 }
 
 func (a *App) applyFix(fix FixAction) {
+	if a.proj == nil {
+		return
+	}
 	a.pushUndo()
+	if !a.applyFixNoUndo(fix) {
+		if len(a.undo) > 0 {
+			a.undo = a.undo[:len(a.undo)-1]
+		}
+		a.syncDirtyFromBaseline()
+		return
+	}
 	a.symDirty = true
+	a.editSessionActive = false
+	a.invalidateProjectCaches()
+	a.refreshBlockBuffers()
+	a.syncEditors()
+	a.status = "已应用修复：" + fix.Label
+}
+
+func (a *App) applyFixNoUndo(fix FixAction) bool {
+	if a.proj == nil {
+		return false
+	}
+	if fix.Op != "" {
+		return applyStructuralFix(a.proj, fix)
+	}
 	if fix.Delete {
 		r := a.proj.RoutineByID(fix.RoutineID)
 		if r == nil {
 			r = a.currentRoutine()
 		}
-		a.proj.RemoveBlock(r, fix.BlockID)
+		if r == nil || !a.proj.RemoveBlock(r, fix.BlockID) {
+			return false
+		}
 		if a.selectedBlockID == fix.BlockID {
 			a.clearSelection()
 		}
-		a.status = "已应用修复：" + fix.Label
-	} else {
-		r := a.proj.RoutineByID(fix.RoutineID)
-		if r == nil {
-			r = a.currentRoutine()
-		}
-		b := r.BlockByID(fix.BlockID)
-		if b != nil {
-			if b.Params == nil {
-				b.Params = map[string]string{}
-			}
-			b.Params[fix.ParamKey] = fix.NewValue
-			NormalizeBlockParams(b, ChipByName(a.proj.Chip), a.proj, r)
-			a.refreshBlockBuffers()
-			a.status = "已应用修复：" + fix.Label
-		}
+		return true
 	}
-	a.editSessionActive = false
+	r := a.proj.RoutineByID(fix.RoutineID)
+	if r == nil {
+		r = a.currentRoutine()
+	}
+	if r == nil {
+		return false
+	}
+	b := r.BlockByID(fix.BlockID)
+	if b == nil {
+		return false
+	}
+	if b.Params == nil {
+		b.Params = map[string]string{}
+	}
+	b.Params[fix.ParamKey] = fix.NewValue
+	NormalizeBlockParams(b, ChipByName(a.proj.Chip), a.proj, r)
+	return true
 }
 
 // ---- Project validation and pin conflict fixes ----
 
 func collectPinUses(p *Project) []PinUse {
 	uses := []PinUse{}
-	add := func(r *Routine, b *Block, field, role, cat string) {
-		pin := strings.TrimSpace(b.Params[field])
-		if pin == "" {
+	addPin := func(r *Routine, b *Block, field, role, cat, pin string) {
+		pin = strings.TrimSpace(pin)
+		if pin == "" || pin == "-" {
 			return
 		}
 		uses = append(uses, PinUse{
@@ -884,9 +1183,19 @@ func collectPinUses(p *Project) []PinUse {
 			BlockLabel: BlockLabel(b, p), Field: field, Role: role, Category: cat,
 		})
 	}
+	add := func(r *Routine, b *Block, field, role, cat string) {
+		addPin(r, b, field, role, cat, b.Params[field])
+	}
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
-			switch b.Type {
+			if b.Disabled {
+				continue
+			}
+			bt := b.Type
+			if blockBaseType(bt) == "module.init" {
+				bt = "module.init"
+			}
+			switch bt {
 			case "gpio.init":
 				add(r, b, "pin", "GPIO 初始化", "gpio")
 			case "gpio.write":
@@ -895,8 +1204,10 @@ func collectPinUses(p *Project) []PinUse {
 				add(r, b, "pin", "GPIO 翻转", "gpio")
 			case "gpio.read":
 				add(r, b, "pin", "GPIO 读取", "gpio")
-			case "pwm.output":
+			case "pwm.output", "pwm.update":
 				add(r, b, "pin", "PWM 输出", "pwm")
+			case "wave.start", "wave.update":
+				add(r, b, "pin", "波形发生器输出", "pwm")
 			case "exti.attach":
 				add(r, b, "pin", "外部中断", "exti")
 			case "uart.init":
@@ -916,13 +1227,44 @@ func collectPinUses(p *Project) []PinUse {
 					add(r, b, "cs", "模块 CS", "module")
 					add(r, b, "irq", "模块 IRQ", "module")
 					add(r, b, "rst_n", "模块 RST", "module")
+					if isPan3120PModule(m) {
+						addPin(r, b, "cps", "GC1131 CPS 前端控制", "module", pan3120GcPin(b, "cps"))
+						addPin(r, b, "csd", "GC1131 CSD 前端使能", "module", pan3120GcPin(b, "csd"))
+					}
 				}
 			case "component.init":
-				role := "元器件引脚"
 				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
-					role = c.Name + " · " + c.Interface
+					role := c.Name + " · " + c.Interface
+					tx := strings.TrimSpace(b.Params["tx"])
+					rx := strings.TrimSpace(b.Params["rx"])
+					scl := strings.TrimSpace(b.Params["scl"])
+					sda := strings.TrimSpace(b.Params["sda"])
+					switch {
+					case (tx != "" && tx != "-") || (rx != "" && rx != "-"):
+						add(r, b, "tx", role+" TX", "uart")
+						add(r, b, "rx", role+" RX", "uart")
+					case (scl != "" && scl != "-") || (sda != "" && sda != "-"):
+						add(r, b, "scl", role+" SCL", "i2c")
+						add(r, b, "sda", role+" SDA", "i2c")
+					default:
+						add(r, b, "pin", role, "component")
+						add(r, b, "pin2", role+" 引脚2", "component")
+						add(r, b, "pin3", role+" 引脚3", "component")
+					}
+				} else {
+					add(r, b, "pin", "元器件引脚", "component")
 				}
-				add(r, b, "pin", role, "component")
+			case "oled.init":
+				iface := strings.ToUpper(strings.TrimSpace(b.Params["interface"]))
+				if iface == "SPI" {
+					add(r, b, "sck", "OLED SPI SCK", "spi")
+					add(r, b, "mosi", "OLED SPI MOSI", "spi")
+					add(r, b, "miso", "OLED SPI MISO", "spi")
+					add(r, b, "cs", "OLED SPI CS", "spi")
+				} else {
+					add(r, b, "scl", "OLED I2C SCL", "i2c")
+					add(r, b, "sda", "OLED I2C SDA", "i2c")
+				}
 			case "component.sleep", "component.deep_sleep", "component.wake":
 				role := "元器件低功耗控制引脚"
 				if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
@@ -986,6 +1328,10 @@ func ValidateProject(p *Project) []Issue {
 				if a.Category == "gpio" && b.Category == "gpio" {
 					continue
 				}
+				// 同一 I2C / SPI 总线上的多个器件共享 SCL/SDA、SCK/MOSI/MISO 属于正常复用，各自 CS 另行占用。
+				if (a.Category == "i2c" && b.Category == "i2c") || (a.Category == "spi" && b.Category == "spi") {
+					continue
+				}
 				if a.BlockID == b.BlockID && a.Field == b.Field {
 					continue
 				}
@@ -1005,6 +1351,7 @@ func ValidateProject(p *Project) []Issue {
 		}
 		issue := Issue{
 			Severity: "error",
+			Tag:      "引脚冲突",
 			Message:  fmt.Sprintf("引脚 %s 冲突：%s", pin, strings.Join(parts, " ↔ ")),
 		}
 		// Suggest concrete one-click fixes: try moving conflicting usages.
@@ -1065,13 +1412,14 @@ func ValidateProject(p *Project) []Issue {
 	// Broken or self-referencing subroutine calls.
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
-			if b.Type != "call.routine" {
+			if b.Disabled || b.Type != "call.routine" {
 				continue
 			}
 			target := b.Params["routine"]
 			if target == "" || p.RoutineByID(target) == nil {
 				issues = append(issues, Issue{
 					Severity: "warn",
+					Tag:      "子程序调用",
 					Message:  fmt.Sprintf("「%s」里的调用块没有有效目标子程序", r.Name),
 					Fixes: []FixAction{{
 						Label: "删除该调用块", RoutineID: r.ID, BlockID: b.ID, Delete: true,
@@ -1080,6 +1428,7 @@ func ValidateProject(p *Project) []Issue {
 			} else if target == r.ID {
 				issues = append(issues, Issue{
 					Severity: "warn",
+					Tag:      "子程序调用",
 					Message:  fmt.Sprintf("子程序「%s」递归调用了自己", r.Name),
 					Fixes: []FixAction{{
 						Label: "删除自调用块", RoutineID: r.ID, BlockID: b.ID, Delete: true,
@@ -1094,6 +1443,9 @@ func ValidateProject(p *Project) []Issue {
 	modOrder := []string{}
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
+			if b.Disabled {
+				continue
+			}
 			if b.Type == "module.init" {
 				mod := b.Params["module"]
 				if _, ok := initByModule[mod]; !ok {
@@ -1108,13 +1460,29 @@ func ValidateProject(p *Project) []Issue {
 		if len(list) < 2 {
 			continue
 		}
-		issue := Issue{Severity: "info", Message: fmt.Sprintf("模块 %s 初始化了 %d 次（重复初始化可能无意义）", mod, len(list))}
+		issue := Issue{Severity: "info", Tag: "重复初始化", Message: fmt.Sprintf("模块 %s 初始化了 %d 次（重复初始化可能无意义）", mod, len(list))}
 		for i := 1; i < len(list) && len(issue.Fixes) < 2; i++ {
 			issue.Fixes = append(issue.Fixes, FixAction{
 				Label: "删除重复初始化", RoutineID: list[i].RoutineID, BlockID: list[i].BlockID, Delete: true,
 			})
 		}
 		issues = append(issues, issue)
+	}
+
+	// OLED 8x8 font readability hint for Chinese text.
+	for _, r := range p.Routines {
+		for _, b := range r.Blocks {
+			if b.Disabled {
+				continue
+			}
+			if msg := oled8x8ChineseWarning(b); msg != "" {
+				issues = append(issues, Issue{
+					Severity: "warn",
+					Tag:      "OLED 字库",
+					Message:  fmt.Sprintf("「%s」：%s", BlockLabel(b, p), msg),
+				})
+			}
+		}
 	}
 
 	sevRank := map[string]int{"error": 0, "warn": 1, "info": 2}
@@ -1125,6 +1493,41 @@ func ValidateProject(p *Project) []Issue {
 }
 
 // ---- Param buffer helpers for inspector ----
+
+func (a *App) varPickBuffer(b *Block, pd ParamDef) *string {
+	if a.varPickBufs == nil {
+		a.varPickBufs = map[string]*string{}
+	}
+	key := b.ID + ":" + pd.Key + ":pick"
+	if p, ok := a.varPickBufs[key]; ok {
+		return p
+	}
+	p := new(string)
+	*p = ""
+	a.varPickBufs[key] = p
+	return p
+}
+
+func (a *App) paramCheckBuffer(b *Block, pd ParamDef) *bool {
+	if a.paramChecks == nil {
+		a.paramChecks = map[string]*bool{}
+		a.paramCheckModel = map[string]string{}
+	}
+	key := b.ID + ":" + pd.Key + ":check"
+	modelVal := boolParamValue(parseBoolParam(b.Params[pd.Key]))
+	if p, ok := a.paramChecks[key]; ok {
+		if a.paramCheckModel[key] != modelVal {
+			*p = parseBoolParam(b.Params[pd.Key])
+			a.paramCheckModel[key] = modelVal
+		}
+		return p
+	}
+	p := new(bool)
+	*p = parseBoolParam(b.Params[pd.Key])
+	a.paramChecks[key] = p
+	a.paramCheckModel[key] = modelVal
+	return p
+}
 
 func (a *App) paramBuffer(b *Block, pd ParamDef) *string {
 	key := b.ID + ":" + pd.Key
@@ -1163,11 +1566,42 @@ func applyComponentInitDefaults(b *Block, id string) {
 	}
 	if b.Type == "component.init" {
 		b.Params["pin"] = c.DefaultPin
+		b.Params["pin2"] = c.DefaultPin2
+		b.Params["pin3"] = c.DefaultPin3
 		b.Params["bus"] = c.DefaultBus
 		if c.DefaultAddr == "" {
 			b.Params["address"] = "-"
 		} else {
 			b.Params["address"] = c.DefaultAddr
+		}
+		switch componentPrimaryInterface(*c) {
+		case "I2C":
+			scl, sda := c.DefaultPin, c.DefaultPin2
+			if scl == "" {
+				scl = "PB6"
+			}
+			if sda == "" {
+				sda = "PB7"
+			}
+			b.Params["scl"], b.Params["sda"] = scl, sda
+			delete(b.Params, "tx")
+			delete(b.Params, "rx")
+		case "UART":
+			tx, rx := c.DefaultPin, c.DefaultPin2
+			if tx == "" {
+				tx = "PA2"
+			}
+			if rx == "" {
+				rx = "PA3"
+			}
+			b.Params["tx"], b.Params["rx"] = tx, rx
+			delete(b.Params, "scl")
+			delete(b.Params, "sda")
+		default:
+			delete(b.Params, "tx")
+			delete(b.Params, "rx")
+			delete(b.Params, "scl")
+			delete(b.Params, "sda")
 		}
 	}
 }
@@ -1201,11 +1635,29 @@ func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
 		b.Params = map[string]string{}
 	}
 	b.Params[pd.Key] = val
+	if b.Type == "component.init" && pd.Key == "bus" {
+		if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
+			switch componentPrimaryInterface(*c) {
+			case "UART":
+				tx, rx := uartPinsForBus(val)
+				b.Params["tx"], b.Params["rx"] = tx, rx
+			case "I2C":
+				if strings.Contains(strings.ToUpper(val), "I2C2") {
+					b.Params["scl"], b.Params["sda"] = "PB10", "PB11"
+				} else {
+					b.Params["scl"], b.Params["sda"] = "PB6", "PB7"
+				}
+			}
+		}
+	}
 	_, r := a.selectedBlock()
 	if r == nil {
 		r = a.currentRoutine()
 	}
 	NormalizeBlockParams(b, ChipByName(a.proj.Chip), a.proj, r)
+	if b.Type == "oled.image" && pd.Key != "instance" && pd.Key != "symbol" {
+		RefreshOLEDImageBlock(b)
+	}
 	if pd.Kind == "module" || pd.Kind == "routine" || pd.Kind == "component" {
 		a.refreshBlockBuffersKeepLabel()
 	}
@@ -1214,6 +1666,9 @@ func (a *App) applyParamChange(b *Block, pd ParamDef, raw string) {
 func (a *App) refreshBlockBuffersKeepLabel() {
 	label := a.labelEdit
 	a.paramBufs = map[string]*string{}
+	a.paramChecks = map[string]*bool{}
+	a.paramCheckModel = map[string]string{}
+	a.varPickBufs = map[string]*string{}
 	a.labelEdit = label
 }
 
@@ -1234,6 +1689,11 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 			if def.ModelName != "" {
 				b.Params["model"] = def.ModelName
 			}
+			if def.OpType == "component.init" {
+				if c := ComponentByID(def.FamilyID); c != nil {
+					return componentInitVisibleParams(def.Params, *c, b)
+				}
+			}
 		}
 		out := make([]ParamDef, 0, len(def.Params))
 		for _, pd := range def.Params {
@@ -1250,6 +1710,7 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 		m := ModuleByName(b.Params["module"])
 		isSPI := m != nil && m.Interface == "SPI"
 		isG24 := m != nil && m.Category == "g24"
+		isPanP := isPan3120PModule(m)
 		out := []ParamDef{}
 		for _, pd := range def.Params {
 			switch pd.Key {
@@ -1269,12 +1730,144 @@ func (a *App) visibleParams(b *Block) []ParamDef {
 				if !isG24 {
 					continue
 				}
+			case "cps", "csd":
+				if !isPanP {
+					continue
+				}
+				pd.Kind = "pin"
+				pd.Default = pan3120GcPin(b, pd.Key)
+				if pd.Key == "cps" {
+					pd.Label = "GC1131 CPS 控制引脚"
+				} else {
+					pd.Label = "GC1131 CSD 使能引脚（勿与 I2C/OLED 等复用）"
+				}
+				pd.Placeholder = ""
 			}
 			out = append(out, pd)
 		}
 		return out
 	}
+	if b.Type == "oled.show" && oledShowIsMultiline(b) {
+		out := make([]ParamDef, 0, len(def.Params))
+		for _, pd := range def.Params {
+			if pd.Key == "text" {
+				pd.Multiline = true
+				pd.Placeholder = "支持多行文本，换行后依次显示到下一行；例如：\n温度: 25℃\n湿度: 60%"
+			}
+			out = append(out, pd)
+		}
+		return out
+	}
+	if b.Type == "component.init" {
+		if c := ComponentByID(ComponentIDFromChoice(b.Params["component"])); c != nil {
+			return componentInitVisibleParams(def.Params, *c, b)
+		}
+	}
 	return def.Params
+}
+
+func componentInitVisibleParams(params []ParamDef, c ComponentSpec, b *Block) []ParamDef {
+	iface := componentPrimaryInterface(c)
+	if c.ID == "oled" && b != nil {
+		if v := strings.ToUpper(strings.TrimSpace(b.Params["interface"])); v != "" {
+			iface = v
+		} else if strings.Contains(strings.ToUpper(b.Params["model"]), "SPI") {
+			iface = "SPI"
+		}
+	}
+	has := make(map[string]bool, len(params))
+	for _, pd := range params {
+		has[pd.Key] = true
+	}
+	out := make([]ParamDef, 0, len(params)+6)
+	for _, pd := range params {
+		if pd.Locked {
+			continue
+		}
+		if pd.Key == "pin" {
+			if iface == "I2C" || iface == "UART" || c.ID == "oled" {
+				continue
+			}
+			switch c.ID {
+			case "curtain":
+				pd.Label = "遮光帘正转/开引脚 (IN1)"
+			case "heater":
+				pd.Label = "加热引脚 1（低档 / 加热1）"
+			}
+		}
+		if c.ID == "oled" {
+			switch pd.Key {
+			case "sck", "mosi", "miso", "cs":
+				if iface != "SPI" {
+					continue
+				}
+			case "scl", "sda":
+				if iface == "SPI" {
+					continue
+				}
+			case "address":
+				if iface == "SPI" {
+					continue
+				}
+			case "speed":
+				if iface == "SPI" {
+					continue
+				}
+			case "mode":
+				if iface == "SPI" {
+					continue
+				}
+			}
+		}
+		out = append(out, pd)
+	}
+	appendIfMissing := func(pd ParamDef) {
+		if has[pd.Key] {
+			return
+		}
+		has[pd.Key] = true
+		out = append(out, pd)
+	}
+	if c.ID == "oled" {
+		defaultIface := "I2C"
+		if strings.Contains(strings.ToUpper(b.Params["model"]), "SPI") {
+			defaultIface = "SPI"
+		}
+		appendIfMissing(ParamDef{Key: "interface", Label: "接口", Kind: "select", Default: defaultIface, Options: []string{"I2C", "SPI"}})
+		if iface != "SPI" {
+			appendIfMissing(ParamDef{Key: "speed", Label: "I2C 速率", Kind: "select", Default: "跟随总线", Options: []string{"跟随总线", "100000", "400000", "1000000"}, Help: "跟随总线时沿用 i2c.init 的速率；未单独配置 I2C 总线时默认 400 kHz，可按模块稳定性选 100 kHz"})
+			appendIfMissing(ParamDef{Key: "mode", Label: "I2C 模式", Kind: "select", Default: "跟随总线", Options: []string{"跟随总线", "硬件 I2C", "软件 I2C"}, Help: "跟随总线时沿用 i2c.init 的模式；选硬件/软件可覆盖当前总线模式"})
+		}
+		appendIfMissing(ParamDef{Key: "driver", Label: "驱动芯片", Kind: "select", Default: oledDriverForModel(b.Params["model"]), Options: []string{"SSD1306", "SH1106", "SSD1309"}})
+		appendIfMissing(ParamDef{Key: "width", Label: "像素宽度", Kind: "number", Default: "128", Help: "可自定义屏幕分辨率宽度（1-512），例如 128 / 96 / 160；模拟屏与生成驱动会按该尺寸生成"})
+		appendIfMissing(ParamDef{Key: "height", Label: "像素高度", Kind: "number", Default: "64", Help: "可自定义屏幕分辨率高度（1-512），例如 64 / 32 / 80 / 128；模拟屏与生成驱动会按该尺寸生成"})
+		if iface == "SPI" {
+			appendIfMissing(pinParam("sck", "SCK 引脚（SPI，留空沿用总线配置）", ""))
+			appendIfMissing(pinParam("mosi", "MOSI 引脚（SPI，留空沿用总线配置）", ""))
+			appendIfMissing(pinParam("miso", "MISO 引脚（SPI，留空沿用总线配置）", ""))
+			appendIfMissing(pinParam("cs", "CS 引脚（SPI，留空沿用总线配置）", ""))
+		} else {
+			appendIfMissing(pinParam("scl", "I2C SCL 引脚", firstNonEmpty(c.DefaultPin, "PB6")))
+			appendIfMissing(pinParam("sda", "I2C SDA 引脚", firstNonEmpty(c.DefaultPin2, "PB7")))
+		}
+	} else {
+		switch iface {
+		case "I2C":
+			appendIfMissing(pinParam("scl", "I2C SCL 引脚", firstNonEmpty(c.DefaultPin, "PB6")))
+			appendIfMissing(pinParam("sda", "I2C SDA 引脚", firstNonEmpty(c.DefaultPin2, "PB7")))
+		case "UART":
+			appendIfMissing(pinParam("tx", "UART TX（接模块 RX）", firstNonEmpty(c.DefaultPin, "PA2")))
+			appendIfMissing(pinParam("rx", "UART RX（接模块 TX）", firstNonEmpty(c.DefaultPin2, "PA3")))
+		}
+	}
+	switch c.ID {
+	case "heater":
+		appendIfMissing(pinParam("pin2", "加热引脚 2（高档 / 加热2）", firstNonEmpty(c.DefaultPin2, "PA7")))
+	case "curtain":
+		appendIfMissing(pinParam("pin2", "遮光帘反转/关引脚 (IN2)", firstNonEmpty(c.DefaultPin2, "PA1")))
+		appendIfMissing(pinParam("pin3", "遮光帘使能/停止引脚 (EN/IN3)", firstNonEmpty(c.DefaultPin3, "PA2")))
+	}
+	return out
 }
 
 func (a *App) optionList(pd ParamDef, chip *ChipSpec) []string {
@@ -1377,8 +1970,17 @@ func (a *App) startImport() {
 	}
 	a.dialogBusy = true
 	if isBrowserRuntime() {
+		// Open the browser folder picker synchronously inside this UI event so
+		// the click is still a user gesture; only waiting and parsing happen
+		// asynchronously.
+		promise, err := browserStartProjectFolderPick()
+		if err != nil {
+			a.dialogBusy = false
+			a.toast("选择工程文件夹失败：" + err.Error())
+			return
+		}
 		go func() {
-			name, files, err := browserPickProjectFolder()
+			name, files, err := browserAwaitProjectFolderPick(promise)
 			if a.win == nil {
 				return
 			}
@@ -1490,6 +2092,12 @@ func (a *App) finishImportProject(name string, proj *Project, report *ImportRepo
 		a.leftTab = 1
 		a.editSessionActive = false
 		a.syncEditors()
+		if report.Mode == "TileMCU 工程文件" {
+			a.leftTab = 0
+			a.status = fmt.Sprintf("已恢复工程「%s」：%d 个画布 / %d 个积木，保留 %d 个原工程文件（芯片 %s，尚未保存，Ctrl+S 保存）", proj.Name, len(proj.Routines), proj.TotalBlocks(), report.FilesKept, proj.Chip)
+			a.toast(fmt.Sprintf("已恢复工程「%s」：%d 个画布 / %d 个积木（新工程未保存，Ctrl+S 保存）", proj.Name, len(proj.Routines), proj.TotalBlocks()))
+			return
+		}
 		a.status = fmt.Sprintf("导入完成：保留 %d 个原工程文件，识别 %d 个函数 / %d 个子程序画布（芯片 %s，尚未保存，Ctrl+S 保存）", report.FilesKept, report.Functions, report.Routines-1, report.Chip)
 		msg := fmt.Sprintf("已导入「%s」：%d 个源码文件，%d 个函数（新工程未保存，Ctrl+S 保存）", name, report.FilesKept, report.Functions)
 		if len(report.Modules) > 0 {
@@ -1521,11 +2129,23 @@ func (a *App) reloadAIConfig() {
 	a.aiSource = source
 }
 
+// openAIPane shows the conversational assistant on every layout. On phones the
+// assistant lives in its own full-screen pane, so every entry point (floating
+// button, shortcut, command palette, canvas menu) must switch there as well.
+func (a *App) openAIPane() {
+	a.aiOpen = true
+	a.mobilePane = "ai"
+	if isBrowserRuntime() {
+		a.requestBrowserAsset(lazyAssetKindAIPrompts)
+		a.requestBrowserAsset(lazyAssetKindProjectTemplates)
+	}
+}
+
 func (a *App) openAIModal() {
 	a.aiDraft = userAIConfigDraft()
 	a.aiError = ""
 	a.aiSummary = ""
-	a.aiOpen = true
+	a.openAIPane()
 }
 
 // ---- Conversational AI actions ----
@@ -1547,48 +2167,15 @@ func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
 	if a.proj == nil {
 		return
 	}
+	inputKind, inputText := aiDebugLastUserInput(a.proj)
+	rec := newAIDebugRecorderWithSource(inputKind, inputText, cfg, a.aiSource)
+	tracked := rec.wrap(aiChatDefaultCompletion)
 	if a.win == nil {
-		msgs := AIChatBuildRequestMessages(a.proj, meta)
-		raw, err := aiChatDefaultCompletion(context.Background(), cfg, msgs)
-		if err == nil {
-			raw = aiChatCompletionWithRepair(context.Background(), cfg, msgs, raw, aiChatDefaultCompletion)
-		}
-		var res AIChatResult
-		if err != nil {
-			res = AIChatApplyCompletionError(a.proj, err, meta)
-		} else {
-			res = AIChatApplyCompletion(a.proj, raw, meta)
-		}
-		a.applyAIChatResult(res)
-		return
-	}
-	projRef := a.proj
-	msgs := AIChatBuildRequestMessages(projRef, meta)
-	a.aiChatBusy = true
-	a.aiChatGen++
-	gen := a.aiChatGen
-	a.redraw()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout+5*time.Second)
-		defer cancel()
-		raw, err := aiChatDefaultCompletion(ctx, cfg, msgs)
-		if err == nil {
-			// If the model emitted broken tool-call markup or invalid JSON
-			// that could not be recovered locally, ask it once to resend a
-			// clean JSON object before touching the project.
-			raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, aiChatDefaultCompletion)
-		}
-		if a.win == nil {
-			return
-		}
-		a.win.Update(func() {
-			if gen != a.aiChatGen {
-				return
-			}
-			a.aiChatBusy = false
-			if a.proj != projRef {
-				a.redraw()
-				return
+		a.safelyRun("AI 回复处理", func() {
+			msgs := AIChatBuildRequestMessages(a.proj, meta)
+			raw, err := tracked(context.Background(), cfg, msgs)
+			if err == nil {
+				raw = aiChatCompletionWithRepair(context.Background(), cfg, msgs, raw, tracked)
 			}
 			var res AIChatResult
 			if err != nil {
@@ -1596,41 +2183,134 @@ func (a *App) aiChatStartLLM(cfg AIConfig, meta AIChatMeta) {
 			} else {
 				res = AIChatApplyCompletion(a.proj, raw, meta)
 			}
+			rec.finish(a.proj, res, err)
 			a.applyAIChatResult(res)
-			if res.NeedsAISettings {
-				a.aiSettingsOpen = true
+		})
+		return
+	}
+	projRef := a.proj
+	var msgs []map[string]string
+	if !isBrowserRuntime() {
+		msgs = AIChatBuildRequestMessages(projRef, meta)
+	}
+	a.aiChatBusy = true
+	a.aiChatGen++
+	gen := a.aiChatGen
+	a.redraw()
+	go func() {
+		if isBrowserRuntime() {
+			if err := awaitLazyAsset(lazyAssetKindAIPrompts); err != nil {
+				if a.win != nil {
+					a.win.Update(func() {
+						if gen != a.aiChatGen {
+							return
+						}
+						a.aiChatBusy = false
+						a.aiError = "AI 提示词资源加载失败：" + err.Error() + "，请重试发送。"
+						rec.finishFailure(a.proj, a.aiError)
+						a.toast(a.aiError)
+						a.redraw()
+					})
+				}
+				return
 			}
-			a.redraw()
+			if err := awaitLazyAsset(lazyAssetKindProjectTemplates); err != nil {
+				if a.win != nil {
+					a.win.Update(func() {
+						if gen != a.aiChatGen {
+							return
+						}
+						a.aiChatBusy = false
+						a.aiError = "预设模板资源加载失败：" + err.Error() + "，请重试发送。"
+						rec.finishFailure(a.proj, a.aiError)
+						a.toast(a.aiError)
+						a.redraw()
+					})
+				}
+				return
+			}
+			msgs = AIChatBuildRequestMessages(projRef, meta)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout+5*time.Second)
+		defer cancel()
+		raw, err := tracked(ctx, cfg, msgs)
+		if err == nil {
+			// If the model emitted broken tool-call markup or invalid JSON
+			// that could not be recovered locally, ask it once to resend a
+			// clean JSON object before touching the project.
+			raw = aiChatCompletionWithRepair(ctx, cfg, msgs, raw, tracked)
+		}
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			a.safelyRun("AI 回复处理", func() {
+				if gen != a.aiChatGen {
+					return
+				}
+				a.aiChatBusy = false
+				if a.proj != projRef {
+					a.redraw()
+					return
+				}
+				var res AIChatResult
+				if err != nil {
+					res = AIChatApplyCompletionError(a.proj, err, meta)
+				} else {
+					res = AIChatApplyCompletion(a.proj, raw, meta)
+				}
+				rec.finish(a.proj, res, err)
+				a.applyAIChatResult(res)
+				if res.NeedsAISettings {
+					a.aiSettingsOpen = true
+				}
+				a.redraw()
+			})
 		})
 	}()
 }
 
 func (a *App) aiChatSend(text string) {
+	a.safelyRun("AI 对话发送", func() { a.aiChatSendInner(text) })
+}
+
+func (a *App) aiChatSendInner(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" || a.aiChatBusy || a.proj == nil {
 		return
 	}
 	a.aiInput = ""
 	aiAppendMessage(a.proj, "user", text, "text", nil)
-	if res, handled := AIChatHandlePendingText(a.proj, text); handled {
+	a.aiChatScroll.Y = math.MaxFloat32
+	meta := a.aiChatMeta()
+	if res, handled := aiChatPreflightSend(a.proj, text, meta); handled {
 		a.applyAIChatResult(res)
 		a.redraw()
 		return
 	}
 	cfg := NormalizeAIConfig(a.aiCfg)
-	if strings.TrimSpace(cfg.APIKey) == "" {
-		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), a.aiChatMeta())
+	if aiNeedsAPIKey(cfg) {
+		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), meta)
 		a.applyAIChatResult(res)
 		a.aiSettingsOpen = true
 		a.redraw()
 		return
 	}
-	a.aiChatStartLLM(cfg, a.aiChatMeta())
+	a.aiChatStartLLM(cfg, meta)
 }
 
 func (a *App) aiChatChoose(value string) {
+	a.safelyRun("AI 确认卡片操作", func() { a.aiChatChooseInner(value) })
+}
+
+func (a *App) aiChatChooseInner(value string) {
 	value = strings.TrimSpace(value)
 	if value == "" || a.proj == nil {
+		return
+	}
+	if a.aiChatBusy {
+		a.toast("AI 正在思考，请稍候…")
+		a.redraw()
 		return
 	}
 	label := aiChatLatestCardLabel(a.proj, value)
@@ -1639,28 +2319,26 @@ func (a *App) aiChatChoose(value string) {
 		content += "（" + value + "）"
 	}
 	aiAppendMessage(a.proj, "user", content, "choice", nil)
-	if res, handled := aiChatHandleSpecialChoice(a.proj, value); handled {
+	a.aiChatScroll.Y = math.MaxFloat32
+	meta := a.aiChatMeta()
+	if res, handled := aiChatPreflightChoice(a.proj, value, meta); handled {
 		a.applyAIChatResult(res)
 		a.redraw()
 		return
 	}
-	if a.aiChatBusy {
-		a.toast("AI 正在思考，请稍候…")
-		a.redraw()
-		return
-	}
 	cfg := NormalizeAIConfig(a.aiCfg)
-	if strings.TrimSpace(cfg.APIKey) == "" {
-		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), a.aiChatMeta())
+	if aiNeedsAPIKey(cfg) {
+		res := AIChatApplyCompletionError(a.proj, fmt.Errorf("未配置 AI API Key"), meta)
 		a.applyAIChatResult(res)
 		a.aiSettingsOpen = true
 		a.redraw()
 		return
 	}
-	a.aiChatStartLLM(cfg, a.aiChatMeta())
+	a.aiChatStartLLM(cfg, meta)
 }
 
 func (a *App) applyAIChatResult(res AIChatResult) {
+	a.aiChatScroll.Y = math.MaxFloat32
 	if res.RequestSave {
 		a.startSaveProject(false)
 	}
@@ -1670,6 +2348,7 @@ func (a *App) applyAIChatResult(res AIChatResult) {
 		}
 		return
 	}
+	a.invalidateProjectCaches()
 	if res.Replaced {
 		a.projectPath = ""
 		a.lastExportDir = defaultExportDir()
@@ -1721,6 +2400,7 @@ func (a *App) historyRestoreTo(nodeID string) {
 		a.toast("恢复历史节点失败")
 		return
 	}
+	a.invalidateProjectCaches()
 	a.undo = nil
 	a.redo = nil
 	a.curRoutineID = a.proj.MainRoutine
@@ -1742,6 +2422,7 @@ func (a *App) historyForward() {
 		a.toast("当前已在最新历史节点")
 		return
 	}
+	a.invalidateProjectCaches()
 	node := HistoryNodeByID(a.proj, a.proj.History.Current)
 	label := ""
 	if node != nil {
@@ -1788,7 +2469,12 @@ func (a *App) saveAISettings() {
 	a.reloadAIConfig()
 	a.aiDraft = userAIConfigDraft()
 	a.aiError = ""
-	if strings.TrimSpace(a.aiCfg.APIKey) == "" {
+	if a.aiSource == "builtin" || a.aiSource == "" {
+		a.status = "已保存 AI 设置，当前使用内置 AI 服务"
+		a.toast("已恢复内置 AI 服务")
+		return
+	}
+	if aiNeedsAPIKey(a.aiCfg) {
 		a.status = "AI 自定义设置已保存，但尚未填写你自己的 API Key；自定义配置不会使用内置密钥"
 		a.toast("AI 设置已保存，请填写你自己的 API Key 后才能调用")
 		return
@@ -1811,7 +2497,7 @@ func (a *App) runAILayout() {
 		a.aiError = err.Error()
 		return
 	}
-	if cfg.APIKey == "" {
+	if aiNeedsAPIKey(cfg) {
 		if a.aiSource == "builtin" {
 			a.aiError = "内置 AI 服务未配置 API Key，请在设置中填写你自己的 API Key"
 		} else {
@@ -1905,8 +2591,14 @@ func (a *App) startAddSourceFiles() {
 	}
 	a.dialogBusy = true
 	if isBrowserRuntime() {
+		promise, err := browserStartMultipleFilesPick(".c,.h,.cpp,.hpp,.s,.txt,.md,.json,.ini", true)
+		if err != nil {
+			a.dialogBusy = false
+			a.toast("选择文件失败：" + err.Error())
+			return
+		}
 		go func() {
-			files, err := browserPickMultipleFiles(".c,.h,.cpp,.hpp,.s,.txt,.md,.json,.ini", true)
+			files, err := browserAwaitMultipleFilesPick(promise)
 			if a.win == nil {
 				return
 			}
@@ -1950,16 +2642,25 @@ func (a *App) startAddSourceFiles() {
 			return
 		}
 		a.win.Update(func() {
-			a.dialogBusy = false
-			inputs := make([]ImportInput, 0, len(paths))
-			for _, p := range paths {
-				raw, rerr := os.ReadFile(p)
-				if rerr != nil || len(raw) > 1024*1024 {
-					continue
-				}
-				inputs = append(inputs, ImportInput{Path: filepath.Base(p), Data: raw})
+			a.busyText = "正在读取源码文件…"
+			a.status = "正在读取所选源码文件（最多 1 MB / 个）…"
+		})
+		inputs := make([]ImportInput, 0, len(paths))
+		for _, p := range paths {
+			raw, rerr := os.ReadFile(p)
+			if rerr != nil || len(raw) > 1024*1024 {
+				continue
 			}
+			inputs = append(inputs, ImportInput{Path: filepath.Base(p), Data: raw})
+		}
+		a.win.Update(func() {
+			a.busyText = ""
+			a.dialogBusy = false
 			a.addExtraSourceFiles(inputs)
+			if len(inputs) == 0 {
+				a.toast("没有可添加的文本源码文件（单文件需小于 1 MB）")
+			}
+			a.redraw()
 		})
 	}()
 }

@@ -1,8 +1,11 @@
+//go:build !js || codegen_worker
+
 package main
 
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -28,23 +31,6 @@ type platformLayout struct {
 	SDKName     string
 	DeviceMacro string
 	Toolchain   string
-}
-
-func sanitizeFileBase(s string) string {
-	s = strings.TrimSpace(s)
-	var b strings.Builder
-	for _, r := range s {
-		if r == '_' || r == '-' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		out = "tilemcu_project"
-	}
-	return out
 }
 
 func platformLayoutFor(p *Project, existing []GeneratedFile) platformLayout {
@@ -237,10 +223,6 @@ func buildIncludePaths(p *Project) []string {
 	return out
 }
 
-func projectedImported(p *Project) bool {
-	return p.ImportedFrom != "" || len(p.ImportedFiles) > 0 || len(p.ImportedBin) > 0
-}
-
 func keilDeviceName(chip *ChipSpec) string {
 	if chip == nil {
 		return "STM32F103C8"
@@ -358,7 +340,9 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 	}
 
 	needKeil := p.TargetEnabled("keil")
-	needGNU := p.TargetEnabled("cmake") || p.TargetEnabled("makefile")
+	needIAR := p.TargetEnabled("iar")
+	needExtraGNU := extraTargetNeedsGNU(p)
+	needGNU := p.TargetEnabled("cmake") || p.TargetEnabled("makefile") || p.TargetEnabled("stm32cubeide") || p.TargetEnabled("source") || needExtraGNU
 	startupCustom := strings.TrimSpace(p.Settings.StartupFile)
 	linkerCustom := strings.TrimSpace(p.Settings.LinkerScript)
 	keilStartup := ""
@@ -428,8 +412,18 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 		add("cmake/armclang.cmake", toolchainArmclang)
 		add("cmake/armcc5.cmake", toolchainArmcc5)
 	}
-	if p.TargetEnabled("makefile") {
+	if p.TargetEnabled("makefile") || needExtraGNU {
 		add("Makefile", makefileFor(p, l, gnuStartup, gnuLinker))
+	}
+	if p.TargetEnabled("stm32cubeide") && l.IsCortexM {
+		for _, f := range cubeIDEProjectFiles(p, l, gnuLinker) {
+			add(f.Path, f.Content)
+		}
+	}
+	if needIAR && l.IsCortexM {
+		for _, f := range iarProjectFiles(p, l, l.Sources) {
+			add(f.Path, f.Content)
+		}
 	}
 	if needKeil {
 		// For a folder-imported non-Cortex-M Keil project (e.g. 8051/C51), the
@@ -440,6 +434,7 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 		if !origKeil {
 			uv := keilUVProjX(p, l, keilStartup, keilScatter)
 			add("MDK-ARM/"+l.ProjectName+".uvprojx", uv)
+			add("MDK-ARM/"+l.ProjectName+".uvoptx", keilUVOptX(p, l, keilStartup))
 		}
 	}
 	return out
@@ -448,7 +443,7 @@ func RenderPlatformFiles(p *Project, g *genCtx, existing []GeneratedFile) []Gene
 func gnuStartupSource(l platformLayout) string {
 	cpu := gccCPUFlag(l.Core)
 	handlers := []string{"NMI_Handler", "HardFault_Handler", "MemManage_Handler", "BusFault_Handler", "UsageFault_Handler", "SVC_Handler", "DebugMon_Handler", "PendSV_Handler", "SysTick_Handler"}
-	irqs := []string{"WWDG_IRQHandler", "PVD_IRQHandler", "TAMPER_IRQHandler", "RTC_IRQHandler", "FLASH_IRQHandler", "RCC_IRQHandler", "EXTI0_IRQHandler", "EXTI1_IRQHandler", "EXTI2_IRQHandler", "EXTI3_IRQHandler", "EXTI4_IRQHandler", "DMA1_Channel1_IRQHandler", "DMA1_Channel2_IRQHandler", "DMA1_Channel3_IRQHandler", "DMA1_Channel4_IRQHandler", "DMA1_Channel5_IRQHandler", "DMA1_Channel6_IRQHandler", "DMA1_Channel7_IRQHandler", "ADC1_2_IRQHandler", "USB_HP_CAN1_TX_IRQHandler", "USB_LP_CAN1_RX0_IRQHandler", "CAN1_RX1_IRQHandler", "CAN1_SCE_IRQHandler", "EXTI9_5_IRQHandler", "TIM1_BRK_IRQHandler", "TIM1_UP_IRQHandler", "TIM1_TRG_COM_IRQHandler", "TIM1_CC_IRQHandler", "TIM2_IRQHandler", "TIM3_IRQHandler", "TIM4_IRQHandler", "I2C1_EV_IRQHandler", "I2C1_ER_IRQHandler", "I2C2_EV_IRQHandler", "I2C2_ER_IRQHandler", "SPI1_IRQHandler", "SPI2_IRQHandler", "USART1_IRQHandler", "USART2_IRQHandler", "USART3_IRQHandler"}
+	irqs := []string{"WWDG_IRQHandler", "PVD_IRQHandler", "TAMPER_IRQHandler", "RTC_IRQHandler", "FLASH_IRQHandler", "RCC_IRQHandler", "EXTI0_IRQHandler", "EXTI1_IRQHandler", "EXTI2_IRQHandler", "EXTI3_IRQHandler", "EXTI4_IRQHandler", "DMA1_Channel1_IRQHandler", "DMA1_Channel2_IRQHandler", "DMA1_Channel3_IRQHandler", "DMA1_Channel4_IRQHandler", "DMA1_Channel5_IRQHandler", "DMA1_Channel6_IRQHandler", "DMA1_Channel7_IRQHandler", "ADC1_2_IRQHandler", "USB_HP_CAN1_TX_IRQHandler", "USB_LP_CAN1_RX0_IRQHandler", "CAN1_RX1_IRQHandler", "CAN1_SCE_IRQHandler", "EXTI9_5_IRQHandler", "TIM1_BRK_IRQHandler", "TIM1_UP_IRQHandler", "TIM1_TRG_COM_IRQHandler", "TIM1_CC_IRQHandler", "TIM2_IRQHandler", "TIM3_IRQHandler", "TIM4_IRQHandler", "I2C1_EV_IRQHandler", "I2C1_ER_IRQHandler", "I2C2_EV_IRQHandler", "I2C2_ER_IRQHandler", "SPI1_IRQHandler", "SPI2_IRQHandler", "USART1_IRQHandler", "USART2_IRQHandler", "USART3_IRQHandler", "EXTI15_10_IRQHandler", "RTC_Alarm_IRQHandler", "USBWakeUp_IRQHandler"}
 	var b strings.Builder
 	b.WriteString("/* TileMCU generated GNU startup for " + l.Device + " (Cortex-M) */\n")
 	b.WriteString(".syntax unified\n")
@@ -457,9 +452,9 @@ func gnuStartupSource(l platformLayout) string {
 	b.WriteString(".global g_pfnVectors\n.global Reset_Handler\n\n")
 	b.WriteString(".section .isr_vector,\"a\",%progbits\ng_pfnVectors:\n")
 	b.WriteString("  .word _estack\n  .word Reset_Handler\n")
-	for _, h := range handlers {
-		b.WriteString("  .word " + h + "\n")
-	}
+	b.WriteString("  .word NMI_Handler\n  .word HardFault_Handler\n  .word MemManage_Handler\n  .word BusFault_Handler\n  .word UsageFault_Handler\n")
+	b.WriteString("  .word 0\n  .word 0\n  .word 0\n  .word 0\n")
+	b.WriteString("  .word SVC_Handler\n  .word DebugMon_Handler\n  .word 0\n  .word PendSV_Handler\n  .word SysTick_Handler\n")
 	for _, h := range irqs {
 		b.WriteString("  .word " + h + "\n")
 	}
@@ -471,19 +466,54 @@ func gnuStartupSource(l platformLayout) string {
 	return b.String()
 }
 
+// cortexMDefaultStackBytes picks the default main-stack reservation for
+// generated Cortex-M projects. The generated OLED/BSP code at -O0 can use more
+// than 1 KB of stack, so devices with enough RAM (>=16 KB) get a 2 KB stack;
+// tiny-RAM parts keep the conservative 1 KB default.
+func cortexMDefaultStackBytes(ramKB int) int {
+	if ramKB >= 16 {
+		return 0x800
+	}
+	return 0x400
+}
+
+var (
+	armStartupStackRe = regexp.MustCompile(`(?im)^(\s*Stack_Size\s+EQU\s+)0x0*400\b`)
+	gnuLinkerStackRe  = regexp.MustCompile(`(?im)(_Min_Stack_Size\s*=\s*)0x0*400\b`)
+)
+
+// tuneCortexMStartupStack raises ST/vendor ARM startup files copied from an SDK
+// pack from their 1 KB default to the same 2 KB stack used by generated
+// startups on devices with enough RAM.
+func tuneCortexMStartupStack(content string, ramKB int) string {
+	if cortexMDefaultStackBytes(ramKB) <= 0x400 {
+		return content
+	}
+	return armStartupStackRe.ReplaceAllString(content, "${1}0x00000800")
+}
+
+// tuneGNULinkerStack keeps copied GCC linker scripts in sync with the raised
+// default stack reservation.
+func tuneGNULinkerStack(content string, ramKB int) string {
+	if cortexMDefaultStackBytes(ramKB) <= 0x400 {
+		return content
+	}
+	return gnuLinkerStackRe.ReplaceAllString(content, "${1}0x800")
+}
+
 func keilStartupSource(l platformLayout) string {
 	handlers := []string{"NMI_Handler", "HardFault_Handler", "MemManage_Handler", "BusFault_Handler", "UsageFault_Handler", "SVC_Handler", "DebugMon_Handler", "PendSV_Handler", "SysTick_Handler"}
-	irqs := []string{"WWDG_IRQHandler", "PVD_IRQHandler", "TAMPER_IRQHandler", "RTC_IRQHandler", "FLASH_IRQHandler", "RCC_IRQHandler", "EXTI0_IRQHandler", "EXTI1_IRQHandler", "EXTI2_IRQHandler", "EXTI3_IRQHandler", "EXTI4_IRQHandler", "DMA1_Channel1_IRQHandler", "DMA1_Channel2_IRQHandler", "DMA1_Channel3_IRQHandler", "DMA1_Channel4_IRQHandler", "DMA1_Channel5_IRQHandler", "DMA1_Channel6_IRQHandler", "DMA1_Channel7_IRQHandler", "ADC1_2_IRQHandler", "USB_HP_CAN1_TX_IRQHandler", "USB_LP_CAN1_RX0_IRQHandler", "CAN1_RX1_IRQHandler", "CAN1_SCE_IRQHandler", "EXTI9_5_IRQHandler", "TIM1_BRK_IRQHandler", "TIM1_UP_IRQHandler", "TIM1_TRG_COM_IRQHandler", "TIM1_CC_IRQHandler", "TIM2_IRQHandler", "TIM3_IRQHandler", "TIM4_IRQHandler", "I2C1_EV_IRQHandler", "I2C1_ER_IRQHandler", "I2C2_EV_IRQHandler", "I2C2_ER_IRQHandler", "SPI1_IRQHandler", "SPI2_IRQHandler", "USART1_IRQHandler", "USART2_IRQHandler", "USART3_IRQHandler"}
+	irqs := []string{"WWDG_IRQHandler", "PVD_IRQHandler", "TAMPER_IRQHandler", "RTC_IRQHandler", "FLASH_IRQHandler", "RCC_IRQHandler", "EXTI0_IRQHandler", "EXTI1_IRQHandler", "EXTI2_IRQHandler", "EXTI3_IRQHandler", "EXTI4_IRQHandler", "DMA1_Channel1_IRQHandler", "DMA1_Channel2_IRQHandler", "DMA1_Channel3_IRQHandler", "DMA1_Channel4_IRQHandler", "DMA1_Channel5_IRQHandler", "DMA1_Channel6_IRQHandler", "DMA1_Channel7_IRQHandler", "ADC1_2_IRQHandler", "USB_HP_CAN1_TX_IRQHandler", "USB_LP_CAN1_RX0_IRQHandler", "CAN1_RX1_IRQHandler", "CAN1_SCE_IRQHandler", "EXTI9_5_IRQHandler", "TIM1_BRK_IRQHandler", "TIM1_UP_IRQHandler", "TIM1_TRG_COM_IRQHandler", "TIM1_CC_IRQHandler", "TIM2_IRQHandler", "TIM3_IRQHandler", "TIM4_IRQHandler", "I2C1_EV_IRQHandler", "I2C1_ER_IRQHandler", "I2C2_EV_IRQHandler", "I2C2_ER_IRQHandler", "SPI1_IRQHandler", "SPI2_IRQHandler", "USART1_IRQHandler", "USART2_IRQHandler", "USART3_IRQHandler", "EXTI15_10_IRQHandler", "RTC_Alarm_IRQHandler", "USBWakeUp_IRQHandler"}
 	var b strings.Builder
 	b.WriteString("; TileMCU generated ARMASM startup for " + l.Device + "\n")
-	b.WriteString("Stack_Size      EQU     0x00000400\n\n")
+	b.WriteString(fmt.Sprintf("Stack_Size      EQU     0x%08X\n\n", cortexMDefaultStackBytes(l.RAMKB)))
 	b.WriteString("                AREA    STACK, NOINIT, READWRITE, ALIGN=3\nStack_Mem       SPACE   Stack_Size\n__initial_sp\n\n")
 	b.WriteString("Heap_Size       EQU     0x00000200\n\n")
 	b.WriteString("                AREA    HEAP, NOINIT, READWRITE, ALIGN=3\n__heap_base\nHeap_Mem        SPACE   Heap_Size\n__heap_limit\n\n")
 	b.WriteString("                AREA    RESET, DATA, READONLY\n                EXPORT  __Vectors\n__Vectors       DCD     __initial_sp\n                DCD     Reset_Handler\n")
-	for _, h := range handlers {
-		b.WriteString("                DCD     " + h + "\n")
-	}
+	b.WriteString("                DCD     NMI_Handler\n                DCD     HardFault_Handler\n                DCD     MemManage_Handler\n                DCD     BusFault_Handler\n                DCD     UsageFault_Handler\n")
+	b.WriteString("                DCD     0\n                DCD     0\n                DCD     0\n                DCD     0\n")
+	b.WriteString("                DCD     SVC_Handler\n                DCD     DebugMon_Handler\n                DCD     0\n                DCD     PendSV_Handler\n                DCD     SysTick_Handler\n")
 	for _, h := range irqs {
 		b.WriteString("                DCD     " + h + "\n")
 	}
@@ -505,7 +535,7 @@ ENTRY(Reset_Handler)
 
 _estack = 0x20000000 + %dK;
 _Min_Heap_Size = 0x200;
-_Min_Stack_Size = 0x400;
+_Min_Stack_Size = 0x%X;
 
 MEMORY
 {
@@ -565,7 +595,7 @@ SECTIONS
     . = ALIGN(8);
   } >RAM
 }
-`, l.Device, l.FlashKB, l.RAMKB, l.RAMKB, l.FlashKB, l.RAMKB)
+`, l.Device, l.FlashKB, l.RAMKB, l.RAMKB, cortexMDefaultStackBytes(l.RAMKB), l.FlashKB, l.RAMKB)
 }
 
 func keilScatterFile(l platformLayout) string {
@@ -735,8 +765,14 @@ func cmakeListsFor(p *Project, l platformLayout, startupGNU, linkerLD string) st
 	}
 	b.WriteString("\n# Host simulation executable for quick logic verification (cmake -DTILEMCU_HOST_BUILD=ON)\n")
 	b.WriteString("option(TILEMCU_HOST_BUILD \"Build host simulation target\" OFF)\n")
+	simSources := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Src/tile_platform.c"}
+	for _, s := range l.Sources {
+		if strings.HasSuffix(s, "tile_key.c") || strings.HasSuffix(s, "tile_vision.c") || strings.HasSuffix(s, "tile_tds.c") || strings.HasSuffix(s, "tile_tjc.c") || strings.HasSuffix(s, "tile_rf24.c") {
+			simSources = append(simSources, s)
+		}
+	}
 	b.WriteString("if(TILEMCU_HOST_BUILD)\n")
-	b.WriteString("    add_executable(${PROJECT_NAME}_sim Core/Src/main.c Core/Src/blocks.c Core/Src/tile_platform.c)\n")
+	b.WriteString("    add_executable(${PROJECT_NAME}_sim " + strings.Join(simSources, " ") + ")\n")
 	b.WriteString("    target_include_directories(${PROJECT_NAME}_sim PRIVATE " + strings.Join(incs, " ") + ")\nendif()\n")
 	return b.String()
 }
@@ -745,8 +781,15 @@ func cmakeListsFor(p *Project, l platformLayout, startupGNU, linkerLD string) st
 // and OCR regions). Without it Keil reports "no default Read/Write range
 // selected" and cannot generate or locate a scatter description.
 func keilOnChipMemoriesXML(l platformLayout) string {
-	flash := fmt.Sprintf("0x%X", l.FlashKB*1024)
-	ram := fmt.Sprintf("0x%X", l.RAMKB*1024)
+	flashKB, ramKB := l.FlashKB, l.RAMKB
+	if flashKB <= 0 {
+		flashKB = 64
+	}
+	if ramKB <= 0 {
+		ramKB = 20
+	}
+	flash := fmt.Sprintf("0x%X", flashKB*1024)
+	ram := fmt.Sprintf("0x%X", ramKB*1024)
 	zero := func(tag string, typ int) string {
 		return fmt.Sprintf("              <%s>\n                <Type>%d</Type>\n                <StartAddress>0x0</StartAddress>\n                <Size>0x0</Size>\n              </%s>\n", tag, typ, tag)
 	}
@@ -779,143 +822,4 @@ func xmlEscape(s string) string {
 
 func keilCompilePath(rel string) string {
 	return "..\\" + strings.ReplaceAll(strings.TrimPrefix(rel, "./"), "/", "\\")
-}
-
-func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) string {
-	s := p.Settings
-	ac6 := s.Toolchain != "armcc5"
-	uAC6 := 0
-	pCC := "5060960::V5.06 update 6 (build 750)::ARMCC"
-	if ac6 {
-		uAC6 = 1
-		pCC = "6160000::V6.16::ARMCLANG"
-	}
-	optMap := map[string]int{"-O0": 1, "-O1": 2, "-O2": 3, "-O3": 4, "-Os": 4}
-	optim := optMap[s.OptLevel]
-	if optim == 0 {
-		optim = 1
-	}
-	inc := []string{}
-	for _, path := range buildIncludePaths(p) {
-		clean := strings.ReplaceAll(path, "\\", "/")
-		if filepath.IsAbs(clean) {
-			inc = append(inc, clean)
-		} else {
-			inc = append(inc, keilCompilePath(clean))
-		}
-	}
-	// Include extra directories (Core/Inc etc.) for headers discovered from cfg.include.
-	for _, extra := range []string{"Core\\Inc", "drivers"} {
-		found := false
-		for _, e := range inc {
-			if strings.EqualFold(e, "..\\"+extra) {
-				found = true
-			}
-		}
-		if !found {
-			inc = append(inc, "..\\"+extra)
-		}
-	}
-	defines := strings.Join(s.Defines, ",")
-	flashHex := fmt.Sprintf("0x%X", l.FlashKB*1024)
-	ramHex := fmt.Sprintf("0x%X", l.RAMKB*1024)
-	cpu := fmt.Sprintf("IRAM(0x20000000,%s) IROM(0x08000000,%s) CPUTYPE(\"%s\") CLOCK(12000000) ELITTLE", ramHex, flashHex, l.CPUTag)
-	misc := ""
-	if s.CStandard == "c11" || s.CStandard == "gnu11" {
-		misc = "-std=c11" // ignored by AC5, valid for AC6 armclang
-	}
-	if l.RealSDK {
-		misc = strings.TrimSpace(misc + " -Wno-unused-parameter")
-	}
-	var b strings.Builder
-	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n")
-	b.WriteString("<Project xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"project_projx.xsd\">\n")
-	b.WriteString("  <SchemaVersion>2.1</SchemaVersion>\n")
-	b.WriteString("  <Header>### uVision Project, (C) Keil Software - generated by TileMCU</Header>\n")
-	b.WriteString("  <Targets>\n    <Target>\n")
-	b.WriteString("      <TargetName>" + xmlEscape(l.ProjectName) + "</TargetName>\n")
-	b.WriteString("      <ToolsetNumber>0x4</ToolsetNumber>\n      <ToolsetName>ARM-ADS</ToolsetName>\n")
-	b.WriteString("      <pCCUsed>" + xmlEscape(pCC) + "</pCCUsed>\n")
-	b.WriteString("      <TargetOption>\n        <TargetCommonOption>\n")
-	b.WriteString("          <Device>" + xmlEscape(l.Device) + "</Device>\n")
-	b.WriteString("          <Vendor>" + xmlEscape(l.Vendor) + "</Vendor>\n")
-	b.WriteString("          <Cpu>" + xmlEscape(cpu) + "</Cpu>\n")
-	b.WriteString("          <OutputDirectory>.\\Objects\\</OutputDirectory>\n")
-	b.WriteString("          <OutputName>" + xmlEscape(l.ProjectName) + "</OutputName>\n")
-	b.WriteString("          <CreateExecutable>1</CreateExecutable>\n")
-	b.WriteString("          <ListingPath>.\\Listings\\</ListingPath>\n")
-	b.WriteString("        </TargetCommonOption>\n        <TargetArmAds>\n          <ArmAdsMisc>\n")
-	b.WriteString("            <AdsCpuType>\"" + xmlEscape(l.CPUTag) + "\"</AdsCpuType>\n")
-	if l.IsCortexM {
-		b.WriteString("            <hadIROM>1</hadIROM>\n            <hadIRAM>1</hadIRAM>\n")
-	}
-	b.WriteString("            <Ir1Chk>1</Ir1Chk>\n            <Im1Chk>1</Im1Chk>\n")
-	b.WriteString(fmt.Sprintf("            <uAC6>%d</uAC6>\n", uAC6))
-	b.WriteString(fmt.Sprintf("            <Optim>%d</Optim>\n", optim))
-	b.WriteString("            <uThumb>1</uThumb>\n            <uC99>1</uC99>\n")
-	if l.IsCortexM {
-		b.WriteString(keilOnChipMemoriesXML(l))
-	}
-	b.WriteString("          </ArmAdsMisc>\n")
-	b.WriteString("          <Cads>\n            <interw>1</interw>\n")
-	b.WriteString(fmt.Sprintf("            <Optim>%d</Optim>\n", optim))
-	b.WriteString("            <OneElfS>1</OneElfS>\n            <wLevel>2</wLevel>\n")
-	if l.RealSDK {
-		b.WriteString("            <uLib>1</uLib>\n")
-	}
-	b.WriteString("            <uC99>1</uC99>\n            <VariousControls>\n")
-	b.WriteString("              <MiscControls>" + xmlEscape(misc) + "</MiscControls>\n")
-	b.WriteString("              <Define>" + xmlEscape(defines) + "</Define>\n")
-	b.WriteString("              <Undefine></Undefine>\n")
-	b.WriteString("              <IncludePath>" + xmlEscape(strings.Join(inc, ";")) + "</IncludePath>\n")
-	b.WriteString("            </VariousControls>\n          </Cads>\n")
-	b.WriteString("          <Aads>\n            <VariousControls>\n              <MiscControls></MiscControls>\n              <Define></Define>\n              <Undefine></Undefine>\n              <IncludePath></IncludePath>\n            </VariousControls>\n          </Aads>\n")
-	b.WriteString("          <LDads>\n            <Ropi>0</Ropi>\n            <Rwpi>0</Rwpi>\n            <noStLib>0</noStLib>\n            <RepFail>1</RepFail>\n            <useFile>0</useFile>\n")
-	umf := 1
-	if strings.TrimSpace(linkerSCT) != "" {
-		umf = 0
-	}
-	b.WriteString(fmt.Sprintf("            <umfTarg>%d</umfTarg>\n", umf))
-	b.WriteString("            <ScatterFile>" + xmlEscape(func() string {
-		if linkerSCT != "" {
-			return keilCompilePath(linkerSCT)
-		}
-		return ""
-	}()) + "</ScatterFile>\n          </LDads>\n")
-	b.WriteString("        </TargetArmAds>\n      </TargetOption>\n")
-	b.WriteString("      <Groups>\n")
-	// Group 1: startup
-	if startupASM != "" {
-		b.WriteString("        <Group>\n          <GroupName>Application/MDK-ARM</GroupName>\n          <Files>\n            <File>\n")
-		b.WriteString("              <FileName>" + xmlEscape(filepath.Base(startupASM)) + "</FileName>\n")
-		b.WriteString("              <FileType>2</FileType>\n")
-		b.WriteString("              <FilePath>" + xmlEscape(keilCompilePath(startupASM)) + "</FilePath>\n")
-		b.WriteString("            </File>\n          </Files>\n        </Group>\n")
-	}
-	// Group 2: C sources
-	b.WriteString("        <Group>\n          <GroupName>Application/User/Core</GroupName>\n          <Files>\n")
-	for _, src := range l.Sources {
-		b.WriteString("            <File>\n")
-		b.WriteString("              <FileName>" + xmlEscape(filepath.Base(src)) + "</FileName>\n")
-		b.WriteString("              <FileType>1</FileType>\n")
-		b.WriteString("              <FilePath>" + xmlEscape(keilCompilePath(src)) + "</FilePath>\n")
-		b.WriteString("            </File>\n")
-	}
-	b.WriteString("          </Files>\n        </Group>\n")
-	// Group 3: headers (for convenient browsing in Keil)
-	b.WriteString("        <Group>\n          <GroupName>Application/User/Headers</GroupName>\n          <Files>\n")
-	hdrs := []string{"Core/Inc/blocks.h", "Core/Inc/bsp_hal.h", "Core/Inc/bsp_app_config.h", "Core/Inc/board_pins.h"}
-	if l.RealSDK {
-		hdrs = []string{"Core/Inc/blocks.h", "Core/Inc/bsp_hal.h", "Core/Inc/bsp_model_ids.h", "Core/Inc/board_pins.h", "Core/Inc/bsp_app_config.h"}
-		if strings.HasPrefix(strings.ToUpper(l.DeviceMacro), "STM32") && len(l.DeviceMacro) >= 8 {
-			fam := strings.ToLower(l.DeviceMacro[5:7])
-			hdrs = append(hdrs, "Core/Inc/stm32"+fam+"xx_hal_conf.h")
-		}
-	}
-	for _, hdr := range hdrs {
-		b.WriteString("            <File>\n              <FileName>" + xmlEscape(filepath.Base(hdr)) + "</FileName>\n              <FileType>5</FileType>\n              <FilePath>" + xmlEscape(keilCompilePath(hdr)) + "</FilePath>\n            </File>\n")
-	}
-	b.WriteString("          </Files>\n        </Group>\n")
-	b.WriteString("      </Groups>\n    </Target>\n  </Targets>\n</Project>\n")
-	return b.String()
 }
