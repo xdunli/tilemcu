@@ -1,10 +1,9 @@
+//go:build !js
+
 package main
 
-// BoardComponentGroup is the palette group for bare chips that are soldered
-// directly onto the PCB (no ready-made breakout module). These entries sit
-// beside the module-oriented families so users can pick "DHT11 直焊裸片" or
-// "LM358 直焊芯片" without pretending a carrier board exists.
-const BoardComponentGroup = "芯片上板"
+// BoardComponentGroup is shared with the UI palette in components.go; the
+// family data below is desktop-only and never compiled into web WASM.
 
 func boardFamily(id, name, iface, models, summary, mountNote string, read, write bool) ComponentSpec {
 	return ComponentSpec{

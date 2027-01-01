@@ -49,8 +49,11 @@ func TestCoreCatalogJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(parsed.Blocks) != len(payload.Blocks) || len(parsed.Chips) != len(payload.Chips) || len(parsed.Modules) != len(payload.Modules) {
-		t.Fatalf("round-trip count mismatch: %d/%d/%d", len(parsed.Blocks), len(parsed.Chips), len(parsed.Modules))
+	if len(parsed.Blocks) != len(payload.Blocks) || len(parsed.Chips) != len(payload.Chips) || len(parsed.Modules) != len(payload.Modules) || len(parsed.Components) != len(payload.Components) {
+		t.Fatalf("round-trip count mismatch: %d/%d/%d/%d", len(parsed.Blocks), len(parsed.Chips), len(parsed.Modules), len(parsed.Components))
+	}
+	if len(parsed.ComponentAliases) != len(payload.ComponentAliases) {
+		t.Fatalf("round-trip componentAliases = %d, want %d", len(parsed.ComponentAliases), len(payload.ComponentAliases))
 	}
 	for i := range parsed.Blocks {
 		if parsed.Blocks[i].Type != payload.Blocks[i].Type || parsed.Blocks[i].Name != payload.Blocks[i].Name || len(parsed.Blocks[i].Params) != len(payload.Blocks[i].Params) {

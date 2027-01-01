@@ -57,3 +57,16 @@ func buildModules() []ModuleSpec {
 	}
 	return nil
 }
+
+// preloadedComponentsOverride (js) returns the 152 component families
+// (including the 32 gap_parts sensor families and 19 gap families) parsed from
+// the preloaded core_catalog chunk. components.go's buildComponents consults
+// this hook first so the browser component catalog matches the desktop catalog
+// instead of the native-only builders (gap_catalog_data.go / gap_parts_*.go are
+// !js and would otherwise leave the browser component set incomplete).
+func preloadedComponentsOverride() []ComponentSpec {
+	if p := loadPreloadedCoreCatalog(); p != nil {
+		return p.Components
+	}
+	return nil
+}
