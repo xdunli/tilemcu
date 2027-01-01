@@ -1,0 +1,87 @@
+{
+  "id": "stm32f1-hal",
+  "name": "STM32F1xx HAL + CMSIS",
+  "vendor": "STMicroelectronics",
+  "series": "STM32F1",
+  "description": "ST 官方 STM32F1xx HAL 驱动、CMSIS 设备头文件、启动文件与链接脚本（STM32CubeF1）",
+  "license": "BSD-3-Clause + Apache-2.0",
+  "source": "https://github.com/STMicroelectronics/STM32CubeF1",
+  "hal_family": "stm32f1xx",
+  "hal_inc": "Drivers/STM32F1xx_HAL_Driver/Inc",
+  "hal_src": "Drivers/STM32F1xx_HAL_Driver/Src",
+  "cmsis_inc": "Drivers/CMSIS/Include",
+  "device_inc": "Drivers/CMSIS/Device/ST/STM32F1xx/Include",
+  "system_src": "Core/Src/system_stm32f1xx.c",
+  "targets": {
+    "STM32F101xB": {
+      "linker": "linker/STM32F101XB_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f101xb.s",
+      "arm_startup": "startup/arm/startup_stm32f101xb.s"
+    },
+    "STM32F102x6": {
+      "linker": "linker/STM32F102X6_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f102x6.s",
+      "arm_startup": "startup/arm/startup_stm32f102x6.s"
+    },
+    "STM32F103xB": {
+      "linker": "linker/STM32F103XB_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f103xb.s",
+      "arm_startup": "startup/arm/startup_stm32f103xb.s"
+    },
+    "STM32F105xC": {
+      "linker": "linker/STM32F105XC_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f105xc.s",
+      "arm_startup": "startup/arm/startup_stm32f105xc.s"
+    },
+    "STM32F101xE": {
+      "linker": "linker/STM32F101XE_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f101xe.s",
+      "arm_startup": "startup/arm/startup_stm32f101xe.s"
+    },
+    "STM32F102xB": {
+      "linker": "linker/STM32F102XB_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f102xb.s",
+      "arm_startup": "startup/arm/startup_stm32f102xb.s"
+    },
+    "STM32F107xC": {
+      "linker": "linker/STM32F107XC_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f107xc.s",
+      "arm_startup": "startup/arm/startup_stm32f107xc.s"
+    },
+    "STM32F101xG": {
+      "linker": "linker/STM32F101XG_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f101xg.s",
+      "arm_startup": "startup/arm/startup_stm32f101xg.s"
+    },
+    "STM32F103xE": {
+      "linker": "linker/STM32F103XE_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f103xe.s",
+      "arm_startup": "startup/arm/startup_stm32f103xe.s"
+    },
+    "STM32F100xE": {
+      "linker": "linker/STM32F100XE_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f100xe.s",
+      "arm_startup": "startup/arm/startup_stm32f100xe.s"
+    },
+    "STM32F103xG": {
+      "linker": "linker/STM32F103XG_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f103xg.s",
+      "arm_startup": "startup/arm/startup_stm32f103xg.s"
+    },
+    "STM32F103x6": {
+      "linker": "linker/STM32F103X6_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f103x6.s",
+      "arm_startup": "startup/arm/startup_stm32f103x6.s"
+    },
+    "STM32F101x6": {
+      "linker": "linker/STM32F101X6_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f101x6.s",
+      "arm_startup": "startup/arm/startup_stm32f101x6.s"
+    },
+    "STM32F100xB": {
+      "linker": "linker/STM32F100XB_FLASH.ld",
+      "gcc_startup": "startup/gcc/startup_stm32f100xb.s",
+      "arm_startup": "startup/arm/startup_stm32f100xb.s"
+    }
+  }
+}
