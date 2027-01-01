@@ -161,10 +161,7 @@ const translateAll = async () => {
 
 const out = [];
 out.push(
-  '<p align="center">',
-  `  <img src="https://raw.githubusercontent.com/${REPO}/${tag}/assets/icon.png" width="28" height="28" alt="TileMCU logo">`,
-  '  <strong>TileMCU</strong> ❤️ Made with love',
-  '</p>',
+  `<h2 align="center"><img src="https://raw.githubusercontent.com/${REPO}/${tag}/assets/icon.png" width="56" height="56" alt="TileMCU logo" align="absmiddle"> TileMCU ❤️ Made with love</h2>`,
   '',
 );
 out.push('## 下载 / Downloads', '');
@@ -175,11 +172,10 @@ out.push(`| Windows | x64 | ${asset(`TileMCU-Setup-${version}-win-x64.exe`)} |`)
 out.push(`| Windows | ARM64 | ${asset(`TileMCU-Setup-${version}-win-arm64.exe`)} |`);
 out.push(`| macOS | Apple Silicon | ${asset(`TileMCU-${version}-macos-arm64.dmg`)} |`);
 out.push(`| macOS | Intel | ${asset(`TileMCU-${version}-macos-x64.dmg`)} |`);
-out.push(`| Linux | x64 | ${asset(`TileMCU-${version}-linux-x64.tar.gz`)} / ${asset(`tilemcu_${version}_amd64.deb`)} |`);
-out.push(`| Linux | ARM64 | ${asset(`TileMCU-${version}-linux-arm64.tar.gz`)} / ${asset(`tilemcu_${version}_arm64.deb`)} |`);
+out.push(`| Linux | x64 | ${asset(`TileMCU-${version}-linux-x64.tar.gz`)} / ${asset(`TileMCU_${version}_amd64.deb`)} |`);
+out.push(`| Linux | ARM64 | ${asset(`TileMCU-${version}-linux-arm64.tar.gz`)} / ${asset(`TileMCU_${version}_arm64.deb`)} |`);
 out.push('');
-out.push('> macOS 安装包为 ad-hoc 签名，首次打开若被系统拦截请右键选择“打开”。', '');
-out.push('> The macOS packages are ad-hoc signed — right-click the app and choose “Open” if macOS blocks the first launch.', '');
+out.push('> macOS 安装包为 ad-hoc 签名，首次打开若被系统拦截请右键选择“打开”。 The macOS packages are ad-hoc signed — right-click the app and choose “Open” if macOS blocks the first launch.', '');
 
 const renderBlock = (locale) => {
   const lines = [locale === 'zh' ? '## 更新日志' : "## What's Changed", ''];

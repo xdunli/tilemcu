@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build Linux release packages (tar.gz + .deb) for amd64 and arm64.
-# Usage: VERSION=0.0.1 bash installer/build-linux.sh [out_dir]
+# Usage: VERSION=0.0.2 bash installer/build-linux.sh [out_dir]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-0.0.1}"
+VERSION="${VERSION:-0.0.2}"
 OUT_DIR="${1:-${OUT_DIR:-$ROOT/dist}}"
 VERSION="${VERSION#v}"
 
@@ -108,7 +108,7 @@ Description: TileMCU graphical MCU development environment
  TileMCU 是一款面向单片机的图形化开发环境，提供积木式工程搭建、
  代码生成、芯片引脚图与多平台工程导出。
 EOF
-  local deb="$OUT_DIR/tilemcu_${VERSION}_${debarch}.deb"
+  local deb="$OUT_DIR/TileMCU_${VERSION}_${debarch}.deb"
   dpkg-deb --root-owner-group -Zxz --build "$debroot" "$deb" >/dev/null
   echo "    $deb"
 }
@@ -117,4 +117,4 @@ build_one amd64 x64 amd64
 build_one arm64 arm64 arm64
 
 echo "Linux 安装包已生成到：$OUT_DIR"
-ls -lh "$OUT_DIR"/TileMCU-*-linux-*.tar.gz "$OUT_DIR"/tilemcu_*.deb
+ls -lh "$OUT_DIR"/TileMCU-*-linux-*.tar.gz "$OUT_DIR"/TileMCU_*.deb

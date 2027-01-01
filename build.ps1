@@ -3,7 +3,7 @@ param(
     [switch]$Headless,
     [int]$Port = 17890,
     [switch]$SkipWeb,
-    [string]$Version = "0.0.1"
+    [string]$Version = "0.0.2"
 )
 
 $ErrorActionPreference = "Stop"
