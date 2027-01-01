@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TileMCU 器件覆盖率看板</title>
+<style>:root{--bg:#0d1424;--card:#151f35;--line:#263654;--text:#e2ebfa;--muted:#8fa7c9;--accent:#54b7ff;--ok:#27c48b;--warn:#f0b429;--bad:#f0566c}*{box-sizing:border-box}body{margin:0;padding:28px;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif}h1{margin:0 0 6px;font-size:26px}h2{margin:28px 0 12px;font-size:18px}.sub{color:var(--muted);margin-bottom:20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.card .k{color:var(--muted);font-size:12px}.card .v{font-size:24px;font-weight:700;margin-top:4px}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:600;background:#111a2d;position:sticky;top:0}tr:last-child td{border-bottom:0}.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;margin-right:4px;border:1px solid var(--line)}.s-verified{color:#8ff0c8}.s-ported{color:#8bd3ff}.s-selection_only{color:#ffd780}.s-unsupported{color:#ff9aa9}.note{margin-top:12px;color:var(--muted);font-size:12px}.examples{color:var(--muted);white-space:normal;max-width:420px}</style></head><body>
+<h1>TileMCU 器件覆盖率看板</h1>
+<div class="sub">生成日期 2026-12-28 · 外部器件数据库 schema v1 · 更新 2026-12-28 · 状态口径：verified &gt; ported &gt; selection_only &gt; unsupported</div>
+<div class="cards">
+<div class="card"><div class="k">目录总型号</div><div class="v">10413</div></div>
+<div class="card"><div class="k">已纳入固件支持（curated）</div><div class="v">73</div></div>
+<div class="card"><div class="k">目录厂商数</div><div class="v">51</div></div>
+<div class="card"><div class="k">ported / verified</div><div class="v">73 / 0</div></div>
+<div class="card"><div class="k">selection_only</div><div class="v">10340</div></div>
+<div class="card"><div class="k">unsupported</div><div class="v">0</div></div>
+</div>
+<h2>目标 MCU 家族覆盖</h2>
+<div class="table-wrap"><table><thead><tr><th>家族</th><th>匹配规则</th><th>目录型号</th><th>curated</th><th>状态分布</th><th>示例</th></tr></thead><tbody>
+<tr><td>NXP i.MX RT</td><td>MIMXRT*</td><td>140</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 138</span></td><td class="examples">MIMXRT1052CVJ5B, MIMXRT1062DVL6A, MIMXRT1011CAE4A, MIMXRT1011DAE5A</td></tr>
+<tr><td>NXP LPC</td><td>LPC*</td><td>240</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 239</span></td><td class="examples">LPC845M301JBD48, LPC1102UK, LPC11A02UK, LPC11E11FHN33101</td></tr>
+<tr><td>TI MSPM0</td><td>MSPM0*</td><td>56</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 54</span></td><td class="examples">MSPM0G3507, MSPM0L1306, MSPM0C1103, MSPM0C1104</td></tr>
+<tr><td>TI MSP430</td><td>MSP430*</td><td>19</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 18</span></td><td class="examples">MSP430F5529, MSP430FR2355, MSP430FR5994, MSP430G2452</td></tr>
+<tr><td>TI TM4C</td><td>TM4C*</td><td>16</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 15</span></td><td class="examples">TM4C123GH6PM, TM4C1230C3PM, TM4C1230D5PM, TM4C1230E6PM</td></tr>
+<tr><td>Nordic nRF52</td><td>nRF52*</td><td>14</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 12</span></td><td class="examples">nRF52840-QIAA, nRF52832-QFAA, NRF52805_XXAA, NRF52810_XXAA</td></tr>
+<tr><td>Nordic nRF53</td><td>nRF53*</td><td>3</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 2</span></td><td class="examples">nRF5340-QKAA, NRF5340_XXAA, nRF5340-QFAA</td></tr>
+<tr><td>Nordic nRF91</td><td>nRF91*</td><td>4</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 3</span></td><td class="examples">nRF9160-QKAA, NRF9160_XXAA, nRF9161-QKAA, nRF9151-QKAA</td></tr>
+<tr><td>Raspberry Pi RP2040/RP2350</td><td>RP2040/RP2350*</td><td>3</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 1</span></td><td class="examples">RP2040, RP2350A, RP2350B</td></tr>
+<tr><td>AVR ATmega/ATtiny</td><td>ATMEGA*/ATTINY*</td><td>26</td><td>3</td><td><span class="pill s-ported">ported 3</span><span class="pill s-selection_only">selection_only 23</span></td><td class="examples">ATMEGA328P, ATMEGA2560, ATTINY85, ATMEGA16U2</td></tr>
+<tr><td>Microchip SAMD</td><td>ATSAMD*/SAMD*</td><td>50</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 49</span></td><td class="examples">ATSAMD21G18A, ATSAMD09C13A, ATSAMD09D14A, ATSAMD10C13A</td></tr>
+<tr><td>Microchip PIC</td><td>PIC*</td><td>142</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 140</span></td><td class="examples">PIC16F877A, PIC24FJ128GA010, PIC16F1938, PIC18F2550</td></tr>
+<tr><td>Renesas RA</td><td>R7FA*</td><td>124</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 123</span></td><td class="examples">R7FA4M1AB3CFM, R7FA0E103, R7FA0E105, R7FA0E107</td></tr>
+<tr><td>Renesas RX</td><td>R5F5*/RX*</td><td>24</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 23</span></td><td class="examples">R5F51115ADFM, R5F51116ADFM, R5F51117ADFM, R5F51118ADFM</td></tr>
+<tr><td>Renesas RL78</td><td>RL78/R5F1*</td><td>62</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 61</span></td><td class="examples">R5F100LEAFB, R5F100LGA, R5F100PGA, R5F101LGA</td></tr>
+<tr><td>Infineon XMC</td><td>XMC*</td><td>69</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 68</span></td><td class="examples">XMC4100-Q48X128, XMC1100-Q024X0008, XMC1100-Q024X0016, XMC1100-Q024X0032</td></tr>
+<tr><td>Infineon PSoC</td><td>CY8C*</td><td>237</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 236</span></td><td class="examples">CY8C4025LQI-S413, CY8C4025LQS-S411, CY8C4025PVA-S411, CY8C4025PVA-S412</td></tr>
+<tr><td>WCH CH32V</td><td>CH32V*</td><td>81</td><td>3</td><td><span class="pill s-ported">ported 3</span><span class="pill s-selection_only">selection_only 78</span></td><td class="examples">CH32V307VCT6, CH32V203C8T6, CH32V003F4P6, CH32V002A4M6</td></tr>
+<tr><td>WCH CH32F</td><td>CH32F*</td><td>17</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 16</span></td><td class="examples">CH32F103C8T6, CH32F103C6T6, CH32F103C8U6, CH32F103R8T6</td></tr>
+<tr><td>Nuvoton M0/M4</td><td>M031/M480 等</td><td>199</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 197</span></td><td class="examples">M031FC1AE, M480KG6AE, CM3033EJ3AE, CM3033EL3AE</td></tr>
+<tr><td>GD32 其他系列</td><td>GD32*</td><td>754</td><td>6</td><td><span class="pill s-ported">ported 6</span><span class="pill s-selection_only">selection_only 748</span></td><td class="examples">GD32F103C8T6, GD32F103RCT6, GD32F303CCT6, GD32F407VET6</td></tr>
+<tr><td>APM32</td><td>APM32*</td><td>140</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 139</span></td><td class="examples">APM32F103C8T6, APM32A091RC, APM32A103CB, APM32A103RE</td></tr>
+<tr><td>HC32</td><td>HC32*</td><td>130</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 129</span></td><td class="examples">HC32F460JCTA, HC32F003C4PA, HC32F003C4UA, HC32F005C6PA</td></tr>
+<tr><td>MM32</td><td>MM32*</td><td>186</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 185</span></td><td class="examples">MM32F103C8T6, MM32F0010A1N, MM32F0010A1T, MM32F003NW</td></tr>
+<tr><td>N32</td><td>N32*</td><td>139</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 138</span></td><td class="examples">N32G430C8L7, N32A455CEL7, N32A455MEL7, N32A455REL7</td></tr>
+<tr><td>BL602/BL808</td><td>BL602/BL808*</td><td>4</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 2</span></td><td class="examples">BL602, BL808, BL808D, BL602QFN32</td></tr>
+<tr><td>WinnerMicro W806</td><td>W806*</td><td>2</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 1</span></td><td class="examples">W806, W806QFN56</td></tr>
+</tbody></table></div>
+<div class="note">说明：目录型号为 10,000+ 选型目录条目，只有 curated 且状态为 ported/verified 的型号才会进入固件支持列表；selection_only 仅代表“能搜到/能选型”，不代表驱动已移植。</div>
+<h2>厂商覆盖（按目录型号数排序）</h2>
+<div class="table-wrap"><table><thead><tr><th>厂商</th><th>目录型号</th><th>curated</th><th>状态分布</th></tr></thead><tbody>
+<tr><td>STMicroelectronics</td><td>2789</td><td>9</td><td><span class="pill s-ported">ported 9</span><span class="pill s-selection_only">selection_only 2780</span></td></tr>
+<tr><td>NXP</td><td>1204</td><td>3</td><td><span class="pill s-ported">ported 3</span><span class="pill s-selection_only">selection_only 1201</span></td></tr>
+<tr><td>Silicon Labs</td><td>776</td><td>0</td><td><span class="pill s-selection_only">selection_only 776</span></td></tr>
+<tr><td>GigaDevice</td><td>754</td><td>6</td><td><span class="pill s-ported">ported 6</span><span class="pill s-selection_only">selection_only 748</span></td></tr>
+<tr><td>Infineon</td><td>534</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 532</span></td></tr>
+<tr><td>Microchip</td><td>427</td><td>6</td><td><span class="pill s-ported">ported 6</span><span class="pill s-selection_only">selection_only 421</span></td></tr>
+<tr><td>Holtek</td><td>388</td><td>0</td><td><span class="pill s-selection_only">selection_only 388</span></td></tr>
+<tr><td>Artery Technology</td><td>255</td><td>0</td><td><span class="pill s-selection_only">selection_only 255</span></td></tr>
+<tr><td>Renesas</td><td>248</td><td>3</td><td><span class="pill s-ported">ported 3</span><span class="pill s-selection_only">selection_only 245</span></td></tr>
+<tr><td>Nuvoton</td><td>199</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 197</span></td></tr>
+<tr><td>MindMotion</td><td>186</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 185</span></td></tr>
+<tr><td>STC Micro</td><td>186</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 184</span></td></tr>
+<tr><td>Geehy</td><td>178</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 177</span></td></tr>
+<tr><td>WCH</td><td>160</td><td>4</td><td><span class="pill s-ported">ported 4</span><span class="pill s-selection_only">selection_only 156</span></td></tr>
+<tr><td>Texas Instruments</td><td>156</td><td>4</td><td><span class="pill s-ported">ported 4</span><span class="pill s-selection_only">selection_only 152</span></td></tr>
+<tr><td>Hangshun Chip</td><td>152</td><td>0</td><td><span class="pill s-selection_only">selection_only 152</span></td></tr>
+<tr><td>Nations Technologies</td><td>139</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 138</span></td></tr>
+<tr><td>Fudan Microelectronics</td><td>134</td><td>0</td><td><span class="pill s-selection_only">selection_only 134</span></td></tr>
+<tr><td>Toshiba</td><td>133</td><td>0</td><td><span class="pill s-selection_only">selection_only 133</span></td></tr>
+<tr><td>Huada Semiconductor</td><td>130</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 129</span></td></tr>
+<tr><td>Cypress</td><td>129</td><td>0</td><td><span class="pill s-selection_only">selection_only 129</span></td></tr>
+<tr><td>JieLi Technology</td><td>110</td><td>0</td><td><span class="pill s-selection_only">selection_only 110</span></td></tr>
+<tr><td>ABOV</td><td>91</td><td>0</td><td><span class="pill s-selection_only">selection_only 91</span></td></tr>
+<tr><td>Chipsea</td><td>73</td><td>0</td><td><span class="pill s-selection_only">selection_only 73</span></td></tr>
+<tr><td>SinoWealth</td><td>60</td><td>0</td><td><span class="pill s-selection_only">selection_only 60</span></td></tr>
+<tr><td>Sonix</td><td>54</td><td>0</td><td><span class="pill s-selection_only">selection_only 54</span></td></tr>
+<tr><td>Shengxi Micro</td><td>52</td><td>0</td><td><span class="pill s-selection_only">selection_only 52</span></td></tr>
+<tr><td>Bluetrum</td><td>46</td><td>0</td><td><span class="pill s-selection_only">selection_only 46</span></td></tr>
+<tr><td>Puya Semiconductor</td><td>46</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 45</span></td></tr>
+<tr><td>CMSemicon</td><td>42</td><td>0</td><td><span class="pill s-selection_only">selection_only 42</span></td></tr>
+<tr><td>Telink</td><td>42</td><td>4</td><td><span class="pill s-ported">ported 4</span><span class="pill s-selection_only">selection_only 38</span></td></tr>
+<tr><td>Espressif Systems</td><td>38</td><td>7</td><td><span class="pill s-ported">ported 7</span><span class="pill s-selection_only">selection_only 31</span></td></tr>
+<tr><td>HPMicro</td><td>37</td><td>0</td><td><span class="pill s-selection_only">selection_only 37</span></td></tr>
+<tr><td>Fortior Tech</td><td>36</td><td>0</td><td><span class="pill s-selection_only">selection_only 36</span></td></tr>
+<tr><td>Nordic Semiconductor</td><td>36</td><td>4</td><td><span class="pill s-ported">ported 4</span><span class="pill s-selection_only">selection_only 32</span></td></tr>
+<tr><td>Realtek</td><td>36</td><td>0</td><td><span class="pill s-selection_only">selection_only 36</span></td></tr>
+<tr><td>Feeling Technology</td><td>35</td><td>0</td><td><span class="pill s-selection_only">selection_only 35</span></td></tr>
+<tr><td>Analog Devices</td><td>34</td><td>0</td><td><span class="pill s-selection_only">selection_only 34</span></td></tr>
+<tr><td>Actions Semiconductor</td><td>33</td><td>0</td><td><span class="pill s-selection_only">selection_only 33</span></td></tr>
+<tr><td>Ambiq</td><td>33</td><td>0</td><td><span class="pill s-selection_only">selection_only 33</span></td></tr>
+<tr><td>KungFu</td><td>32</td><td>0</td><td><span class="pill s-selection_only">selection_only 32</span></td></tr>
+<tr><td>PADAUK</td><td>30</td><td>0</td><td><span class="pill s-selection_only">selection_only 30</span></td></tr>
+<tr><td>Silan Micro</td><td>30</td><td>0</td><td><span class="pill s-selection_only">selection_only 30</span></td></tr>
+<tr><td>Synwit</td><td>30</td><td>0</td><td><span class="pill s-selection_only">selection_only 30</span></td></tr>
+<tr><td>Beken</td><td>27</td><td>0</td><td><span class="pill s-selection_only">selection_only 27</span></td></tr>
+<tr><td>PHYPlus</td><td>24</td><td>0</td><td><span class="pill s-selection_only">selection_only 24</span></td></tr>
+<tr><td>Bouffalo Lab</td><td>16</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 14</span></td></tr>
+<tr><td>WinnerMicro</td><td>13</td><td>1</td><td><span class="pill s-ported">ported 1</span><span class="pill s-selection_only">selection_only 12</span></td></tr>
+<tr><td>GreenWaves</td><td>9</td><td>0</td><td><span class="pill s-selection_only">selection_only 9</span></td></tr>
+<tr><td>ASR Microelectronics</td><td>8</td><td>7</td><td><span class="pill s-ported">ported 7</span><span class="pill s-selection_only">selection_only 1</span></td></tr>
+<tr><td>Raspberry Pi</td><td>3</td><td>2</td><td><span class="pill s-ported">ported 2</span><span class="pill s-selection_only">selection_only 1</span></td></tr>
+</tbody></table></div>
+<h2>状态定义</h2>
+<div class="table-wrap"><table><thead><tr><th>状态</th><th>数量</th><th>含义</th></tr></thead><tbody>
+<tr><td>verified</td><td>0</td><td>已用生成工程+工具链编译/测试验证（有证据记录）</td></tr>
+<tr><td>ported</td><td>73</td><td>有真实 BSP/导出模板与架构支持，等待目标板硬件验证</td></tr>
+<tr><td>selection_only</td><td>10340</td><td>仅有型号/选型目录参数，不能据此声称驱动已移植</td></tr>
+<tr><td>unsupported</td><td>0</td><td>无公开 datasheet/SDK 或明确不支持，禁止编造驱动</td></tr>
+</tbody></table></div>
+</body></html>
