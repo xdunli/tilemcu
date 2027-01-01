@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildChargingZoneTemplate builds 《基于STM32的充电区多气体热失控预警系统设计》

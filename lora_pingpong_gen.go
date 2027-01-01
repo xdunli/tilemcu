@@ -238,7 +238,7 @@ func buildLoRaPingPongProject(s loraPingPongSpec, master bool) *Project {
 		}
 	}
 
-	p.AutoLayout(main)
+	p.AutoLayoutAll()
 	return p
 }
 

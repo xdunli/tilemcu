@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildDesignFreeRTOSIrrigation 基于STM32与FreeRTOS的植物智能灌溉系统设计。

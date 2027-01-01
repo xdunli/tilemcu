@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildMecanumCarTemplate reconstructs the reference project

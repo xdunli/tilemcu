@@ -407,6 +407,25 @@ func buildBlockDefs() []*BlockDef {
 			{Key: "b", Label: "操作数 B", Kind: "text", Default: "b"},
 		},
 		CodeTemplate: "{variable} = {a} {op} {b};", MatchRules: []string{"var = a + b;", "var = a * b;"}})
+	add(&BlockDef{Type: "math.clamp", Name: "数值限幅（Clamp）", Category: CatTool, Description: "把表达式或变量的结果限制在最小值与最大值之间，超出范围时取边界值。",
+		Inputs: ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "variable", Label: "结果变量", Kind: "text", Default: "clamped"},
+			{Key: "value", Label: "输入值/表达式", Kind: "text", Default: "sensor_value"},
+			{Key: "min", Label: "最小值", Kind: "text", Default: "0"},
+			{Key: "max", Label: "最大值", Kind: "text", Default: "100"},
+		},
+		CodeTemplate: "{variable} = clamp({value}, {min}, {max});", MatchRules: []string{"if (x < min) x = min;", "fminf(fmaxf(x, min), max)"}})
+	add(&BlockDef{Type: "math.map", Name: "数值映射（Map）", Category: CatTool, Description: "把输入范围 [in_min, in_max] 内的数值线性映射到输出范围 [out_min, out_max]，可按需限幅到输出范围（如 ADC 原始值换算为百分比或温度）。",
+		Inputs: ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "variable", Label: "结果变量", Kind: "text", Default: "mapped"},
+			{Key: "value", Label: "输入值/表达式", Kind: "text", Default: "adc_value"},
+			{Key: "in_min", Label: "输入下限", Kind: "text", Default: "0"},
+			{Key: "in_max", Label: "输入上限", Kind: "text", Default: "4095"},
+			{Key: "out_min", Label: "输出下限", Kind: "text", Default: "0"},
+			{Key: "out_max", Label: "输出上限", Kind: "text", Default: "100"},
+			{Key: "clamp", Label: "限幅到输出范围", Kind: "select", Default: "是", Options: []string{"是", "否"}},
+		},
+		CodeTemplate: "{variable} = map({value}, {in_min}, {in_max}, {out_min}, {out_max});", MatchRules: []string{"(x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min"}})
 	add(&BlockDef{Type: "string.op", Name: "字符串 / 数组", Category: CatTool, Description: "对字符数组或缓冲区执行复制、拼接、清零或长度统计。",
 		Inputs: ioIn, Outputs: ioOut, Params: []ParamDef{
 			{Key: "target", Label: "目标缓冲区", Kind: "text", Default: "rx_buf"},
@@ -475,6 +494,8 @@ func buildBlockDefs() []*BlockDef {
 			{Key: "baud", Label: "串口波特率（UART 模组）", Kind: "select", Default: "115200", Options: []string{"9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"}},
 			pinParam("tx", "TX 引脚（UART 发送）", "PA9"),
 			pinParam("rx", "RX 引脚（UART 接收）", "PA10"),
+			{Key: "chip_model", Label: "模组芯片型号（可选，留空按目录）", Kind: "text", Default: "", Placeholder: "SX1262 / nRF24L01 / EC800M / 留空按目录", Help: "当目录芯片为空时由用户填写实际芯片型号，会写入生成代码注释与导出报告；目录已有芯片时留空即用目录值。"},
+			{Key: "work_freq", Label: "工作频段/频率（可选，留空按目录）", Kind: "text", Default: "", Placeholder: "433MHz / 868MHz / 2.4GHz / 留空按目录", Help: "当目录频段为空时由用户填写实际工作频段，会写入生成代码注释与导出报告（LoRa 会解析 MHz 传入 LoraConfig）；目录已有频段时留空即用目录值。"},
 		}})
 	add(&BlockDef{Type: "module.send", Name: "无线发送", Category: "无线模块", Description: "通过选中的无线模块发送文本或字节数据。",
 		Inputs: ioIn, Outputs: ioOut, ModuleOnly: "all", Params: []ParamDef{

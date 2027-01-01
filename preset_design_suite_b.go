@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildDesignWaterPurifier 基于STM32的净水机控制系统软硬件设计与实现。

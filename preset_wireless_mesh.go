@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 type meshProjectBuilder struct {
@@ -31,7 +33,7 @@ func (b *meshProjectBuilder) link(from *Block, fromPort string, to *Block, toPor
 }
 
 func (b *meshProjectBuilder) finish() *Project {
-	b.p.AutoLayout(b.main)
+	b.p.AutoLayoutAll()
 	return b.p
 }
 

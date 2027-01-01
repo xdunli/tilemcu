@@ -172,7 +172,7 @@ func buildRadioPingPongProject(s radioPingPongSpec, master bool) *Project {
 	link(txIncTimeout, "out", logPingTimeout, "in")
 	link(ifMasterTimeout, "false", slaveQuiet, "in")
 
-	p.AutoLayout(main)
+	p.AutoLayoutAll()
 	return p
 }
 

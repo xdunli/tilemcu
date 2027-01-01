@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import "fmt"
@@ -143,7 +145,7 @@ func (d *designSuiteBuilder) startLoop() *designSuiteFlow {
 }
 
 func (d *designSuiteBuilder) finish() *Project {
-	d.p.AutoLayout(d.r)
+	d.p.AutoLayoutAll()
 	d.p.NormalizeVariables()
 	return d.p
 }
@@ -273,4 +275,3 @@ func (s *designSuiteFlow) relayHyst(pin, input, on, off, activeHigh, minMs strin
 		"active_high": activeHigh, "min_interval_ms": minMs,
 	})
 }
-

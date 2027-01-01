@@ -165,22 +165,25 @@ func TestSub1GFrequencyAndFrameVectors(t *testing.T) {
 // TestSub1GWiredModuleDriverDispatch verifies profile/category dispatch and
 // that non-target UART modules keep their original generic AT driver.
 func TestSub1GWiredModuleDriverDispatch(t *testing.T) {
+	// RS-485 and RTK-GNSS are UART devices (4-arg / 1-arg Init); the SPI register
+	// drivers are SPI. Modeling the UART drivers with Interface="UART" is required
+	// now that writeSub1GWiredModuleDriver gates those two branches on !spi.
 	cases := []struct {
-		profile, category, chip, want string
+		profile, category, chip, iface, want string
 	}{
-		{"cc1101", "sub1g_fsk", "CC1101", "CC1101 Sub-1GHz FSK/OOK SPI register driver"},
-		{"si446x", "sub1g_fsk", "Si4463", "Si446x command API"},
-		{"rfm69", "sub1g_fsk", "RFM69W", "SX1231 / RFM69 / SX1212 FSK SPI register driver"},
-		{"mcp2515", "can", "MCP2515", "MCP2515 Stand-Alone CAN SPI driver"},
-		{"w5x00", "ethernet", "W5500", "WIZnet W5500 SPI Ethernet driver"},
-		{"rs485", "rs485", "MAX485", "half-duplex RS-485/isolated transceiver GPIO direction driver"},
-		{"ubx_gnss", "gnss_rtk", "NEO-F9P", "UBX"},
-		{"unicore_gnss", "gnss_rtk", "UM980", "Unicore $CFG"},
+		{"cc1101", "sub1g_fsk", "CC1101", "SPI", "CC1101 Sub-1GHz FSK/OOK SPI register driver"},
+		{"si446x", "sub1g_fsk", "Si4463", "SPI", "Si446x command API"},
+		{"rfm69", "sub1g_fsk", "RFM69W", "SPI", "SX1231 / RFM69 / SX1212 FSK SPI register driver"},
+		{"mcp2515", "can", "MCP2515", "SPI", "MCP2515 Stand-Alone CAN SPI driver"},
+		{"w5x00", "ethernet", "W5500", "SPI", "WIZnet W5500 SPI Ethernet driver"},
+		{"rs485", "rs485", "MAX485", "UART", "half-duplex RS-485/isolated transceiver GPIO direction driver"},
+		{"ubx_gnss", "gnss_rtk", "NEO-F9P", "UART", "UBX"},
+		{"unicore_gnss", "gnss_rtk", "UM980", "UART", "Unicore $CFG"},
 	}
 	for _, c := range cases {
-		h := renderSub1GHeader(sub1GWiredSpec("D_"+c.profile, c.profile, c.category, c.chip, "SPI"))
+		h := renderSub1GHeader(sub1GWiredSpec("D_"+c.profile, c.profile, c.category, c.chip, c.iface))
 		if !strings.Contains(h, c.want) {
-			t.Errorf("dispatch(%s/%s/%s) missing %q", c.profile, c.category, c.chip, c.want)
+			t.Errorf("dispatch(%s/%s/%s/%s) missing %q", c.profile, c.category, c.chip, c.iface, c.want)
 		}
 	}
 	generic := renderSub1GHeader(sub1GWiredSpec("ESP-01", "esp8266", "wifi", "ESP8266", "UART"))

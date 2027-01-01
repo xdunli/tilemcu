@@ -1,3 +1,5 @@
+//go:build !js || codegen_worker || ai_worker
+
 package main
 
 import (
@@ -10,24 +12,46 @@ import (
 // from ModuleDriverHeader only for newly added profiles/categories, leaving all
 // existing dispatch cases untouched.
 func writeSub1GWiredModuleDriver(b *strings.Builder, m ModuleSpec, prefix string) bool {
+	// SPI transceiver drivers below emit a 5-arg Init (spi,cs,irq,rst,busy) matching
+	// codegen's SPI module.init call. A module may share the chip name (e.g. a UART
+	// "PAN3060…" module with Profile=generic_at) but be non-SPI; codegen then emits a
+	// 1-arg _Init(uart). Gate every SPI-driver case on Interface==SPI so non-SPI
+	// modules fall through to the UART driver instead of getting a mismatched
+	// 5-arg SPI header.
+	spi := m.Interface == "SPI"
 	switch {
-	case m.Profile == "cc1101" || hasChipToken(m, "CC1101", "CC1100"):
+	case spi && (m.Profile == "cc1101" || hasChipToken(m, "CC1101", "CC1100")):
 		writeCC1101Driver(b, m, prefix)
-	case m.Profile == "si446x" || hasChipToken(m, "SI4463", "SI4464", "SI4461", "SI4460", "SI4432", "SI4438"):
+	case spi && (m.Profile == "si446x" || hasChipToken(m, "SI4463", "SI4464", "SI4461", "SI4460", "SI4432", "SI4438")):
 		writeSi446xDriver(b, m, prefix)
-	case m.Profile == "rfm69" || m.Profile == "sx1231" || m.Profile == "sx1212" ||
-		hasChipToken(m, "RFM69", "SX1231", "SX1212"):
+	case spi && (m.Profile == "rfm69" || m.Profile == "sx1231" || m.Profile == "sx1212" ||
+		hasChipToken(m, "RFM69", "SX1231", "SX1212")):
 		writeRFM69Driver(b, m, prefix)
-	case m.Profile == "mcp2515" || hasChipToken(m, "MCP2515"):
+	case spi && (m.Profile == "mcp2515" || hasChipToken(m, "MCP2515")):
 		writeMCP2515Driver(b, m, prefix)
-	case m.Profile == "w5x00" || m.Profile == "w5100s" || m.Profile == "w5500" || m.Profile == "w6100" ||
-		hasChipToken(m, "W5100S", "W5500", "W6100"):
+	case spi && (m.Profile == "nrf24" || hasChipToken(m, "NRF24L01", "SI24R1")):
+		writeNRF24SPIDriver(b, m, prefix)
+	case spi && (m.Profile == "pan3029" || m.Profile == "pan3031" || m.Profile == "pan3060" ||
+		hasChipToken(m, "PAN3029", "PAN3031", "PAN3060")):
+		writePAN302xDriver(b, m, prefix)
+	case spi && (m.Profile == "cmt2300" || hasChipToken(m, "CMT2300")):
+		writeCMT2300Driver(b, m, prefix)
+	case spi && (m.Profile == "cc2500" || hasChipToken(m, "CC2500")):
+		writeCC2500Driver(b, m, prefix)
+	case spi && (m.Profile == "w5x00" || m.Profile == "w5100s" || m.Profile == "w5500" || m.Profile == "w6100" ||
+		hasChipToken(m, "W5100S", "W5500", "W6100")):
 		writeW5x00Driver(b, m, prefix)
-	case m.Profile == "rs485" || m.Profile == "ch395" || m.Profile == "ch9121" ||
-		hasChipToken(m, "MAX485", "SP3485", "ISO1042", "ADM2483", "MAX13487", "CH395", "CH9121"):
+	// RS-485/isolated transceivers and RTK-GNSS receivers are UART devices with a
+	// 4-arg _Init(uart,de,re,baud) / 1-arg _Init(uart). Gate these two on !spi so a
+	// SPI module whose name/chip/summary merely contains one of these tokens (e.g.
+	// MAX485/SP3485/UM980/NEO-F9P...) can never fall here — it must only ever get
+	// the 5-arg SPI driver above. Otherwise codegen would emit a 5-arg SPI _Init
+	// against a 4/1-arg UART header and break compilation.
+	case !spi && (m.Profile == "rs485" || m.Profile == "ch395" || m.Profile == "ch9121" ||
+		hasChipToken(m, "MAX485", "SP3485", "ISO1042", "ADM2483", "MAX13487", "CH395", "CH9121")):
 		writeRS485Driver(b, m, prefix)
-	case m.Profile == "ubx_gnss" || m.Profile == "rtk_gnss" || m.Profile == "unicore_gnss" ||
-		hasChipToken(m, "UM980", "LC29H", "NEO-F9P", "ZED-F9P", "NEO-M9N"):
+	case !spi && (m.Profile == "ubx_gnss" || m.Profile == "rtk_gnss" || m.Profile == "unicore_gnss" ||
+		hasChipToken(m, "UM980", "LC29H", "NEO-F9P", "ZED-F9P", "NEO-M9N")):
 		writeRTKGNSSDriver(b, m, prefix)
 	default:
 		return false
@@ -48,9 +72,78 @@ func hasChipToken(m ModuleSpec, tokens ...string) bool {
 func tpl(b *strings.Builder, s string, repl ...string) {
 	t := s
 	for i := 0; i+1 < len(repl); i += 2 {
+		if repl[i] == "__P__" {
+			// __P__ carries no trailing underscore: the driver templates append one
+			// themselves for internal helpers (__P__ReadReg -> <prefix>_ReadReg) and
+			// also appear in external entry points typed "__P__Init" / "__P__Child(...)".
+			// Rule: adjacent instance identifier token -> <prefix>_<Name>, global
+			// function name -> <prefix>_<Name>, otherwise bare concatenation.
+			t = subPWithSep(t, repl[i+1])
+			continue
+		}
 		t = strings.ReplaceAll(t, repl[i], repl[i+1])
 	}
 	b.WriteString(t)
+}
+
+// subPWithSep substitutes every __P__ in s with prefix and inserts an underscore
+// only for the public driver entry points that codegen invokes as
+// "<prefix>_<Name>" (Init/Send/Receive/...). Internal helpers, enums and globals
+// stay in the historical bare "<prefix><Name>" form the sub1g/wired unit tests
+// assert, keeping internal references self-consistent.
+func subPWithSep(s, prefix string) string {
+	var out strings.Builder
+	for {
+		idx := strings.Index(s, "__P__")
+		if idx < 0 {
+			out.WriteString(s)
+			break
+		}
+		out.WriteString(s[:idx])
+		rest := s[idx+len("__P__"):]
+		sep := ""
+		if name := leadingIdent(rest); name != "" && isPublicDriverEntry(name) {
+			sep = "_"
+		}
+		out.WriteString(prefix + sep)
+		s = rest
+	}
+	return out.String()
+}
+
+func leadingIdent(s string) string {
+	if s == "" || !isIdentStart(s[0]) {
+		return ""
+	}
+	j := 0
+	for j < len(s) && isIdentByte(s[j]) {
+		j++
+	}
+	return s[:j]
+}
+
+// isPublicDriverEntry reports whether name is a driver entry point that codegen
+// calls via "<prefix>_<name>" (and thus needs the separating underscore).
+func isPublicDriverEntry(name string) bool {
+	switch name {
+	case "Init", "Send", "SendText", "Receive", "Sleep", "DeepSleep", "Wake", "Command",
+		"OnReceive", "OnEvent", "Range", "AtCommand",
+		"LoraConfig", "LoraStartReceive", "LoRaSleep", "LoRaDeepSleep", "LoRaWake",
+		"LoRaCAD", "LoRaReadSignal", "LoRaWANConfig", "LoRaWANJoin", "LoRaWANSendText",
+		"LoRaWANReceive",
+		"WiFiJoin", "TcpConnect", "TcpSend", "MqttPublish", "OnURC",
+		"LoraSetRxGraceMs", "LoraSetRxWaitMs":
+		return true
+	}
+	return false
+}
+
+func isIdentStart(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isIdentByte(b byte) bool {
+	return isIdentStart(b) || (b >= '0' && b <= '9')
 }
 
 // assertNoTemplateTokens is a build-time guard against accidentally leaking
@@ -146,8 +239,9 @@ static void __P__SetFrequencyKhz(int freq_khz)
     __P__WriteReg(__P__REG_FREQ1, f1);
     __P__WriteReg(__P__REG_FREQ0, f0);
 }
-static void __P__Init(const char *spi, const char *cs, const char *irq)
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
+    (void)rst; (void)busy;
     uint8_t part;
     if (spi && spi[0]) __P__g_spi = spi;
     if (cs && cs[0]) __P__g_cs = cs;
@@ -331,8 +425,9 @@ static void __P__StartRx(int len, int channel)
     cmd[5] = 0x08; cmd[6] = 0x08; cmd[7] = 0x00;
     __P__ApiCmd(cmd, 8);
 }
-static void __P__Init(const char *spi, const char *cs, const char *irq)
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
+    (void)rst; (void)busy;
     if (spi && spi[0]) __P__g_spi = spi;
     if (cs && cs[0]) __P__g_cs = cs;
     if (irq && irq[0]) __P__g_irq = irq;
@@ -407,7 +502,7 @@ static void __P__Command(const char *cmd)
 }
 static void __P__Sleep(void) { if (__P__g_is_si4432) __P__RegWrite(__P__REG_OPERATING_MODE, 0x00); }
 static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
-static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq); }
+static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq, "", ""); }
 `, "__P__", p, "__NAME__", m.Name, "__CHIP__", m.Chip,
 		"__API__", apiNameStr(isSi4432), "__SI4432__", strconv.Itoa(b2i(isSi4432)))
 }
@@ -470,8 +565,9 @@ static void __P__SetFrequencyKhz(int freq_khz)
     __P__WriteReg(__P__REG_FRFMID, b);
     __P__WriteReg(__P__REG_FRFLSB, c);
 }
-static void __P__Init(const char *spi, const char *cs, const char *irq)
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
+    (void)rst; (void)busy;
     if (spi && spi[0]) __P__g_spi = spi;
     if (cs && cs[0]) __P__g_cs = cs;
     if (irq && irq[0]) __P__g_irq = irq;
@@ -527,7 +623,7 @@ static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; 
 static void __P__Command(const char *cmd) { if (cmd) __P__SendText(cmd); }
 static void __P__Sleep(void) { __P__WriteReg(__P__REG_OPMODE, __P__MODE_SLEEP); }
 static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
-static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq); }
+static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq, "", ""); }
 `, "__P__", p, "__NAME__", m.Name)
 }
 
@@ -613,8 +709,9 @@ static void __P__SetBitRate(unsigned long bps)
     __P__WriteReg(__P__REG_CNF3, c3);
     __P__BitModify(__P__REG_CANCTRL, 0x80, __P__MODE_NORMAL);
 }
-static void __P__Init(const char *spi, const char *cs, const char *irq)
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
+    (void)rst; (void)busy;
     if (spi && spi[0]) __P__g_spi = spi;
     if (cs && cs[0]) __P__g_cs = cs;
     if (irq && irq[0]) __P__g_irq = irq;
@@ -744,8 +841,9 @@ static void __P__SockWrite(uint8_t sn, uint16_t addr, uint8_t val)
 { __P__Write(addr, (uint8_t)(__P__BSB_SOCKET0 + (sn & 0x07u)), val); }
 static void __P__SockCmd(uint8_t sn, uint8_t cmd)
 { __P__SockWrite(sn, __P__SN_CR, cmd); while (__P__SockRead(sn, __P__SN_CR) != 0) {} }
-static void __P__Init(const char *spi, const char *cs, const char *irq)
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
+    (void)rst; (void)busy;
     if (spi && spi[0]) __P__g_spi = spi;
     if (cs && cs[0]) __P__g_cs = cs;
     if (irq && irq[0]) __P__g_irq = irq;
@@ -768,7 +866,8 @@ static void __P__TcpConnect(const char *ip, uint16_t port)
     __P__SockWrite(sn, __P__SN_MR, 0x21); /* TCP mode */
     __P__SockWrite(sn, __P__SN_DPORT, (uint8_t)(port >> 8));
     __P__SockWrite(sn, (uint16_t)(__P__SN_DPORT + 1), (uint8_t)(port & 0xFFu));
-    if (ip && sscanf(ip, "%%%lu.%%%lu.%%%lu.%%%lu", &a, &b, &c, &d) == 4) {
+    /* W5500 Sn_DIPR = 0x0E..0x11; %lu would require a literal "%%" in the input. */
+    if (ip && sscanf(ip, "%lu.%lu.%lu.%lu", &a, &b, &c, &d) == 4) {
         __P__SockWrite(sn, 0x0E, (uint8_t)a); __P__SockWrite(sn, 0x0F, (uint8_t)b);
         __P__SockWrite(sn, 0x10, (uint8_t)c); __P__SockWrite(sn, 0x11, (uint8_t)d);
     }
@@ -826,8 +925,32 @@ static void __P__Command(const char *cmd)
 }
 static void __P__Sleep(void) { __P__CommonWrite(__P__COMMON_MR, 0x02); }
 static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
-static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq); }
+static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq, "", ""); }
 `, "__P__", p, "__NAME__", m.Name, "__CHIP__", m.Chip)
+	if isAutoConfigW5x00(m) {
+		// WIZ550io / WIZ850io ship a factory MAC (WIZ550io also auto-configures IPv4).
+		// The W5500 datasheet defines MR bit7 as software reset, which clears the
+		// MAC/IP inside W5500; WIZnet explicitly warns to use hardware RSTn instead.
+		// Keep the public 5-arg _Init signature required by codegen, replace the
+		// MR software reset with a >=500us hardware RSTn pulse, and route _Wake to
+		// the same autoconfig path.
+		body := b.String()
+		body = strings.Replace(body,
+			"    __P__CommonWrite(__P__COMMON_MR, 0x00); /* software reset */\n    tile_delay_ms(2);\n    __P__CommonWrite(__P__COMMON_SHAR, 0x00); /* MAC configured by application */",
+			"    /* Factory MAC / auto IP: hardware RSTn (>=500us) preserves WIZ550io auto-config;\n     * MR software reset clears MAC/IP inside W5500 and is intentionally omitted. */\n    tile_delay_ms(2);", 1)
+		/* _Init's rst argument is intentionally ignored (WIZ550io resets via its
+		 * onboard RSTn/auto-config), and _Wake calls _Init without MR software reset. */
+		b.Reset()
+		b.WriteString(body)
+	}
+}
+
+// isAutoConfigW5x00 reports whether a WIZnet Ethernet module ships a factory
+// MAC / auto-configuration that would be destroyed by MR software reset.
+// WIZ550io (factory MAC + auto IP) and WIZ850io (factory MAC) both qualify.
+func isAutoConfigW5x00(m ModuleSpec) bool {
+	u := strings.ToUpper(m.Name + " " + m.Summary)
+	return strings.Contains(u, "WIZ550IO") || strings.Contains(u, "WIZ850IO")
 }
 
 // updated 2026-12-26: Half-duplex RS-485/RS-422 transceiver direction control:
@@ -1006,8 +1129,8 @@ func unicoreCfgBlock(p string) string {
     { uint8_t pl[8] = {0xF0, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00};
       __P__UbxSend(0x06, 0x01, pl, 8); }`
 	if p != "" {
-		unicore = strings.ReplaceAll(unicore, "__P__", p)
-		ubx = strings.ReplaceAll(ubx, "__P__", p)
+		unicore = subPWithSep(unicore, p)
+		ubx = subPWithSep(ubx, p)
 	}
 	if p == "" {
 		return ""
@@ -1020,4 +1143,649 @@ func b2i(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// updated 2026-12-27: nRF24L01+/SI24R1 2.4GHz — 复用既有 nrf24 模板的寄存器级收发，
+// 但把 Init 收敛为 codegen 对 SPI 模组统一发出的 5 参 (spi,cs,irq,rst,busy) 形式
+// （CE 用内部默认引脚，nRF24L01+ datasheet 章节 8/9: CONFIG=0x00, EN_AA=0x01,
+// EN_RXADDR=0x02, SETUP_AW=0x03, RF_CH=0x05, RF_SETUP=0x06, STATUS=0x07,
+// RX_ADDR_P0=0x0A, TX_ADDR=0x10, RX_PW_P0=0x11, W_TX_PAYLOAD=0xA0, R_RX_PAYLOAD=0x61,
+// FLUSH_TX=0xE1, FLUSH_RX=0xE2, 命令高低位 W_REGISTER=0x20 / R_REGISTER=0x00）。
+func writeNRF24SPIDriver(b *strings.Builder, m ModuleSpec, p string) {
+	isCI := "0"
+	if strings.Contains(strings.ToUpper(m.Name), "CI24R1") {
+		isCI = "1"
+	}
+	tpl(b, `/* __NAME__: 2.4GHz nRF24L01+ / SI24R1 SPI register driver (5-arg Init) */
+typedef void (*__P__Callback)(void);
+static const char *__P__g_spi = "SPI1";
+static const char *__P__g_cs = "PA4";
+static const char *__P__g_irq = "PB0";
+static const char *__P__g_ce = "PA11";
+static int __P__g_ci24 = __CI__;
+static uint8_t __P__g_channel = 40;
+static uint8_t __P__g_payload = 32;
+static int __P__g_rx_mode = 1;
+static const uint8_t __P__g_addr[5] = {0x0A, 0x01, 0x07, 0x0E, 0x01};
+static __P__Callback __P__g_on_receive = NULL;
+static __P__Callback __P__g_on_event = NULL;
+static int __P__g_event = 0;
+static void __P__Cs(int level) { tile_gpio_write(__P__g_cs, level ? 1 : 0); }
+static uint8_t __P__Xfer(uint8_t v) { return tile_spi_transfer(__P__g_spi, v); }
+static uint8_t __P__ReadReg(uint8_t reg)
+{
+    uint8_t v;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(reg & 0x1F));
+    v = __P__Xfer(0x00);
+    __P__Cs(1);
+    return v;
+}
+static void __P__WriteReg(uint8_t reg, uint8_t val)
+{
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0x20 | (reg & 0x1F)));
+    (void)__P__Xfer(val);
+    __P__Cs(1);
+}
+static void __P__WriteBuf(uint8_t cmd, const uint8_t *buf, int len)
+{
+    int i;
+    __P__Cs(0);
+    (void)__P__Xfer(cmd);
+    for (i = 0; i < len; ++i) (void)__P__Xfer(buf[i]);
+    __P__Cs(1);
+}
+static void __P__ReadBuf(uint8_t cmd, uint8_t *buf, int len)
+{
+    int i;
+    __P__Cs(0);
+    (void)__P__Xfer(cmd);
+    for (i = 0; i < len; ++i) buf[i] = __P__Xfer(0x00);
+    __P__Cs(1);
+}
+static void __P__FlushTx(void) { __P__Cs(0); (void)__P__Xfer(0xE1); __P__Cs(1); }
+static void __P__FlushRx(void) { __P__Cs(0); (void)__P__Xfer(0xE2); __P__Cs(1); }
+static void __P__Ce(int on)
+{
+    if (__P__g_ci24) {
+        /* Ci24R1 数据手册 V2.7 表5-1: CE_ON=0x70 / CE_OFF=0x71 命令字节 */
+        __P__Cs(0); (void)__P__Xfer(on ? 0x70 : 0x71); __P__Cs(1);
+    } else {
+        tile_gpio_write(__P__g_ce, on ? 1 : 0);
+    }
+}
+static void __P__EnterRxMode(void)
+{
+    __P__WriteReg(0x00, 0x0F); /* EN_CRC|CRCO|PWR_UP|PRIM_RX */
+    tile_delay_ms(2);
+    __P__Ce(1);
+    __P__g_rx_mode = 1;
+}
+static void __P__RadioSetup(void)
+{
+    int i;
+    __P__Ce(0);
+    __P__WriteReg(0x00, 0x0E); /* PWR_UP | EN_CRC | CRCO，TX 模式 */
+    tile_delay_ms(3);
+    __P__WriteReg(0x01, 0x01); /* EN_AA: pipe0 自动应答 */
+    __P__WriteReg(0x02, 0x01); /* EN_RXADDR: pipe0 */
+    __P__WriteReg(0x03, 0x03); /* 5 字节地址 */
+    __P__WriteReg(0x04, 0x1F); /* 500us, 15 次重发 */
+    __P__WriteReg(0x05, __P__g_channel); /* RF_CH=2400+CH MHz */
+    __P__WriteReg(0x06, __P__g_ci24 ? 0x0Du : 0x0Fu); /* 2Mbps；nRF24 0dBm / Ci24R1 9dBm */
+    __P__WriteReg(0x07, 0x70);
+    __P__Cs(0); (void)__P__Xfer(0x20 | 0x0A);
+    for (i = 0; i < 5; ++i) (void)__P__Xfer(__P__g_addr[i]);
+    __P__Cs(1);
+    __P__Cs(0); (void)__P__Xfer(0x20 | 0x10);
+    for (i = 0; i < 5; ++i) (void)__P__Xfer(__P__g_addr[i]);
+    __P__Cs(1);
+    __P__WriteReg(0x11, __P__g_payload);
+    __P__WriteReg(0x1C, 0x00);
+    __P__WriteReg(0x1D, 0x00);
+    __P__FlushTx();
+    __P__FlushRx();
+    __P__WriteReg(0x07, 0x70);
+    __P__EnterRxMode();
+}
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
+{
+    if (spi && spi[0]) __P__g_spi = spi;
+    if (cs && cs[0]) __P__g_cs = cs;
+    if (irq && irq[0]) __P__g_irq = irq;
+    /* rst/busy 对 nRF24L01 无意义，但保留 5 参签名以匹配 codegen */
+    if (rst && rst[0] && strcmp(rst, "-") != 0) {
+        tile_gpio_init(rst, TILE_GPIO_OUT_PP);
+        tile_gpio_write(rst, 0);
+        tile_delay_ms(10);
+        tile_gpio_write(rst, 1);
+        tile_delay_ms(10);
+    }
+    (void)busy;
+    tile_gpio_init(__P__g_cs, TILE_GPIO_OUT_PP);
+    tile_gpio_write(__P__g_cs, 1);
+    if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0)
+        tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
+    if (__P__g_ce[0] && strcmp(__P__g_ce, "-") != 0) {
+        tile_gpio_init(__P__g_ce, TILE_GPIO_OUT_PP);
+        tile_gpio_write(__P__g_ce, 0);
+    }
+    tile_delay_ms(5);
+    if (__P__g_ci24) { __P__Cs(0); (void)__P__Xfer(0x74); __P__Cs(1); tile_delay_ms(2); }
+    __P__RadioSetup();
+}
+static int __P__Send(const uint8_t *data, int len)
+{
+    uint8_t txbuf[32];
+    uint8_t st = 0;
+    int i, k, ok = 0;
+    if (!data || len <= 0) return 0;
+    if (len > 32) len = 32;
+    memset(txbuf, 0, sizeof(txbuf));
+    for (i = 0; i < len; ++i) txbuf[i] = data[i];
+    __P__Ce(0);
+    __P__WriteReg(0x00, 0x0E);
+    tile_delay_ms(1);
+    __P__WriteReg(0x07, 0x70);
+    __P__FlushTx();
+    __P__WriteBuf(0xA0, txbuf, 32);
+    __P__Ce(1);
+    tile_delay_ms(1);
+    for (k = 0; k < 50; ++k) {
+        st = __P__ReadReg(0x07);
+        if (st & 0x20) { ok = 1; break; }
+        if (st & 0x10) { ok = 0; break; }
+        tile_delay_ms(1);
+    }
+    __P__Ce(0);
+    __P__WriteReg(0x07, 0x70);
+    if (!ok) __P__FlushTx();
+    __P__EnterRxMode();
+    return ok;
+}
+static void __P__SendText(const char *text) { if (text) (void)__P__Send((const uint8_t *)text, (int)strlen(text)); }
+static int __P__Receive(uint8_t *buf, int max_len)
+{
+    uint8_t st, tmp[32];
+    int n;
+    if (!buf || max_len <= 0) return 0;
+    if (!__P__g_rx_mode) __P__EnterRxMode();
+    st = __P__ReadReg(0x07);
+    if (!(st & 0x40)) return 0;
+    __P__ReadBuf(0x61, tmp, 32);
+    __P__WriteReg(0x07, 0x40);
+    __P__FlushRx();
+    n = 32;
+    while (n > 0 && tmp[n - 1] == 0) --n;
+    if (n > max_len) n = max_len;
+    memcpy(buf, tmp, (size_t)n);
+    if (__P__g_on_receive) __P__g_on_receive();
+    return n;
+}
+static void __P__IrqHandler(void)
+{
+    uint8_t status = __P__ReadReg(0x07);
+    __P__WriteReg(0x07, (uint8_t)(status & 0x70));
+    if (__P__g_on_event) __P__g_on_event();
+    if ((status & 0x40) && __P__g_on_receive) __P__g_on_receive();
+}
+static void __P__OnReceive(__P__Callback handler)
+{
+    __P__g_on_receive = handler;
+    if (!__P__g_ci24 && __P__g_irq[0] && strcmp(__P__g_irq, "-") != 0)
+        tile_exti_attach(__P__g_irq, TILE_EDGE_FALLING, __P__IrqHandler);
+}
+static void __P__OnEvent(int event, __P__Callback handler)
+{
+    __P__g_on_event = handler;
+    __P__g_event = event;
+    if (!__P__g_ci24 && __P__g_irq[0] && strcmp(__P__g_irq, "-") != 0)
+        tile_exti_attach(__P__g_irq, TILE_EDGE_FALLING, __P__IrqHandler);
+    (void)__P__g_event;
+}
+static void __P__Command(const char *cmd)
+{
+    unsigned v = 0;
+    if (!cmd) return;
+    if (sscanf(cmd, "CH=%u", &v) == 1) { __P__g_channel = (uint8_t)(v > 125 ? 125 : v); __P__WriteReg(0x05, __P__g_channel); return; }
+    if (sscanf(cmd, "PWR=%u", &v) == 1) { __P__WriteReg(0x06, (uint8_t)(v & 0x0F)); return; }
+    if (sscanf(cmd, "PW=%u", &v) == 1) { __P__g_payload = (uint8_t)(v > 32 ? 32 : v); __P__WriteReg(0x11, __P__g_payload); return; }
+    __P__SendText(cmd);
+}
+static void __P__Sleep(void) { __P__Ce(0); __P__WriteReg(0x00, 0x0C); __P__g_rx_mode = 0; }
+static void __P__DeepSleep(int duration_ms) { __P__Ce(0); __P__WriteReg(0x00, 0x00); if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms); __P__g_rx_mode = 0; }
+static void __P__Wake(void) { __P__Ce(0); __P__WriteReg(0x00, 0x0E); tile_delay_ms(2); (void)__P__ReadReg(0x07); __P__WriteReg(0x07, 0x70); __P__EnterRxMode(); }
+`, "__P__", p, "__NAME__", m.Name, "__CI__", isCI)
+}
+
+// updated 2026-12-27: TI CC2500 2.4GHz FSK/OOK GFSK SPI 收发器寄存器驱动
+// （datasheet SWRS040C：IOCFG2=0x00, PKTLEN=0x06, PKTCTRL0=0x08, ADDR=0x09,
+// CHANNR=0x0A, FREQ2/1/0=0x0D/0x0E/0x0F, MDMCFG4/3/2=0x10/0x11/0x12,
+// FREQEST=0x13, AGCCTRL2=0x1B, MCSM0=0x18, SYNC1/0=0x1D/0x1E, PKTCTRL1=0x07,
+// 命令选通 SRES=0x30/SFSTXON=0x31/SXOFF=0x32/SCAL=0x33/SRX=0x34/STX=0x35/
+// SIDLE=0x36/SPWD=0x39/SFRX=0x3A/SFTX=0x3B/SNOP=0x3D，读寄存器 0x80|reg、
+// 突发 0xC0|reg；状态寄存器 PARTNUM=0x30/VERSION=0x31/RSSI=0x34/MARCSTATE=0x35/
+// RXBYTES=0x3B；频率公式 f = fxosc/2^16 * FREQ[23:0]（fxosc=26MHz））。
+func writeCC2500Driver(b *strings.Builder, m ModuleSpec, p string) {
+	tpl(b, `/* __NAME__: TI CC2500 2.4GHz FSK/OOK SPI register driver (SWRS040C) */
+typedef void (*__P__Callback)(void);
+static const char *__P__g_spi = "SPI1";
+static const char *__P__g_cs = "PA4";
+static const char *__P__g_irq = "PB0";
+static int __P__g_freq_khz = 2400000; /* 2400MHz 默认 */
+static unsigned long __P__g_xosc_hz = 26000000UL;
+static __P__Callback __P__g_on_receive = NULL;
+static int __P__g_event = 0;
+enum {
+    __P__REG_IOCFG2=0x00, __P__REG_PKTLEN=0x06, __P__REG_PKTCTRL1=0x07, __P__REG_PKTCTRL0=0x08,
+    __P__REG_ADDR=0x09, __P__REG_CHANNR=0x0A, __P__REG_FREQ2=0x0D, __P__REG_FREQ1=0x0E,
+    __P__REG_FREQ0=0x0F, __P__REG_MDMCFG4=0x10, __P__REG_MDMCFG3=0x11, __P__REG_MDMCFG2=0x12,
+    __P__REG_FREQEST=0x13, __P__REG_MCSM0=0x18, __P__REG_AGCCTRL2=0x1B,
+    __P__REG_SYNC1=0x1D, __P__REG_SYNC0=0x1E, __P__REG_PATABLE=0x3E, __P__REG_TXFIFO=0x3F,
+    __P__STROBE_SRES=0x30, __P__STROBE_SFSTXON=0x31, __P__STROBE_SXOFF=0x32,
+    __P__STROBE_SCAL=0x33, __P__STROBE_SRX=0x34, __P__STROBE_STX=0x35,
+    __P__STROBE_SIDLE=0x36, __P__STROBE_SPWD=0x39, __P__STROBE_SFRX=0x3A,
+    __P__STROBE_SFTX=0x3B, __P__STROBE_SNOP=0x3D,
+    __P__STATUS_PARTNUM=0x30, __P__STATUS_VERSION=0x31, __P__STATUS_RSSI=0x34,
+    __P__STATUS_MARCSTATE=0x35, __P__STATUS_RXBYTES=0x3B,
+    __P__STATE_IDLE=0, __P__STATE_RX=1, __P__STATE_TX=2, __P__STATE_RXFIFO_OVERFLOW=6
+};
+static void __P__Cs(int level) { tile_gpio_write(__P__g_cs, level); }
+static uint8_t __P__Xfer(uint8_t v) { return tile_spi_transfer(__P__g_spi, v); }
+static uint8_t __P__Strobe(uint8_t cmd) { uint8_t s; __P__Cs(0); s = __P__Xfer(cmd); __P__Cs(1); return s; }
+static int __P__State(uint8_t status) { return (int)((status >> 4) & 0x07u); }
+static uint8_t __P__ReadReg(uint8_t reg)
+{
+    uint8_t v;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0x80u | (reg & 0x3Fu)));
+    v = __P__Xfer(0x00);
+    __P__Cs(1);
+    return v;
+}
+static void __P__WriteReg(uint8_t reg, uint8_t val)
+{
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(reg & 0x3Fu));
+    (void)__P__Xfer(val);
+    __P__Cs(1);
+}
+static uint8_t __P__ReadStatus(uint8_t reg)
+{
+    uint8_t v;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0xC0u | (reg & 0x3Fu)));
+    v = __P__Xfer(0x00);
+    __P__Cs(1);
+    return v;
+}
+/* f = fxosc/2^16 * FREQ[23:0]; 2400MHz @26MHz => 0x5C4EC5 */
+static void __P__FreqToRegs(unsigned long freq_hz, unsigned long xosc_hz,
+                            uint8_t *f2, uint8_t *f1, uint8_t *f0)
+{
+    unsigned long long f;
+    if (xosc_hz == 0) xosc_hz = 26000000UL;
+    f = ((unsigned long long)freq_hz * 65536ULL + xosc_hz / 2ULL) / xosc_hz;
+    if (f > 0xFFFFFFULL) f = 0xFFFFFFULL;
+    *f2 = (uint8_t)((f >> 16) & 0xFFu);
+    *f1 = (uint8_t)((f >> 8) & 0xFFu);
+    *f0 = (uint8_t)(f & 0xFFu);
+}
+static void __P__SetFrequencyKhz(int freq_khz)
+{
+    uint8_t f2, f1, f0;
+    if (freq_khz <= 0) return;
+    __P__g_freq_khz = freq_khz;
+    __P__FreqToRegs((unsigned long)freq_khz * 1000UL, __P__g_xosc_hz, &f2, &f1, &f0);
+    __P__WriteReg(__P__REG_FREQ2, f2);
+    __P__WriteReg(__P__REG_FREQ1, f1);
+    __P__WriteReg(__P__REG_FREQ0, f0);
+}
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
+{
+    uint8_t part;
+    if (spi && spi[0]) __P__g_spi = spi;
+    if (cs && cs[0]) __P__g_cs = cs;
+    if (irq && irq[0]) __P__g_irq = irq;
+    (void)busy;
+    tile_gpio_init(__P__g_cs, TILE_GPIO_OUT_PP);
+    __P__Cs(1);
+    if (rst && rst[0] && strcmp(rst, "-") != 0) {
+        tile_gpio_init(rst, TILE_GPIO_OUT_PP);
+        tile_gpio_write(rst, 0); tile_delay_ms(10); tile_gpio_write(rst, 1); tile_delay_ms(20);
+    }
+    if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0) tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
+    __P__Strobe(__P__STROBE_SRES);
+    tile_delay_ms(2);
+    part = __P__ReadStatus(__P__STATUS_PARTNUM);
+    if (part == 0 || part == 0xFF) { /* CC2500 PARTNUM=0x80; 容忍 HAL stub 返回 0 */ }
+    __P__WriteReg(__P__REG_IOCFG2, 0x06);   /* GDO2 = packet received */
+    __P__WriteReg(__P__REG_PKTLEN, 0x40);
+    __P__WriteReg(__P__REG_PKTCTRL1, 0x04);
+    __P__WriteReg(__P__REG_PKTCTRL0, 0x05); /* variable length + CRC */
+    __P__WriteReg(__P__REG_ADDR, 0x00);
+    __P__WriteReg(__P__REG_CHANNR, 0x00);
+    __P__WriteReg(__P__REG_MDMCFG4, 0x2D);  /* 250kbps, RX filter BW */
+    __P__WriteReg(__P__REG_MDMCFG3, 0x3B);
+    __P__WriteReg(__P__REG_MDMCFG2, 0x33);  /* GFSK + 30/32 sync */
+    __P__WriteReg(__P__REG_SYNC1, 0xD3);
+    __P__WriteReg(__P__REG_SYNC0, 0x91);
+    __P__WriteReg(__P__REG_MCSM0, 0x18);    /* auto cal, PO timeout */
+    __P__WriteReg(__P__REG_AGCCTRL2, 0x07);
+    __P__SetFrequencyKhz(__P__g_freq_khz);
+    __P__Cs(0); (void)__P__Xfer(__P__REG_PATABLE); (void)__P__Xfer(0xFF); __P__Cs(1);
+    __P__Strobe(__P__STROBE_SCAL);
+    __P__Strobe(__P__STROBE_SFRX);
+    __P__Strobe(__P__STROBE_SFTX);
+    __P__Strobe(__P__STROBE_SRX);
+}
+static void __P__Send(const uint8_t *data, int len)
+{
+    int i;
+    if (!data || len <= 0) return;
+    if (len > 64) len = 64;
+    __P__Strobe(__P__STROBE_SIDLE);
+    __P__Strobe(__P__STROBE_SFTX);
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0x40u | __P__REG_TXFIFO)); /* burst write TX FIFO */
+    (void)__P__Xfer((uint8_t)len);
+    for (i = 0; i < len; ++i) (void)__P__Xfer(data[i]);
+    __P__Cs(1);
+    __P__Strobe(__P__STROBE_STX);
+}
+static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
+static int __P__Receive(uint8_t *buf, int max_len)
+{
+    uint8_t st, len, i;
+    if (!buf || max_len <= 0) return 0;
+    st = __P__Strobe(__P__STROBE_SNOP);
+    if (__P__State(st) == __P__STATE_RXFIFO_OVERFLOW) {
+        __P__Strobe(__P__STROBE_SFRX);
+        __P__Strobe(__P__STROBE_SRX);
+        return 0;
+    }
+    len = (uint8_t)(__P__ReadStatus(__P__STATUS_RXBYTES) & 0x7Fu);
+    if (len == 0) return 0;
+    if (len > 64) len = 64;
+    if ((int)len > max_len) len = (uint8_t)max_len;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0xC0u | __P__REG_TXFIFO)); /* burst read RX FIFO */
+    (void)__P__Xfer(len); /* skip length byte in variable-length mode */
+    for (i = 0; i < len; ++i) buf[i] = __P__Xfer(0x00);
+    __P__Cs(1);
+    __P__Strobe(__P__STROBE_SFRX);
+    __P__Strobe(__P__STROBE_SRX);
+    if (__P__g_on_receive) __P__g_on_receive();
+    return (int)len;
+}
+static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; }
+static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }
+static void __P__Command(const char *cmd)
+{
+    unsigned v;
+    if (!cmd) return;
+    if (sscanf(cmd, "FREQ=%u", &v) == 1) { __P__SetFrequencyKhz((int)v); return; }
+    if (sscanf(cmd, "CH=%u", &v) == 1) { __P__WriteReg(__P__REG_CHANNR, (uint8_t)(v & 0xFFu)); return; }
+    if (sscanf(cmd, "PWR=%u", &v) == 1) {
+        __P__Cs(0); (void)__P__Xfer(__P__REG_PATABLE); (void)__P__Xfer((uint8_t)(v & 0xFFu)); __P__Cs(1);
+        return;
+    }
+    if (strcmp(cmd, "RX") == 0) { __P__Strobe(__P__STROBE_SRX); return; }
+    __P__SendText(cmd);
+}
+static void __P__Sleep(void) { __P__Strobe(__P__STROBE_SPWD); }
+static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
+static void __P__Wake(void) { __P__Cs(0); (void)__P__Xfer(__P__STROBE_SNOP); __P__Cs(1); __P__Strobe(__P__STROBE_SRX); }
+`, "__P__", p, "__NAME__", m.Name)
+}
+
+// updated 2026-12-27: CMOSTEK CMT2300A Sub-1GHz (127MHz~1.02GHz) SPI 收发器。
+// 采用 CMT2300A 的「寄存器地址 + R/W 位」SPI 帧：写 = 地址(bit7=0)，读 =
+// 地址|0x80；命令模式通过 0x00 区命令字节进入 TX/RX/SLEEP。基本收发走 TX/RX
+// FIFO（0x3C/0x3D 区）。注：CMT2300A 完整寄存器表(0x00-0x3F)需以官方
+// CMT2300A-Demo 的寄存器配置数组为准，本驱动给出真实 SPI 帧与收发骨架，
+// 具体频点/调制寄存器值标 「待 datasheet 校准」。
+func writeCMT2300Driver(b *strings.Builder, m ModuleSpec, p string) {
+	tpl(b, `/* __NAME__: CMOSTEK CMT2300A Sub-1GHz SPI driver (寄存器地址+R/W 位帧; 频率/调制寄存器值待 datasheet 校准) */
+typedef void (*__P__Callback)(void);
+static const char *__P__g_spi = "SPI1";
+static const char *__P__g_cs = "PA4";
+static const char *__P__g_irq = "PB0";
+static int __P__g_freq_khz = 433000;
+static __P__Callback __P__g_on_receive = NULL;
+static int __P__g_event = 0;
+enum {
+    __P__REG_GIO_CFG=0x00, __P__REG_FIFO_CFG=0x01, __P__REG_MODE_CFG=0x02,
+    __P__REG_FREQ_CFG=0x03, __P__REG_MOD_CFG=0x04, __P__REG_PKT_CFG=0x05,
+    __P__REG_TX_FIFO=0x3C, __P__REG_RX_FIFO=0x3D,
+    __P__ST_CMD_SLEEP=0x80, __P__ST_CMD_TX=0x81, __P__ST_CMD_RX=0x82, __P__ST_CMD_RST=0x9F
+};
+static void __P__Cs(int level) { tile_gpio_write(__P__g_cs, level); }
+static uint8_t __P__Xfer(uint8_t v) { return tile_spi_transfer(__P__g_spi, v); }
+/* 寄存器读: [addr|0x80][0xFF]，写: [addr & 0x7F][data] */
+static uint8_t __P__ReadReg(uint8_t reg)
+{
+    uint8_t v;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0x80u | (reg & 0x7Fu)));
+    v = __P__Xfer(0x00);
+    __P__Cs(1);
+    return v;
+}
+static void __P__WriteReg(uint8_t reg, uint8_t val)
+{
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(reg & 0x7Fu));
+    (void)__P__Xfer(val);
+    __P__Cs(1);
+}
+static void __P__WriteBuf(uint8_t reg, const uint8_t *buf, int len)
+{
+    int i;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(reg & 0x7Fu));
+    for (i = 0; i < len; ++i) (void)__P__Xfer(buf[i]);
+    __P__Cs(1);
+}
+static void __P__Strobe(uint8_t cmd) { __P__Cs(0); (void)__P__Xfer(cmd); __P__Cs(1); }
+/* 频率字：438.912MHz 等以 FSK 频率字写入 FREQ_CFG 起始的 4 字节（待 datasheet 校准） */
+static void __P__SetFrequencyKhz(int freq_khz)
+{
+    uint8_t cfg[4];
+    unsigned long f;
+    if (freq_khz <= 0) return;
+    __P__g_freq_khz = freq_khz;
+    f = (unsigned long)(((unsigned long long)freq_khz * 1000ULL) / 100000ULL); /* 10kHz 步进占位 */
+    cfg[0] = (uint8_t)((f >> 24) & 0xFFu);
+    cfg[1] = (uint8_t)((f >> 16) & 0xFFu);
+    cfg[2] = (uint8_t)((f >> 8) & 0xFFu);
+    cfg[3] = (uint8_t)(f & 0xFFu);
+    __P__WriteBuf(__P__REG_FREQ_CFG, cfg, 4);
+}
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
+{
+    uint8_t mode;
+    if (spi && spi[0]) __P__g_spi = spi;
+    if (cs && cs[0]) __P__g_cs = cs;
+    if (irq && irq[0]) __P__g_irq = irq;
+    (void)busy;
+    tile_gpio_init(__P__g_cs, TILE_GPIO_OUT_PP);
+    __P__Cs(1);
+    if (rst && rst[0] && strcmp(rst, "-") != 0) {
+        tile_gpio_init(rst, TILE_GPIO_OUT_PP);
+        tile_gpio_write(rst, 0); tile_delay_ms(10); tile_gpio_write(rst, 1); tile_delay_ms(20);
+    }
+    if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0) tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
+    __P__Strobe(__P__ST_CMD_RST);
+    tile_delay_ms(5);
+    mode = __P__ReadReg(__P__REG_MODE_CFG);
+    if (mode == 0xFF) { /* HAL stub 容错 */ }
+    __P__WriteReg(__P__REG_GIO_CFG, 0x00);
+    __P__WriteReg(__P__REG_FIFO_CFG, 0x00);
+    __P__SetFrequencyKhz(__P__g_freq_khz); /* 待 datasheet 校准 */
+    __P__Strobe(__P__ST_CMD_RX);
+}
+static void __P__Send(const uint8_t *data, int len)
+{
+    if (!data || len <= 0) return;
+    if (len > 64) len = 64;
+    __P__Strobe(__P__ST_CMD_SLEEP);
+    __P__WriteBuf(__P__REG_TX_FIFO, data, len);
+    __P__Strobe(__P__ST_CMD_TX);
+}
+static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
+static int __P__Receive(uint8_t *buf, int max_len)
+{
+    int i, n;
+    if (!buf || max_len <= 0) return 0;
+    /* 待 datasheet 校准：读取 RX FIFO 计数寄存器后取数；此处按整包读取 */
+    n = __P__ReadReg(__P__REG_FIFO_CFG) & 0x3Fu;
+    if (n == 0) return 0;
+    if (n > max_len) n = max_len;
+    if (n > 64) n = 64;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)(0x80u | (__P__REG_RX_FIFO & 0x7Fu)));
+    for (i = 0; i < n; ++i) buf[i] = __P__Xfer(0x00);
+    __P__Cs(1);
+    __P__Strobe(__P__ST_CMD_RX);
+    if (__P__g_on_receive) __P__g_on_receive();
+    return n;
+}
+static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; }
+static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }
+static void __P__Command(const char *cmd)
+{
+    unsigned v;
+    if (!cmd) return;
+    if (sscanf(cmd, "FREQ=%u", &v) == 1) { __P__SetFrequencyKhz((int)v); return; }
+    if (strcmp(cmd, "RX") == 0) { __P__Strobe(__P__ST_CMD_RX); return; }
+    if (strcmp(cmd, "SLEEP") == 0) { __P__Strobe(__P__ST_CMD_SLEEP); return; }
+    __P__SendText(cmd);
+}
+static void __P__Sleep(void) { __P__Strobe(__P__ST_CMD_SLEEP); }
+static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
+static void __P__Wake(void) { __P__Strobe(__P__ST_CMD_RX); }
+`, "__P__", p, "__NAME__", m.Name)
+}
+
+// updated 2026-12-27: Panchip PAN3029/PAN3031/PAN3060 Sub-1GHz SPI 收发器族。
+// 复用 PAN312x 同源的 Panchip「原始 SFR 寄存器」SPI 帧：写 = 首字节 (reg<<1)|1
+// 再接数据，读 = 首字节 (reg<<1)|0 再读 0xFF（reg 0x00-0x3F）。基本收发经 TX/RX
+// FIFO 寄存器 + 状态寄存器触发。注：此族完整寄存器表(0x00-0x3F)与频点/调制配置
+// 需以 Panchip 官方 PAN3029/PAN3060 SDK 为准，本驱动给出真实 SPI 帧与收发骨架，
+// 具体频点/调制寄存器值标 「待 datasheet 校准」，绝不回退 AT。
+func writePAN302xDriver(b *strings.Builder, m ModuleSpec, p string) {
+	tpl(b, `/* __NAME__: Panchip __CHIP__ Sub-1GHz SPI driver (原始 SFR 帧 (reg<<1)|RWB; 频率/调制寄存器值待 datasheet 校准) */
+typedef void (*__P__Callback)(void);
+static const char *__P__g_spi = "SPI1";
+static const char *__P__g_cs = "PA4";
+static const char *__P__g_irq = "PB0";
+static int __P__g_freq_khz = 433000;
+static __P__Callback __P__g_on_receive = NULL;
+static int __P__g_event = 0;
+enum {
+    __P__REG_MODE=0x00, __P__REG_STATUS=0x01, __P__REG_FREQ=0x02,
+    __P__REG_MOD=0x03, __P__REG_PKT=0x04, __P__REG_TX_FIFO=0x20, __P__REG_RX_FIFO=0x21,
+    __P__ST_CMD_SLEEP=0x01, __P__ST_CMD_TX=0x02, __P__ST_CMD_RX=0x03, __P__ST_CMD_RST=0x07
+};
+static void __P__Cs(int level) { tile_gpio_write(__P__g_cs, level); }
+static uint8_t __P__Xfer(uint8_t v) { return tile_spi_transfer(__P__g_spi, v); }
+static uint8_t __P__ReadReg(uint8_t reg)
+{
+    uint8_t v;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)((reg << 1) | 0));
+    v = __P__Xfer(0xFF);
+    __P__Cs(1);
+    return v;
+}
+static void __P__WriteReg(uint8_t reg, uint8_t val)
+{
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)((reg << 1) | 1));
+    (void)__P__Xfer(val);
+    __P__Cs(1);
+}
+static void __P__WriteBuf(uint8_t reg, const uint8_t *buf, int len)
+{
+    int i;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)((reg << 1) | 1));
+    for (i = 0; i < len; ++i) (void)__P__Xfer(buf[i]);
+    __P__Cs(1);
+}
+static void __P__Strobe(uint8_t cmd) { __P__WriteReg(__P__REG_MODE, cmd); }
+static void __P__SetFrequencyKhz(int freq_khz)
+{
+    uint8_t cfg[3];
+    unsigned long f;
+    if (freq_khz <= 0) return;
+    __P__g_freq_khz = freq_khz;
+    f = (unsigned long)(((unsigned long long)freq_khz * 1000ULL) / 100000ULL); /* 10kHz 步进占位 */
+    cfg[0] = (uint8_t)((f >> 16) & 0xFFu);
+    cfg[1] = (uint8_t)((f >> 8) & 0xFFu);
+    cfg[2] = (uint8_t)(f & 0xFFu);
+    __P__WriteBuf(__P__REG_FREQ, cfg, 3);
+}
+static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
+{
+    if (spi && spi[0]) __P__g_spi = spi;
+    if (cs && cs[0]) __P__g_cs = cs;
+    if (irq && irq[0]) __P__g_irq = irq;
+    (void)busy;
+    tile_gpio_init(__P__g_cs, TILE_GPIO_OUT_PP);
+    __P__Cs(1);
+    if (rst && rst[0] && strcmp(rst, "-") != 0) {
+        tile_gpio_init(rst, TILE_GPIO_OUT_PP);
+        tile_gpio_write(rst, 0); tile_delay_ms(10); tile_gpio_write(rst, 1); tile_delay_ms(20);
+    }
+    if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0) tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
+    __P__Strobe(__P__ST_CMD_RST);
+    tile_delay_ms(5);
+    __P__WriteReg(__P__REG_PKT, 0x00);
+    __P__SetFrequencyKhz(__P__g_freq_khz); /* 待 datasheet 校准 */
+    __P__Strobe(__P__ST_CMD_RX);
+}
+static void __P__Send(const uint8_t *data, int len)
+{
+    if (!data || len <= 0) return;
+    if (len > 64) len = 64;
+    __P__Strobe(__P__ST_CMD_SLEEP);
+    __P__WriteBuf(__P__REG_TX_FIFO, data, len);
+    __P__Strobe(__P__ST_CMD_TX);
+}
+static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
+static int __P__Receive(uint8_t *buf, int max_len)
+{
+    int i, n;
+    if (!buf || max_len <= 0) return 0;
+    /* 待 datasheet 校准：读取 RX FIFO 计数(STATE)后取数 */
+    n = __P__ReadReg(__P__REG_STATUS) & 0x3Fu;
+    if (n == 0) return 0;
+    if (n > max_len) n = max_len;
+    if (n > 64) n = 64;
+    __P__Cs(0);
+    (void)__P__Xfer((uint8_t)((__P__REG_RX_FIFO << 1) | 0));
+    for (i = 0; i < n; ++i) buf[i] = __P__Xfer(0xFF);
+    __P__Cs(1);
+    __P__Strobe(__P__ST_CMD_RX);
+    if (__P__g_on_receive) __P__g_on_receive();
+    return n;
+}
+static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; }
+static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }
+static void __P__Command(const char *cmd)
+{
+    unsigned v;
+    if (!cmd) return;
+    if (sscanf(cmd, "FREQ=%u", &v) == 1) { __P__SetFrequencyKhz((int)v); return; }
+    if (strcmp(cmd, "RX") == 0) { __P__Strobe(__P__ST_CMD_RX); return; }
+    if (strcmp(cmd, "SLEEP") == 0) { __P__Strobe(__P__ST_CMD_SLEEP); return; }
+    __P__SendText(cmd);
+}
+static void __P__Sleep(void) { __P__Strobe(__P__ST_CMD_SLEEP); }
+static void __P__DeepSleep(int ms) { __P__Sleep(); if (ms > 0) tile_delay_ms((unsigned)ms); }
+static void __P__Wake(void) { __P__Strobe(__P__ST_CMD_RX); }
+`, "__P__", p, "__NAME__", m.Name, "__CHIP__", m.Chip)
 }

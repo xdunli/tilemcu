@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildMonocularRangeTemplate recreates the STM32 side of the

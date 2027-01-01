@@ -40,6 +40,30 @@ func buildFuzzyControlBlockDefs() []*BlockDef {
 			MatchRules:   []string{"fuzzy pid control loop"},
 		},
 		&BlockDef{
+			Type:        "pid.step",
+			Name:        "标准 PID 步进计算（固定增益）",
+			Category:    CatSignal,
+			Description: "经典位置式 PID：固定 Kp/Ki/Kd，带积分限幅、误差死区、输出限幅与正/反作用方向，适合恒温、恒湿、液位、转速等闭环控制。输出保存到变量后可接“PWM 动态输出”或“继电器回差控制”。",
+			Inputs:      inputs,
+			Outputs:     outputs,
+			Params: []ParamDef{
+				{Key: "output_var", Label: "PID 输出变量", Kind: "variable", Default: "pid_out", Help: "控制量保存到该变量，后续可接 PWM 动态输出等积木。"},
+				{Key: "setpoint", Label: "目标值（设定值）", Kind: "text", Default: "25", Help: "可填数值或变量/表达式，如 25、temp_target。"},
+				{Key: "feedback", Label: "反馈值（传感器读数）", Kind: "text", Default: "temp_c", Help: "接传感器读出的变量，如 temp_c、humidity。"},
+				{Key: "direction", Label: "作用方向", Kind: "select", Default: "反作用（散热/降温：反馈高→输出增大）", Options: []string{"正作用（加热/加湿/水泵：反馈低→输出增大）", "反作用（散热/降温：反馈高→输出增大）"}},
+				{Key: "kp", Label: "Kp（比例增益）", Kind: "text", Default: "2.0"},
+				{Key: "ki", Label: "Ki（积分增益，0=关闭）", Kind: "text", Default: "0.15"},
+				{Key: "kd", Label: "Kd（微分增益，0=关闭）", Kind: "text", Default: "0.2"},
+				{Key: "out_min", Label: "输出下限", Kind: "text", Default: "0"},
+				{Key: "out_max", Label: "输出上限", Kind: "text", Default: "100"},
+				{Key: "integral_limit", Label: "积分限幅（绝对值）", Kind: "text", Default: "100"},
+				{Key: "deadband", Label: "误差死区", Kind: "text", Default: "0.2"},
+				{Key: "sample_ms", Label: "采样周期 (ms，0=按实际调用间隔)", Kind: "text", Default: "100"},
+			},
+			CodeTemplate: "tile_pid_step(&state, kp, ki, kd, out_min, out_max, integral_limit, reverse, deadband, sample_ms, setpoint, feedback)",
+			MatchRules:   []string{"standard pid control loop"},
+		},
+		&BlockDef{
 			Type:        "pwm.dynamic",
 			Name:        "PWM 动态输出（模糊PID/变量调速）",
 			Category:    CatSignal,
@@ -155,6 +179,32 @@ func (g *genCtx) emitFuzzyControlBlock(b *Block, pad string) string {
 			cFloatValue(b.Params["e_range"], 10),
 			cFloatValue(b.Params["ec_range"], 5),
 			cFloatValue(b.Params["fuzzy_pct"], 30),
+			cIntValue(b.Params["sample_ms"], 100),
+			cExpr(b.Params["setpoint"]),
+			cExpr(b.Params["feedback"]),
+			pad, outVar,
+			sanitizeCIdent(b.ID), sanitizeCIdent(b.ID),
+			pad)
+	case "pid.step":
+		outVar := g.addVar(fuzzyPIDOutputVar(b))
+		reverse := 0
+		if strings.HasPrefix(b.Params["direction"], "反作用") {
+			reverse = 1
+		}
+		state := "pid_state_" + sanitizeCIdent(b.ID)
+		return fmt.Sprintf("%s{\n%s    static tile_pid_state_t %s;\n%s    float pid_out_%s = tile_pid_step(&%s, %s, %s, %s, %s, %s, %s, %d, %s, %dU, (float)(%s), (float)(%s));\n%s    %s = (int)(pid_out_%s + (pid_out_%s >= 0.0f ? 0.5f : -0.5f));\n%s}\n",
+			pad,
+			pad, state,
+			pad, sanitizeCIdent(b.ID),
+			state,
+			cFloatValue(b.Params["kp"], 2.0),
+			cFloatValue(b.Params["ki"], 0.15),
+			cFloatValue(b.Params["kd"], 0.2),
+			cFloatValue(b.Params["out_min"], 0),
+			cFloatValue(b.Params["out_max"], 100),
+			cFloatValue(b.Params["integral_limit"], 100),
+			reverse,
+			cFloatValue(b.Params["deadband"], 0.2),
 			cIntValue(b.Params["sample_ms"], 100),
 			cExpr(b.Params["setpoint"]),
 			cExpr(b.Params["feedback"]),

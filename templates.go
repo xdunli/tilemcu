@@ -199,6 +199,10 @@ func buildPresetTemplateProject(id string) *Project {
 	if err != nil || p == nil {
 		return nil
 	}
+	// Keep every built-in template laid out with the current auto-layout pass,
+	// including all subroutines, even if an older snapshot was saved before the
+	// layout algorithm improved.
+	p.AutoLayoutAll()
 	// Template snapshots were saved with the old -O0 default, which makes
 	// STM32F103C8T6 Keil builds overflow 64 KB flash. New projects created
 	// from templates should start with size optimization enabled.

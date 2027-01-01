@@ -1,3 +1,5 @@
+//go:build !js || codegen_worker || ai_worker
+
 package main
 
 // TileMCU「2596 缺口驱动族」阶段2A P0 三大传感器领域（气体/空气质量、水质/离子/生化、

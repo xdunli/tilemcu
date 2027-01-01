@@ -64,9 +64,9 @@ func esp8266NativeDemoSpecs() []esp8266TemplateSpec {
 			edge("e7", "b6", "true", "b7", "in"),
 		)
 		all = append(all, esp8266TemplateSpec{
-			ID: "esp8266-native-wifi-sta",
-			Name: "ESP8266 原生 WiFi STA 连接（Arduino WiFi + TCP 心跳）",
-			Badge: "ESP8266原生",
+			ID:          "esp8266-native-wifi-sta",
+			Name:        "ESP8266 原生 WiFi STA 连接（Arduino WiFi + TCP 心跳）",
+			Badge:       "ESP8266原生",
 			Description: "ESP8266 作为主控的原生网络示例：使用 esp8266.wifi_connect（Arduino WiFi.begin）连接路由器，连接 TCP 服务器并周期发送心跳。与 at.wifi_join 的 UART AT 指令方式完全独立，导出 --target arduino 可直接用 esp8266:esp8266 核心编译。",
 			Variables: []VarDef{
 				{Name: "wifi_ok", Type: "int", Init: "0", Comment: "WiFi STA 连接结果 1=成功"},
@@ -100,9 +100,9 @@ func esp8266NativeDemoSpecs() []esp8266TemplateSpec {
 			edge("e6", "b5", "out", "b6", "in"),
 		)
 		all = append(all, esp8266TemplateSpec{
-			ID: "esp8266-native-tcp-report",
-			Name: "ESP8266 原生 TCP 客户端上报（WiFiClient）",
-			Badge: "ESP8266原生",
+			ID:          "esp8266-native-tcp-report",
+			Name:        "ESP8266 原生 TCP 客户端上报（WiFiClient）",
+			Badge:       "ESP8266原生",
 			Description: "ESP8266 原生 / Arduino WiFi 示例：WiFi.begin 入网后通过 WiFiClient 连接 TCP 服务器并周期上报文本遥测，使用 esp8266.tcp_connect / esp8266.tcp_send 块，不经过 AT 串口指令。",
 			Variables: []VarDef{
 				{Name: "wifi_ok", Type: "int", Init: "0", Comment: "WiFi STA 连接结果 1=成功"},
@@ -133,9 +133,9 @@ func esp8266NativeDemoSpecs() []esp8266TemplateSpec {
 			edge("e5", "b4", "out", "b5", "in"),
 		)
 		all = append(all, esp8266TemplateSpec{
-			ID: "esp8266-native-udp-send",
-			Name: "ESP8266 原生 UDP 广播发送（WiFiUDP）",
-			Badge: "ESP8266原生",
+			ID:          "esp8266-native-udp-send",
+			Name:        "ESP8266 原生 UDP 广播发送（WiFiUDP）",
+			Badge:       "ESP8266原生",
 			Description: "ESP8266 原生 / Arduino WiFi 示例：WiFi.begin 入网后使用 WiFiUDP 周期向局域网广播地址发送 UDP 遥测帧，对应 esp8266.udp_send 块，与 AT 透传方式独立。",
 			Variables: []VarDef{
 				{Name: "wifi_ok", Type: "int", Init: "0", Comment: "WiFi STA 连接结果 1=成功"},
@@ -176,9 +176,9 @@ func esp8266NativeDemoSpecs() []esp8266TemplateSpec {
 			edge("e7", "b6", "out", "b7", "in"),
 		)
 		all = append(all, esp8266TemplateSpec{
-			ID: "esp8266-native-http-client",
-			Name: "ESP8266 原生 HTTP GET/POST 客户端（ESP8266HTTPClient）",
-			Badge: "ESP8266原生",
+			ID:          "esp8266-native-http-client",
+			Name:        "ESP8266 原生 HTTP GET/POST 客户端（ESP8266HTTPClient）",
+			Badge:       "ESP8266原生",
 			Description: "ESP8266 原生 / Arduino WiFi 示例：WiFi.begin 入网后使用 ESP8266HTTPClient 发起 HTTP GET 与 POST（JSON 正文），响应存入 http_resp 缓冲区；HTTPS 时自动切换 WiFiClientSecure，复用 esp8266.http_request 块。",
 			Variables: []VarDef{
 				{Name: "wifi_ok", Type: "int", Init: "0", Comment: "WiFi STA 连接结果 1=成功"},
@@ -210,9 +210,9 @@ func esp8266NativeDemoSpecs() []esp8266TemplateSpec {
 			edge("e5", "b4", "out", "b5", "in"),
 		)
 		all = append(all, esp8266TemplateSpec{
-			ID: "esp8266-native-mqtt-publish",
-			Name: "ESP8266 原生 MQTT 发布（手写 MQTT 3.1.1 PUBLISH）",
-			Badge: "ESP8266原生",
+			ID:          "esp8266-native-mqtt-publish",
+			Name:        "ESP8266 原生 MQTT 发布（手写 MQTT 3.1.1 PUBLISH）",
+			Badge:       "ESP8266原生",
 			Description: "ESP8266 原生 / Arduino WiFi 示例：WiFi.begin 入网后由 WiFiClient 手写极简 MQTT 3.1.1 CONNECT/CONNACK/PUBLISH 帧发布遥测，无需 PubSubClient 等外部依赖，对应 esp8266.mqtt_publish 块。",
 			Variables: []VarDef{
 				{Name: "wifi_ok", Type: "int", Init: "0", Comment: "WiFi STA 连接结果 1=成功"},
@@ -254,6 +254,7 @@ func buildESP8266NativeProject(spec esp8266TemplateSpec) *Project {
 		}
 	}
 	p.NormalizeVariables()
+	p.AutoLayoutAll()
 	return p
 }
 

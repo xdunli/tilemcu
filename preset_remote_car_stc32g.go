@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // STC32G12K128 差速小车复刻模板（原生积木，不含 code.custom 降级块）

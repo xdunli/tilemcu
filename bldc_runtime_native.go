@@ -1,3 +1,5 @@
+//go:build !js || codegen_worker || ai_worker
+
 package main
 
 // bldcHeaderSource and bldcRuntimeSource are synced into

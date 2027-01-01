@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildDesignBusSafety 基于STM32的客运大巴安全预警系统设计。

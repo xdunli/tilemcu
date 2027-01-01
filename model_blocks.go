@@ -230,6 +230,12 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("module.recv", "module.recv", "2.4G 接收", "通过 SPI R_RX_PAYLOAD 读取接收数据", nil)
 		add("module.on_receive", "module.on_receive", "监听消息（接收回调）", "注册 IRQ 引脚中断，收到数据时执行回调子程序", nil)
 		add("module.on_irq", "module.on_irq", "中断事件回调", "注册模块 IRQ 中断事件回调子程序", nil)
+	case "sub1g", "nfc_rfid":
+		// 射频/Sub-1GHz 与 RFID 模组：SPI 走通用 SPI 透传，UART 走通用 AT；
+		// 两者都提供 指令/发送/接收，不暴露 MQTT/UART 专属的高层 AT 积木。
+		add("module.command", "module.command", "指令 / 配置", "向本型号下发配置指令（SPI 为原始命令帧，UART 为 AT 指令）", map[string]string{"command": "AT"})
+		add("module.send", "module.send", "发送数据", "通过本型号接口发送数据（SPI 原始帧或 UART 串口）", nil)
+		add("module.recv", "module.recv", "接收数据", "通过本型号接口接收数据", nil)
 	}
 	add("module.sleep", "module.sleep", "低功耗睡眠", "进入轻睡眠/省电模式（按型号生成 AT 休眠指令或射频寄存器休眠）", nil)
 	add("module.deep_sleep", "module.deep_sleep", "深度睡眠", "进入深度睡眠/掉电省电模式（可配置时长）", map[string]string{"duration_ms": "60000"})
@@ -314,6 +320,15 @@ func moduleInitDef(m ModuleSpec) *BlockDef {
 			)
 		}
 	}
+	// Optional user overrides for the two pieces of metadata that the gap
+	// catalog leaves empty for ~620 modules (pure modules / isolated power /
+	// displays). Empty means "use the catalog value"; when the catalog value is
+	// also empty the field is still editable so the user can add real info.
+	chipPH, freqPH := buildModuleInitPlaceholders(&m)
+	params = append(params,
+		ParamDef{Key: "chip_model", Label: "模组芯片型号（可选，留空按目录）", Kind: "text", Default: "", Placeholder: chipPH, Help: "当目录芯片为空时由用户填写实际芯片型号，会写入生成代码注释与导出报告；目录已有芯片时留空即用目录值。"},
+		ParamDef{Key: "work_freq", Label: "工作频段/频率（可选，留空按目录）", Kind: "text", Default: "", Placeholder: freqPH, Help: "当目录频段为空时由用户填写实际工作频段，会写入生成代码注释与导出报告（LoRa 会解析 MHz 传入 LoraConfig）；目录已有频段时留空即用目录值。"},
+	)
 	def.Params = params
 	return def
 }
@@ -732,6 +747,12 @@ func buildModuleBlocksLocked(m ModuleSpec) {
 	initDef := moduleInitDef(m)
 	addModelBlockDef(initDef)
 	moduleBlocksByName[m.Name] = append(moduleBlocksByName[m.Name], initDef)
+	// Profile=none modules (isolated power supply, LED segments, fans, bare SoC
+	// board modules, non-AT wired modules) have no honest host-side operations:
+	// expose only the (comment-only) init block, never AT/MQTT/send/callback.
+	if m.Profile == "none" {
+		return
+	}
 	for _, op := range moduleOpSpecs(m) {
 		d := moduleOpDef(m, op)
 		if d == nil {

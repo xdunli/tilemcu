@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildGreenhouseControlTemplate creates a full STM32F103C8T6 greenhouse

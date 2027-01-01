@@ -7,12 +7,14 @@ import "strings"
 func buildModules() []ModuleSpec {
 	out := []ModuleSpec{}
 	seen := map[string]bool{}
+	seenSlug := map[string]bool{}
 	add := func(vendor, vendorEN, dir, cat, catName, iface, chip, profile, freq, summary, aliasCSV string, names ...string) {
 		for _, n := range names {
 			if n == "" || seen[strings.ToLower(n)] {
 				continue
 			}
 			seen[strings.ToLower(n)] = true
+			seenSlug[strings.ToLower(moduleSlug(n))] = true
 			var aliases []string
 			for _, a := range strings.Split(aliasCSV, ",") {
 				if a = strings.TrimSpace(a); a != "" {
@@ -292,5 +294,18 @@ func buildModules() []ModuleSpec {
 		seen[strings.ToLower(m.Name)] = true
 		out = append(out, m)
 	}
+	// 10,000 缺口目录：追加 1000 条模组（去重 seen，保持原有顺序）
+	for _, m := range gapPartsModules {
+		key := strings.ToLower(m.Name)
+		slug := strings.ToLower(m.Slug)
+		if seen[key] || seenSlug[slug] {
+			continue
+		}
+		seen[key] = true
+		seenSlug[slug] = true
+		out = append(out, m)
+	}
+	// 第二批 10,000 真实器件：追加 500 条硬件模组（电源/显示/工业执行，Profile=none）
+	out = appendGapBatch2Modules(out)
 	return out
 }

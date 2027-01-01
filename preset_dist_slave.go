@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Distributed greenhouse / charging-room slave templates (STM32F103C8T6).

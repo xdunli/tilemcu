@@ -131,6 +131,8 @@ func ModuleCategoryLabel(cat string) string {
 		return "有线接口 / 工业总线"
 	case "audio_voice":
 		return "音频 / 语音模组"
+	case "industrial_exec":
+		return "工业 / 执行模组"
 	}
 	return "无线"
 }

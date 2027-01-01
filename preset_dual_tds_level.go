@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildDualTDSLevelTemplate replicates the "冠拓电子 双路 TDS + YW01 液位"

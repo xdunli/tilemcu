@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildDesignPetCollar 基于STM32的宠物智能项圈设计。

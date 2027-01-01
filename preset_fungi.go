@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // buildEdibleFungiControlTemplate creates a complete STM32F103C8T6 edible-fungi

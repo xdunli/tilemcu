@@ -1,3 +1,5 @@
+//go:build !js || codegen_worker || ai_worker
+
 package main
 
 // tileLoRaMeshRuntimeHeader is a compact header-only mesh layer for any SPI
