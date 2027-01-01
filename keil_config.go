@@ -1,3 +1,5 @@
+//go:build !js || import_worker
+
 package main
 
 import (
