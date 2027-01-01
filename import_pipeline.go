@@ -1,7 +1,10 @@
+//go:build !js || import_worker
+
 package main
 
 import (
 	"encoding/base64"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -9,13 +12,6 @@ import (
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
-
-// ImportInput is one in-memory file picked from a folder (used by the
-// browser build where no local filesystem path exists).
-type ImportInput struct {
-	Path string
-	Data []byte
-}
 
 // importCollector accumulates source files for a project import. It is shared
 // by the desktop folder importer and the browser folder importer so both paths
@@ -159,6 +155,23 @@ func keilConfigHasExternalPaths(cfg *KeilConfig) bool {
 func (c *importCollector) build(absRoot string, captureExternal func(*KeilConfig) int) (*Project, *ImportReport, error) {
 	report := c.report
 	projectName := c.projectName
+	if mp, src, err := findEmbeddedProjectMetaInTexts(c.importedFiles); mp != nil {
+		if strings.TrimSpace(mp.Name) == "" {
+			mp.Name = projectName
+		}
+		if strings.TrimSpace(mp.ImportedFrom) == "" {
+			mp.ImportedFrom = ""
+		}
+		report.Mode = "TileMCU C 源码还原"
+		report.Chip = mp.Chip
+		report.FilesKept = c.filesKept
+		report.Functions = 0
+		report.Routines = len(mp.Routines)
+		report.Notes = append(report.Notes, "已从 C 源码内嵌工程信息还原积木："+src)
+		return mp, report, nil
+	} else if err != nil {
+		report.Notes = append(report.Notes, "C 源码内嵌工程信息解析失败，已回退图形识别："+err.Error())
+	}
 
 	keilCfg := ParseKeilProjectConfig(c.importedFiles, projectName)
 	if keilCfg.Found {
@@ -344,25 +357,36 @@ func ImportProjectFromFiles(displayName string, files []ImportInput) (*Project, 
 		byPath[f.Path] = f.Data
 	}
 	// 1) If the folder is (or contains) a TileMCU project file, load it directly.
-	jsonCandidates := []string{
-		"project.tilemcu.json",
-		"TileMCU/project.tilemcu.json",
-		"tilemcu.project.json",
+	// Exported projects always carry this document so re-import restores the
+	// original visual canvases/blocks instead of reverse-engineering generated C.
+	if p, cand, derr := findProjectDocInFiles(byPath); p != nil {
+		report.Mode = "TileMCU 工程文件"
+		report.Chip = p.Chip
+		report.FilesKept = len(p.ImportedFiles) + len(p.ImportedBin)
+		report.Functions = 0
+		report.Routines = len(p.Routines)
+		report.Notes = append(report.Notes, "已直接载入 TileMCU 工程："+cand)
+		return p, report, nil
+	} else if derr != nil {
+		report.Notes = append(report.Notes, "发现工程还原文件但解析失败，已回退源码识别："+derr.Error())
 	}
-	for _, cand := range jsonCandidates {
-		if raw, ok := byPath[cand]; ok {
-			p, err := projectFromJSON(string(raw))
-			if err == nil {
-				p.NormalizeForChip()
-				report.Mode = "TileMCU 工程文件"
-				report.Chip = p.Chip
-				report.FilesKept = len(p.ImportedFiles) + len(p.ImportedBin)
-				report.Functions = 0
-				report.Routines = len(p.Routines)
-				report.Notes = append(report.Notes, "已直接载入 TileMCU 工程："+cand)
-				return p, report, nil
-			}
+
+	// 1.5) Exported TileMCU C sources embed a compressed copy of the visual
+	// project in a comment, so dropping project.tilemcu.json still restores
+	// every block/routine/edge exactly instead of degrading to raw C blocks.
+	if p, src, err := findEmbeddedProjectMetaInMap(byPath); p != nil {
+		if strings.TrimSpace(p.Name) == "" {
+			p.Name = projectName
 		}
+		report.Mode = "TileMCU C 源码还原"
+		report.Chip = p.Chip
+		report.FilesKept = len(inputs)
+		report.Functions = 0
+		report.Routines = len(p.Routines)
+		report.Notes = append(report.Notes, "已从 C 源码内嵌工程信息还原积木："+src)
+		return p, report, nil
+	} else if err != nil {
+		report.Notes = append(report.Notes, "C 源码内嵌工程信息解析失败，已回退图形识别："+err.Error())
 	}
 
 	report.Mode = "C / Keil 工程识别"
@@ -379,4 +403,64 @@ func ImportProjectFromFiles(displayName string, files []ImportInput) (*Project, 
 		c.addFile(rel, f.Data)
 	}
 	return c.build(projectName, nil)
+}
+
+func isProjectDocName(base string) bool {
+	low := strings.ToLower(strings.TrimSpace(base))
+	return low == "project.tilemcu.json" || low == "tilemcu.project.json" || strings.HasSuffix(low, ".tilemcu")
+}
+
+// findProjectDocInFiles locates an exported/saved TileMCU project document in
+// an in-memory import set. Exact root filenames win; nested documents such as
+// TileMCU/project.tilemcu.json or a single named *.tilemcu are also accepted so
+// re-importing any exported archive restores visual blocks.
+func findProjectDocInFiles(byPath map[string][]byte) (*Project, string, error) {
+	type docCand struct {
+		path string
+		rank int
+	}
+	seen := map[string]bool{}
+	cands := []docCand{}
+	add := func(p string, rank int) {
+		clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+		if _, ok := byPath[clean]; !ok || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		cands = append(cands, docCand{path: clean, rank: rank})
+	}
+	for _, exact := range []string{"project.tilemcu.json", "TileMCU/project.tilemcu.json", "tilemcu.project.json"} {
+		add(exact, 0)
+	}
+	for p := range byPath {
+		clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+		if clean == "." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || seen[clean] {
+			continue
+		}
+		if !isProjectDocName(path.Base(clean)) {
+			continue
+		}
+		depth := strings.Count(clean, "/")
+		if depth <= 2 {
+			add(clean, 10+depth)
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].rank != cands[j].rank {
+			return cands[i].rank < cands[j].rank
+		}
+		return cands[i].path < cands[j].path
+	})
+	var firstErr error
+	for _, c := range cands {
+		p, err := DecodeProjectFile(byPath[c.path])
+		if err == nil {
+			p.NormalizeForChip()
+			return p, c.path, nil
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("%s：%w", c.path, err)
+		}
+	}
+	return nil, "", firstErr
 }
