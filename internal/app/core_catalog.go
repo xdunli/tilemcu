@@ -1,4 +1,4 @@
-package main
+package app
 
 // coreCatalogPayload is the lazily loaded core catalog shared by the browser
 // build (and used by the native sync test to serialize the same data).
