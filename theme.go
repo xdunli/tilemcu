@@ -1,8 +1,6 @@
 package main
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,67 +23,67 @@ type palette struct {
 }
 
 func darkPalette() palette {
-	// Restored from the old Tauri build (public/theme.css dark tokens).
+	// 低饱和炭黑底，仅保留很淡的墨绿倾向，避免大面积绿色。
 	return palette{
 		Dark:         true,
-		Bg:           ui.Hex("#070b12"),
-		Surface:      ui.Hex("#0b1220"),
-		Surface2:     ui.Hex("#0e1727"),
-		Surface3:     ui.Hex("#162034"),
-		Hover:        ui.Hex("#162034"),
-		Text:         ui.Hex("#e8f0ff"),
-		Text2:        ui.Hex("#b8c6db"),
-		Text3:        ui.Hex("#7f90a8"),
-		Text4:        ui.Hex("#55647a"),
-		Border:       ui.Hex("#1b2940"),
-		BorderStrong: ui.Hex("#2a3c57"),
-		Accent:       ui.Hex("#127f4e"),
-		AccentHover:  ui.Hex("#17a368"),
-		AccentSoft:   ui.Hex("#127f4e").Alpha(0.22),
-		CanvasBg:     ui.Hex("#070b12"),
-		CanvasGrid:   ui.Hex("#162034"),
-		CanvasDot:    ui.Hex("#20304a"),
-		CodeBg:       ui.Hex("#0b1220"),
-		Danger:       ui.Hex("#ff5d7a"),
-		DangerSoft:   ui.Hex("#ff5d7a").Alpha(0.14),
-		Success:      ui.Hex("#3ddc97"),
-		SuccessSoft:  ui.Hex("#3ddc97").Alpha(0.14),
-		Warn:         ui.Hex("#f5a524"),
-		WarnSoft:     ui.Hex("#f5a524").Alpha(0.14),
-		Edge:         ui.Hex("#33445f"),
-		EdgeSelected: ui.Hex("#127f4e"),
+		Bg:           ui.Hex("#0b0e0d"),
+		Surface:      ui.Hex("#121615"),
+		Surface2:     ui.Hex("#171c1a"),
+		Surface3:     ui.Hex("#1f2724"),
+		Hover:        ui.Hex("#1f2724"),
+		Text:         ui.Hex("#eef2f0"),
+		Text2:        ui.Hex("#c0cac5"),
+		Text3:        ui.Hex("#8b9791"),
+		Text4:        ui.Hex("#616c67"),
+		Border:       ui.Hex("#252e2b"),
+		BorderStrong: ui.Hex("#37433e"),
+		Accent:       ui.Hex("#5dc8a8"),
+		AccentHover:  ui.Hex("#75d5b8"),
+		AccentSoft:   ui.Hex("#5dc8a8").Alpha(0.13),
+		CanvasBg:     ui.Hex("#0b0e0d"),
+		CanvasGrid:   ui.Hex("#161c1a"),
+		CanvasDot:    ui.Hex("#222d29"),
+		CodeBg:       ui.Hex("#0d1110"),
+		Danger:       ui.Hex("#ff6b7f"),
+		DangerSoft:   ui.Hex("#ff6b7f").Alpha(0.14),
+		Success:      ui.Hex("#5dc8a8"),
+		SuccessSoft:  ui.Hex("#5dc8a8").Alpha(0.13),
+		Warn:         ui.Hex("#f4b740"),
+		WarnSoft:     ui.Hex("#f4b740").Alpha(0.14),
+		Edge:         ui.Hex("#3d4d46"),
+		EdgeSelected: ui.Hex("#5dc8a8"),
 	}
 }
 
 func lightPalette() palette {
-	// Restored from the old Tauri build (public/theme.css light tokens).
+	// 对齐官网浅色配色（浅薄荷灰底 + 白卡片 + 墨绿强调色）。
 	return palette{
-		Bg:           ui.Hex("#eef2f8"),
+		Bg:           ui.Hex("#f3f7f4"),
 		Surface:      ui.Hex("#ffffff"),
-		Surface2:     ui.Hex("#f2f6fc"),
-		Surface3:     ui.Hex("#e2eaf6"),
-		Hover:        ui.Hex("#e2eaf6"),
-		Text:         ui.Hex("#0b1220"),
-		Text2:        ui.Hex("#334155"),
-		Text3:        ui.Hex("#5d6b80"),
-		Text4:        ui.Hex("#8a98ad"),
-		Border:       ui.Hex("#d6e0ee"),
-		BorderStrong: ui.Hex("#b9c8dd"),
-		Accent:       ui.Hex("#127f4e"),
-		AccentHover:  ui.Hex("#0f6b41"),
-		AccentSoft:   ui.Hex("#127f4e").Alpha(0.12),
-		CanvasBg:     ui.Hex("#eef2f8"),
-		CanvasGrid:   ui.Hex("#d7e0ee"),
-		CanvasDot:    ui.Hex("#b6c5da"),
-		CodeBg:       ui.Hex("#f7f9fc"),
+		Surface2:     ui.Hex("#eef5f0"),
+		Surface3:     ui.Hex("#e7f2ec"),
+		Hover:        ui.Hex("#e7f2ec"),
+		Text:         ui.Hex("#0d1f18"),
+		Text2:        ui.Hex("#33483f"),
+		Text3:        ui.Hex("#64776e"),
+		Text4:        ui.Hex("#93a59c"),
+		Border:       ui.Hex("#dde7e1"),
+		BorderStrong: ui.Hex("#c4d4cb"),
+		Accent:       ui.Hex("#0f7a57"),
+		AccentHover:  ui.Hex("#0a5540"),
+		AccentSoft:   ui.Hex("#0f7a57").Alpha(0.12),
+		CanvasBg:     ui.Hex("#eef5f0"),
+		CanvasGrid:   ui.Hex("#d8e4dd"),
+		CanvasDot:    ui.Hex("#b8ccc1"),
+		CodeBg:       ui.Hex("#f7faf8"),
 		Danger:       ui.Hex("#d33a4b"),
 		DangerSoft:   ui.Hex("#d33a4b").Alpha(0.10),
-		Success:      ui.Hex("#127f4e"),
-		SuccessSoft:  ui.Hex("#127f4e").Alpha(0.10),
+		Success:      ui.Hex("#0f7a57"),
+		SuccessSoft:  ui.Hex("#0f7a57").Alpha(0.10),
 		Warn:         ui.Hex("#b45309"),
 		WarnSoft:     ui.Hex("#b45309").Alpha(0.10),
-		Edge:         ui.Hex("#9fb0c6"),
-		EdgeSelected: ui.Hex("#127f4e"),
+		Edge:         ui.Hex("#a6b9af"),
+		EdgeSelected: ui.Hex("#0f7a57"),
 	}
 }
 
@@ -108,7 +106,7 @@ func (p palette) uiTheme() *ui.Theme {
 	t.AccentPressed = p.AccentHover
 	t.InactiveAccent = p.Accent
 	if p.Dark {
-		t.AccentText = ui.Hex("#04110f")
+		t.AccentText = ui.Hex("#08130f")
 	} else {
 		t.AccentText = ui.Hex("#ffffff")
 	}
@@ -122,11 +120,11 @@ func (p palette) uiTheme() *ui.Theme {
 	t.FontSize = 13
 	t.Font = uiFont
 	if p.Dark {
-		t.Inverse = ui.Hex("#26303d")
-		t.InverseText = ui.Hex("#f2f6fb")
+		t.Inverse = ui.Hex("#1e2925")
+		t.InverseText = ui.Hex("#eef2f0")
 	} else {
-		t.Inverse = ui.Hex("#1c2530")
-		t.InverseText = ui.Hex("#f8fafc")
+		t.Inverse = ui.Hex("#0d1f18")
+		t.InverseText = ui.Hex("#f3f7f4")
 	}
 	t.Scrollbar = p.Text3.Alpha(0.42)
 	t.ScrollbarWidth = 7
@@ -134,56 +132,7 @@ func (p palette) uiTheme() *ui.Theme {
 }
 
 func categoryColor(cat string, p palette) ui.Color {
-	// Old Tauri block category palette (dark / light tokens from theme.css).
-	oldBlock := func(darkHex, lightHex string) ui.Color {
-		if p.Dark {
-			return ui.Hex(darkHex)
-		}
-		return ui.Hex(lightHex)
-	}
-	if strings.HasPrefix(cat, "component:") {
-		switch strings.TrimPrefix(cat, "component:") {
-		case "通信模组":
-			return oldBlock("#c084fc", "#7c3aed")
-		case "传感器":
-			return oldBlock("#3ddc97", "#127f4e")
-		case "执行器与显示":
-			return oldBlock("#f5a524", "#b45309")
-		case "存储与接口":
-			return oldBlock("#22d3ee", "#0e7490")
-		}
-		return p.Accent
-	}
-	if strings.HasPrefix(cat, "module:") {
-		cat = strings.TrimPrefix(cat, "module:")
-	}
-	switch cat {
-	case CatBasic, "控制流程":
-		return oldBlock("#a78bfa", "#7c3aed")
-	case CatPeripheral, "GPIO / 外设", "通信总线":
-		return oldBlock("#5aa2ff", "#2563eb")
-	case CatTool:
-		return oldBlock("#22d3ee", "#0e7490")
-	case CatConfig:
-		return oldBlock("#f472b6", "#be185d")
-	case CatNative, "自定义代码":
-		return oldBlock("#fb923c", "#c2410c")
-	case "无线模块":
-		return oldBlock("#c084fc", "#7c3aed")
-	}
-	if cat == "lora" {
-		return oldBlock("#c084fc", "#7c3aed")
-	}
-	if cat == "g24" {
-		return oldBlock("#5aa2ff", "#2563eb")
-	}
-	if cat == "rf433" {
-		return oldBlock("#f5a524", "#b45309")
-	}
-	if cat == "uwb" {
-		return oldBlock("#4ade80", "#15803d")
-	}
-	return p.Accent
+	return resolveColorKey(cat, p)
 }
 
 func alphaColor(c ui.Color, a float32) ui.Color {

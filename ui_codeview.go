@@ -3,9 +3,11 @@ package main
 import (
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -765,43 +767,189 @@ func highlightCodeLine(line, lang string, st *codeHighlightState) []codeToken {
 	}
 }
 
-// codePreviewView renders syntax-highlighted, read-only code with line numbers.
-func codePreviewView(c *ui.Context, p palette, content, path string, maxLines int) {
-	if maxLines <= 0 {
-		maxLines = 1200
+// codeTextRanges turns the same C/asm/linker tokenizer used by the read-only
+// preview into TextRanges for an editable TextArea. Start/End are rune offsets
+// into content, so the highlight stays aligned across tabs and non-ASCII text
+// such as the Chinese comments common in business code.
+type codeRangeCacheEntry struct {
+	valid   bool
+	content string
+	lang    string
+	dark    bool
+	ranges  []ui.TextRange
+}
+
+var codeRangeCacheMu sync.Mutex
+var codeRangeCache codeRangeCacheEntry
+
+const codeLiveHighlightMaxBytes = 400 << 10
+
+func codeTextRanges(content, path string, p palette) []ui.TextRange {
+	if content == "" || len(content) > codeLiveHighlightMaxBytes {
+		return nil
 	}
+	lang := codeLangForPath(path)
+	codeRangeCacheMu.Lock()
+	if codeRangeCache.valid && codeRangeCache.content == content && codeRangeCache.lang == lang && codeRangeCache.dark == p.Dark {
+		ranges := codeRangeCache.ranges
+		codeRangeCacheMu.Unlock()
+		return ranges
+	}
+	codeRangeCacheMu.Unlock()
+
+	ranges := buildCodeTextRanges(content, lang, p)
+	codeRangeCacheMu.Lock()
+	codeRangeCache = codeRangeCacheEntry{valid: true, content: content, lang: lang, dark: p.Dark, ranges: ranges}
+	codeRangeCacheMu.Unlock()
+	return ranges
+}
+
+func buildCodeTextRanges(content, lang string, p palette) []ui.TextRange {
 	lines := strings.Split(content, "\n")
+	st := &codeHighlightState{}
+	ranges := make([]ui.TextRange, 0, len(lines)*8)
+	lineStart := 0 // rune offset of the current line
+	for li, line := range lines {
+		toks := highlightCodeLine(line, lang, st)
+		before := len(ranges)
+		bytePos, runePos := 0, 0
+		ok := true
+		for _, tk := range toks {
+			if tk.Text == "" {
+				continue
+			}
+			// Some simple tokenizers rewrite markdown bullets; only style a
+			// line when every token still maps back to its exact source slice.
+			if bytePos+len(tk.Text) > len(line) || line[bytePos:bytePos+len(tk.Text)] != tk.Text {
+				ok = false
+				break
+			}
+			n := utf8.RuneCountInString(tk.Text)
+			if tk.Kind != ctPlain && n > 0 {
+				start := lineStart + runePos
+				ranges = append(ranges, ui.TextRange{Start: start, End: start + n, Color: syntaxColor(p, tk.Kind)})
+			}
+			bytePos += len(tk.Text)
+			runePos += n
+		}
+		if !ok || bytePos != len(line) {
+			ranges = ranges[:before]
+		}
+		lineStart += utf8.RuneCountInString(line)
+		if li < len(lines)-1 {
+			lineStart++ // the '\n' between lines
+		}
+	}
+	return ranges
+}
+
+type codePreviewTokenLine struct {
+	tokens []codeToken
+}
+
+type codePreviewCacheEntry struct {
+	valid     bool
+	path      string
+	content   string
+	maxLines  int
+	lines     []codePreviewTokenLine
+	truncated bool
+}
+
+var codePreviewCacheMu sync.Mutex
+var codePreviewCache codePreviewCacheEntry
+
+func highlightedPreviewLines(content, path string, maxLines int) ([]codePreviewTokenLine, bool) {
+	codePreviewCacheMu.Lock()
+	if codePreviewCache.valid && codePreviewCache.path == path && codePreviewCache.maxLines == maxLines && codePreviewCache.content == content {
+		lines, truncated := codePreviewCache.lines, codePreviewCache.truncated
+		codePreviewCacheMu.Unlock()
+		return lines, truncated
+	}
+	codePreviewCacheMu.Unlock()
+
+	rawLines := strings.Split(content, "\n")
 	truncated := false
-	if len(lines) > maxLines {
-		lines = lines[:maxLines]
+	if len(rawLines) > maxLines {
+		rawLines = rawLines[:maxLines]
 		truncated = true
 	}
 	lang := codeLangForPath(path)
 	st := &codeHighlightState{}
-	for i, line := range lines {
-		lineNo := i + 1
+	lines := make([]codePreviewTokenLine, 0, len(rawLines))
+	for _, line := range rawLines {
 		disp := strings.ReplaceAll(line, "\t", "    ")
 		toks := highlightCodeLine(disp, lang, st)
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmtLineNo(lineNo)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine()
-			ui.Row(c).Gap(0).AlignItems(ui.Center).Children(func() {
+		out := make([]codeToken, 0, len(toks))
+		for _, tk := range toks {
+			if tk.Text == "" {
+				continue
+			}
+			out = append(out, codeToken{Text: strings.ReplaceAll(tk.Text, " ", "\u00a0"), Kind: tk.Kind})
+		}
+		lines = append(lines, codePreviewTokenLine{tokens: out})
+	}
+	codePreviewCacheMu.Lock()
+	codePreviewCache = codePreviewCacheEntry{valid: true, path: path, content: content, maxLines: maxLines, lines: lines, truncated: truncated}
+	codePreviewCacheMu.Unlock()
+	return lines, truncated
+}
+
+// codePreviewView renders syntax-highlighted, selectable code with line numbers.
+// A Selectable container shares one text selection across all lines; CopyData
+// converts display non-breaking spaces back to ordinary spaces so copied C code
+// is valid and line numbers are never included.
+func codePreviewView(c *ui.Context, p palette, content, path string, maxLines int) {
+	if maxLines <= 0 {
+		maxLines = 1200
+	}
+	lines, truncated := highlightedPreviewLines(content, path, maxLines)
+	ui.Column(c).Gap(4).FillWidth().Selectable().CopyData(func(parts []ui.SelectedText) transfer.Data {
+		out := make([]string, 0, len(parts))
+		for _, part := range parts {
+			runes := []rune(part.Text)
+			start, end := part.Start, part.End
+			if start < 0 {
+				start = 0
+			}
+			if end > len(runes) {
+				end = len(runes)
+			}
+			if start > end {
+				start, end = end, start
+			}
+			if start > len(runes) {
+				start = len(runes)
+			}
+			if end < 0 {
+				end = 0
+			}
+			s := string(runes[start:end])
+			s = strings.ReplaceAll(s, "\u00a0", " ")
+			out = append(out, s)
+		}
+		return transfer.TextData(strings.Join(out, "\n"))
+	}).Children(func() {
+		for i, line := range lines {
+			lineNo := i + 1
+			toks := line.tokens
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				textT(c, fmtLineNo(lineNo)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine().Unselectable()
 				if len(toks) == 0 {
-					ui.Text(c, " ").Font(monoFont).FontSize(12.2).TextColor(p.Text2).SingleLine()
+					ui.RichText(c, ui.Span{Text: " ", Color: p.Text2}).Font(monoFont).FontSize(12.2).SingleLine()
 					return
 				}
+				spans := make([]ui.Span, 0, len(toks))
 				for _, tk := range toks {
-					if tk.Text == "" {
-						continue
-					}
-					rendered := strings.ReplaceAll(tk.Text, " ", "\u00a0")
-					ui.Text(c, rendered).Font(monoFont).FontSize(12.2).TextColor(syntaxColor(p, tk.Kind)).SingleLine()
+					spans = append(spans, ui.Span{Text: tk.Text, Color: syntaxColor(p, tk.Kind), Font: monoFont, Size: 12.2})
 				}
+				ui.RichText(c, spans...).Font(monoFont).FontSize(12.2).TextColor(p.Text2).SingleLine()
 			})
-		})
-	}
-	if truncated {
-		ui.Text(c, fmtPreviewTruncated(maxLines)).FontSize(11).TextColor(p.Text3).Padding(4, 0)
-	}
+		}
+		if truncated {
+			textT(c, fmtPreviewTruncated(maxLines)).FontSize(11).TextColor(p.Text3).Padding(4, 0).Unselectable()
+		}
+	})
 }
 
 func fmtLineNo(n int) string {
