@@ -28,6 +28,9 @@ type Project struct {
 	ExtraSources       map[string]string `json:"extraSources,omitempty"`
 	ImportNotes        []string          `json:"importNotes,omitempty"`
 	Settings           ProjectSettings   `json:"settings"`
+	// Variables are user-created, typed project variables that can be picked
+	// from every block's variable selector and are declared once in blocks.c.
+	Variables []VarDef `json:"variables,omitempty"`
 	// ExportDir remembers the last export folder so the header "导出工程"
 	// button can update that folder in one click.
 	ExportDir string `json:"exportDir,omitempty"`
@@ -36,6 +39,9 @@ type Project struct {
 	// AIChatFlow persists the multi-turn assistant state machine so reopening
 	// the project resumes the pending questions/cards where the user left off.
 	AIChatFlow *AIChatFlow `json:"aiChatFlow,omitempty"`
+	// AIDebug stores recent AI request/response diagnostics (raw model output,
+	// HTTP status/body, browser proxy attempts, errors) inside the project file.
+	AIDebug []AIDebugTurn `json:"aiDebug,omitempty"`
 	// History stores traceable operation nodes, rollback pointer and forward
 	// branch snapshots for the in-project timeline.
 	History *ProjectTimeline `json:"history,omitempty"`
@@ -52,6 +58,11 @@ type Routine struct {
 	// Signature preserves the original C function signature for imported or
 	// reverse-engineered subroutines (e.g. "void OnTxDone(void)").
 	Signature string `json:"signature,omitempty"`
+	// Pinned keeps a routine at the top of the sidebar's routine list.
+	Pinned bool `json:"pinned,omitempty"`
+	// Order is the persisted manual position in the sidebar's routine list
+	// (1-based; 0 means the routine has not been manually ordered yet).
+	Order int `json:"order,omitempty"`
 }
 
 // Block is one visual code block on a routine canvas.
@@ -67,6 +78,10 @@ type Block struct {
 	// down), 2 = horizontal head on the right (flow left), 3 = vertical
 	// head on the bottom (flow up).
 	Rotation int `json:"rotation,omitempty"`
+	// Disabled marks a block as temporarily bypassed for debugging: it stays
+	// visible and fully wired on the canvas, but code generation skips it and
+	// continues from its continuation output port.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Edge connects an output port of one block to an input port of another.
@@ -257,6 +272,20 @@ func (p *Project) AddBlock(r *Routine, defType string, x, y float32) *Block {
 	if def == nil {
 		return nil
 	}
+	aliasModel := ""
+	if isOLEDModelTextAliasDef(def) {
+		aliasModel = def.ModelName
+		if native := BlockDefByType("oled.show"); native != nil {
+			defType = "oled.show"
+			def = native
+		}
+	}
+	if nativeType := oledModelControlAliasType(def); nativeType != "" {
+		if native := BlockDefByType(nativeType); native != nil {
+			defType = nativeType
+			def = native
+		}
+	}
 	chip := ChipByName(p.Chip)
 	b := &Block{
 		ID:     p.NextBlockID(),
@@ -271,7 +300,11 @@ func (p *Project) AddBlock(r *Routine, defType string, x, y float32) *Block {
 			b.Params[pd.Key] = pd.Default
 		}
 	}
+	if aliasModel != "" {
+		b.Params["model"] = aliasModel
+	}
 	NormalizeBlockParams(b, chip, p, r)
+	p.assignBlockAutomation(b)
 	r.Blocks = append(r.Blocks, b)
 	return b
 }
@@ -322,11 +355,13 @@ func (p *Project) DuplicateBlock(r *Routine, id string) *Block {
 		Y:        src.Y + 36,
 		Params:   map[string]string{},
 		Rotation: src.Rotation,
+		Disabled: src.Disabled,
 	}
 	for k, v := range src.Params {
 		dst.Params[k] = v
 	}
 	r.Blocks = append(r.Blocks, dst)
+	p.assignBlockAutomationEx(dst, true)
 	return dst
 }
 
@@ -402,6 +437,7 @@ func (p *Project) RemoveEdge(r *Routine, id string) bool {
 
 // NormalizeForChip makes every parameter valid for the project's chip.
 func (p *Project) NormalizeForChip() {
+	p.NormalizeVariables()
 	chip := ChipByName(p.Chip)
 	for _, r := range p.Routines {
 		for _, b := range r.Blocks {
@@ -437,6 +473,42 @@ func NormalizeBlockParams(b *Block, chip *ChipSpec, p *Project, r *Routine) {
 	if chip == nil {
 		chip = ChipByName(DefaultChipName)
 	}
+	if nativeType := oledModelControlAliasType(def); nativeType != "" {
+		val := strings.TrimSpace(b.Params["value"])
+		inst := strings.TrimSpace(b.Params["instance"])
+		b.Params = map[string]string{}
+		if inst != "" {
+			b.Params["instance"] = inst
+		}
+		switch nativeType {
+		case "oled.invert":
+			mode := "反色显示"
+			low := strings.ToLower(val)
+			if val == "正常显示" || val == "正常" || low == "0" || low == "false" || low == "off" || low == "normal" {
+				mode = "正常显示"
+			}
+			b.Params["mode"] = mode
+		case "oled.power":
+			mode := "开启显示"
+			low := strings.ToLower(val)
+			if strings.Contains(val, "关闭") || strings.Contains(val, "关") || low == "0" || low == "false" || low == "off" || strings.Contains(low, "display off") {
+				mode = "关闭显示"
+			}
+			b.Params["mode"] = mode
+		case "oled.contrast":
+			if val == "" {
+				val = "100"
+			}
+			b.Params["value"] = val
+		}
+		b.Type = nativeType
+		if native := BlockDefByType(nativeType); native != nil {
+			if strings.TrimSpace(b.Label) == "" {
+				b.Label = native.Name
+			}
+			def = native
+		}
+	}
 	if def.OpType != "" {
 		if def.ModelKind == "module" && def.ModelName != "" {
 			b.Params["module"] = def.ModelName
@@ -448,6 +520,59 @@ func NormalizeBlockParams(b *Block, chip *ChipSpec, p *Project, r *Routine) {
 			if def.ModelName != "" {
 				b.Params["model"] = def.ModelName
 			}
+			if def.FamilyID == "oled" && def.OpType == "component.write" && strings.HasSuffix(def.Type, ".write_text") {
+				ch := strings.TrimSpace(b.Params["channel"])
+				if _, ok := b.Params["line"]; !ok {
+					if line := oledWriteChannelLine(ch); line != "" {
+						b.Params["line"] = line
+					}
+				}
+				if _, ok := b.Params["font"]; !ok && strings.Contains(ch, "8x8") {
+					b.Params["font"] = "8x8"
+				}
+			}
+		}
+	}
+	if isOLEDModelTextAliasDef(def) {
+		oldName := def.Name
+		if strings.TrimSpace(b.Params["model"]) == "" {
+			b.Params["model"] = def.ModelName
+		}
+		if strings.TrimSpace(b.Params["text"]) == "" {
+			b.Params["text"] = b.Params["value"]
+		}
+		b.Type = "oled.show"
+		delete(b.Params, "component")
+		if native := BlockDefByType("oled.show"); native != nil {
+			if strings.TrimSpace(b.Label) == "" || b.Label == oldName {
+				b.Label = native.Name
+			}
+			def = native
+		}
+	}
+	if b.Type == "oled.show" {
+		if ch := strings.TrimSpace(b.Params["channel"]); ch != "" {
+			if line := oledWriteChannelLine(ch); line != "" {
+				b.Params["line"] = line
+			}
+			if strings.Contains(ch, "8x8") {
+				b.Params["font"] = "8x8"
+			}
+			delete(b.Params, "channel")
+		}
+	}
+	if b.Type == "uart.send" {
+		// Legacy serial blocks embedded trailing CR/LF (or literal "\r\n") in
+		// the data text. Migrate that ending once into the explicit checkbox
+		// params so existing projects keep the same output and new edits do not
+		// double the newline.
+		_, hasCR := b.Params["cr"]
+		_, hasLF := b.Params["lf"]
+		if !hasCR && !hasLF && b.Params["data"] != "" {
+			rest, cr, lf := splitTrailingUARTRawLineEnding(b.Params["data"])
+			b.Params["data"] = rest
+			b.Params["cr"] = boolParamValue(cr)
+			b.Params["lf"] = boolParamValue(lf)
 		}
 	}
 	for _, pd := range def.Params {
@@ -455,8 +580,37 @@ func NormalizeBlockParams(b *Block, chip *ChipSpec, p *Project, r *Routine) {
 		if val == "" {
 			val = pd.Default
 		}
+		// Legacy lorawan.* blocks without an explicit module inherit the
+		// project's initialized SPI LoRa module instead of the newer Ra-08 default.
+		if pd.Key == "module" && strings.HasPrefix(b.Type, "lorawan" + ".") && val == "Ra-08" {
+			for _, r := range p.Routines {
+				for _, ib := range r.Blocks {
+					if blockBaseType(ib.Type) == "module.init" && strings.TrimSpace(ib.Params["module"]) != "" {
+						if m := ModuleByName(ib.Params["module"]); m != nil && m.Category == "lora" {
+							val = m.Name
+						}
+					}
+				}
+			}
+		}
 		val = normalizeParamValue(pd, val, chip, p, r)
 		b.Params[pd.Key] = val
+	}
+	if b.Type == "module.init" {
+		if m := ModuleByName(b.Params["module"]); isPan3120PModule(m) {
+			// 老工程或通用 module.init 拖入 Ai-SG01-P 时 params 里可能还没有
+			// cps/csd，这里补上实物默认引脚，保证 UI、校验和代码生成一致。
+			for _, k := range []string{"cps", "csd"} {
+				if v := strings.TrimSpace(b.Params[k]); v == "" || v == "-" {
+					b.Params[k] = pan3120GcPin(b, k)
+				}
+			}
+		}
+	}
+	if eb := oledEffectiveInitBlock(b); eb != nil {
+		for k, v := range eb.Params {
+			b.Params[k] = v
+		}
 	}
 }
 
@@ -465,7 +619,12 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 		chip = ChipByName(DefaultChipName)
 	}
 	switch pd.Kind {
+	case "checkbox":
+		return boolParamValue(parseBoolParam(val))
 	case "pin":
+		if strings.TrimSpace(val) == "" && strings.TrimSpace(pd.Default) == "" {
+			return ""
+		}
 		if chip != nil {
 			if chip.HasPin(val) {
 				return val
@@ -595,6 +754,7 @@ func (p *Project) DeepCopy() *Project {
 		cp.Routines = []*Routine{}
 	}
 	cp.EnsureSettings()
+	cp.NormalizeVariables()
 	for _, r := range cp.Routines {
 		if r.Blocks == nil {
 			r.Blocks = []*Block{}
@@ -630,6 +790,18 @@ func (p *Project) HistoryJSON() string {
 }
 
 func projectFromJSON(raw string) (*Project, error) {
+	return projectFromJSONMode(raw, false)
+}
+
+// projectFromJSONPreserveChip parses a project without replacing an unknown
+// chip with the default. Used for .tilemcu files so the caller can load the
+// lazy chip catalogue chunk and retry, or report the unsupported chip instead
+// of silently downgrading it.
+func projectFromJSONPreserveChip(raw string) (*Project, error) {
+	return projectFromJSONMode(raw, true)
+}
+
+func projectFromJSONMode(raw string, preserveChip bool) (*Project, error) {
 	var p Project
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return nil, err
@@ -653,10 +825,11 @@ func projectFromJSON(raw string) (*Project, error) {
 			}
 		}
 	}
-	if ChipByName(p.Chip) == nil {
+	if !preserveChip && ChipByName(p.Chip) == nil {
 		p.Chip = DefaultChipName
 	}
 	p.EnsureSettings()
+	p.NormalizeVariables()
 	return &p, nil
 }
 

@@ -59,7 +59,7 @@ func ModuleNamesMatching(query string) []string {
 func ModuleNamesForCategory(cat string) []string {
 	out := []string{}
 	for _, m := range moduleDB {
-		if cat == "" || m.Category == cat {
+		if moduleCategoryMatches(cat, m.Category) {
 			out = append(out, m.Name)
 		}
 	}
@@ -100,6 +100,37 @@ func ModuleCategoryLabel(cat string) string {
 		return "蓝牙串口"
 	case "gnss":
 		return "GNSS"
+	// 阶段1：2596 缺口清单新增的 15 个模组分类
+	case "zigbee":
+		return "Zigbee / Thread / Matter"
+	case "ble_soc":
+		return "BLE SoC / 蓝牙模组"
+	case "wifi6":
+		return "WiFi 4/6/6E / HaLow"
+	case "sub1g":
+		return "Sub-1GHz FSK / OOK"
+	case "cellular":
+		return "蜂窝 4G/5G / RedCap"
+	case "gnss_rtk":
+		return "GNSS / RTK / 北斗"
+	case "lorawan_node":
+		return "LoRaWAN 节点模组"
+	case "nfc_rfid":
+		return "NFC / RFID 模组"
+	case "uwb_chip":
+		return "UWB 测距定位"
+	case "satellite":
+		return "卫星通信"
+	case "storage_power":
+		return "存储 / 安全 / 电源模组"
+	case "camera":
+		return "摄像头 / 视觉模组"
+	case "display":
+		return "显示模组"
+	case "wired_bus":
+		return "有线接口 / 工业总线"
+	case "audio_voice":
+		return "音频 / 语音模组"
 	}
 	return "无线"
 }
@@ -113,11 +144,25 @@ func ModuleHeaderFile(m ModuleSpec) string {
 	return strings.ToLower(m.Slug) + "_driver.h"
 }
 
-// ModuleSeriesNames returns every model of a category.
+func moduleCategoryMatches(want, cat string) bool {
+	want = strings.TrimSpace(want)
+	if want == "" || want == "all" {
+		return true
+	}
+	for _, token := range strings.Split(want, ",") {
+		if strings.TrimSpace(token) == cat {
+			return true
+		}
+	}
+	return false
+}
+
+// ModuleSeriesNames returns every model of a category (comma-separated
+// categories such as "lora,lorawan" are supported).
 func ModuleSeriesNames(cat string) []string {
 	out := []string{}
 	for _, m := range moduleDB {
-		if m.Category == cat {
+		if moduleCategoryMatches(cat, m.Category) {
 			out = append(out, m.Name)
 		}
 	}
@@ -157,6 +202,37 @@ func ModuleCapabilitySummary(cat string) string {
 		return sleep + "UART 初始化 / AT 指令 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
 	case "uwb":
 		return sleep + "UART 初始化 / AT 指令 / 测距 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+	// 阶段1：2596 缺口清单新增分类的能力描述（阶段2 按 profile 补齐驱动操作集）
+	case "zigbee":
+		return sleep + "SPI/UART 初始化 / Zigbee·Thread·Matter 节点配置 / 入网与组播 / 报告属性读写 / 发送 / 接收 / 回调"
+	case "ble_soc":
+		return sleep + "UART/SPI 初始化 / BLE 广播与连接参数配置 / GATT 服务读写 / 发送 / 接收 / 收到消息回调 / 中断事件回调"
+	case "wifi6":
+		return sleep + "SDIO/SPI/UART 初始化 / WiFi 4·6·6E·HaLow 扫描与热点连接 / TCP·UDP·MQTT / 发送 / 接收 / URC 监听"
+	case "sub1g":
+		return sleep + "SPI/UART 初始化 / Sub-1GHz FSK·OOK·GFSK 频率与速率配置 / 发送 / 接收 / RSSI / 收到消息回调"
+	case "cellular":
+		return sleep + "UART 初始化 / AT 指令 / SIM 与注网 / CSQ 信号 / TCP·UDP·MQTT / 注网状态 URC / 低功耗模式"
+	case "gnss_rtk":
+		return sleep + "UART 初始化 / NMEA-0183 与 RTCM 差分接收 / 经纬度·UTC·卫星数·定位精度读取 / 回调"
+	case "lorawan_node":
+		return sleep + "SPI/UART 初始化 / LoRaWAN 参数配置 / OTAA·ABP 入网 / 上行发送 / 下行接收 / 收到消息回调"
+	case "nfc_rfid":
+		return sleep + "SPI/UART 初始化 / 寻卡与防冲突 / UID 与扇区读写 / NFC 标签读写 / 回调"
+	case "uwb_chip":
+		return sleep + "SPI/UART 初始化 / UWB 信道与天线配置 / 测距与定位 / 发送 / 接收 / 回调"
+	case "satellite":
+		return sleep + "UART 初始化 / AT 指令 / 短报文与卫星链路注册 / 发送 / 接收 / URC 监听"
+	case "storage_power":
+		return sleep + "I2C/SPI/GPIO 初始化 / FRAM·Flash 读写擦除 / 加密认证 / 电池充放电与电源路径管理 / 状态读取"
+	case "camera":
+		return sleep + "DCMI/SPI/UART 初始化 / 图像传感器寄存器配置 / 帧捕获 / 视觉识别结果读取 / 回调"
+	case "display":
+		return sleep + "SPI/I2C 初始化 / 显示控制器配置 / 显存刷新 / 局部刷新 / 背光与休眠控制"
+	case "wired_bus":
+		return sleep + "UART/SPI/USB 初始化 / USB-UART·CAN·RS485·以太网配置 / 帧发送 / 帧接收 / 中断回调"
+	case "audio_voice":
+		return sleep + "UART/I2S/SPI 初始化 / 音频编解码与功放配置 / 语音识别与播报 / 音量控制 / 回调"
 	}
 	return sleep + "初始化 / 发送 / 接收 / 指令 / 回调"
 }

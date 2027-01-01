@@ -77,7 +77,7 @@ func DecodeProjectFile(raw []byte) (*Project, error) {
 		// If the document is not a TileMCU wrapper (no format marker), it is
 		// still safe to unwrap when a project payload exists.
 		if probe.Format == "" || strings.Contains(strings.ToLower(probe.Format), "tilemcu") {
-			p, err := projectFromJSON(string(probe.Project))
+			p, err := projectFromJSONPreserveChip(string(probe.Project))
 			if err != nil {
 				return nil, fmt.Errorf("解析工程内容失败：%w", err)
 			}
@@ -87,7 +87,7 @@ func DecodeProjectFile(raw []byte) (*Project, error) {
 			return p, nil
 		}
 	}
-	p, err := projectFromJSON(string(raw))
+	p, err := projectFromJSONPreserveChip(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("不是有效的 TileMCU 工程文件：%w", err)
 	}
@@ -95,6 +95,30 @@ func DecodeProjectFile(raw []byte) (*Project, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// DecodeProjectFileWithChipCatalog decodes a project, consulting the optional
+// chip catalogue loader only when the project uses a chip that is not in the
+// built-in list. Built-in chips such as STM32F103C8T6 must stay openable even
+// when the browser build cannot fetch web/chunks/chip_catalog.json.gz.
+func DecodeProjectFileWithChipCatalog(raw []byte, ensureChipCatalog func() error) (*Project, error) {
+	p, err := DecodeProjectFile(raw)
+	if err == nil {
+		return p, nil
+	}
+	if ensureChipCatalog == nil || !IsUnsupportedChipError(err) {
+		return nil, err
+	}
+	if waitErr := ensureChipCatalog(); waitErr != nil {
+		return nil, fmt.Errorf("%v；加载芯片目录失败：%w", err, waitErr)
+	}
+	return DecodeProjectFile(raw)
+}
+
+// IsUnsupportedChipError reports whether err came from an unknown chip model
+// that may still be resolved after the lazy chip catalogue chunk loads.
+func IsUnsupportedChipError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "不支持的芯片型号")
 }
 
 func validateLoadedProject(p *Project) error {

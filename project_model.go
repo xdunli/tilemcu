@@ -5,24 +5,26 @@ import (
 )
 
 // ProjectSettings is the IDE-agnostic project abstraction layer. It describes
-// how the unified project model is rendered by platform adapters (Keil MDK,
-// CMake, bare-metal Makefile).
+// how the unified project model is rendered by platform adapters (Keil MDK/C51,
+// CMake, bare-metal Makefile, IAR EWARM, STM32CubeIDE, MounRiver Studio,
+// PlatformIO, VS Code, SEGGER Embedded Studio, Eclipse CDT, Microchip Studio,
+// Arduino IDE, source-only).
 type ProjectSettings struct {
-	TargetPlatform string   `json:"targetPlatform"` // keil, cmake, makefile (single active export target)
-	Toolchain      string   `json:"toolchain"`      // armcc6, armcc5, gnu
-	CStandard      string   `json:"cStandard"`      // c11, c99, gnu11
-	OptLevel       string   `json:"optLevel"`       // -O0, -O1, -O2, -O3, -Os
-	FloatABI       string   `json:"floatAbi"`       // soft, softfp, hard
-	Defines        []string `json:"defines,omitempty"`
-	IncludePaths   []string `json:"includePaths,omitempty"`
-	LinkerScript   string   `json:"linkerScript,omitempty"`
-	StartupFile    string   `json:"startupFile,omitempty"`
-	Libraries      []string `json:"libraries,omitempty"`
+	TargetPlatform  string   `json:"targetPlatform"` // keil, cmake, makefile, iar, stm32cubeide, mounriver, platformio, vscode, ses, eclipse-cdt, microchipstudio, arduino, source (single active export target)
+	Toolchain       string   `json:"toolchain"`      // armcc6, armcc5, gnu
+	CStandard       string   `json:"cStandard"`      // c11, c99, gnu11
+	OptLevel        string   `json:"optLevel"`       // -O0, -O1, -O2, -O3, -Os
+	FloatABI        string   `json:"floatAbi"`       // soft, softfp, hard
+	Defines         []string `json:"defines,omitempty"`
+	IncludePaths    []string `json:"includePaths,omitempty"`
+	LinkerScript    string   `json:"linkerScript,omitempty"`
+	StartupFile     string   `json:"startupFile,omitempty"`
+	Libraries       []string `json:"libraries,omitempty"`
 	SelectedSources []string `json:"selectedSources,omitempty"`
 }
 
 var (
-	validTargetPlatforms = []string{"keil", "cmake", "makefile"}
+	validTargetPlatforms = []string{"keil", "cmake", "makefile", "iar", "stm32cubeide", "mounriver", "platformio", "vscode", "ses", "eclipse-cdt", "microchipstudio", "arduino", "source"}
 	validToolchains      = []string{"armcc6", "armcc5", "gnu", "c51"}
 	validCStandards      = []string{"c11", "c99", "gnu11"}
 	validOptLevels       = []string{"-O0", "-O1", "-O2", "-O3", "-Os"}
@@ -43,7 +45,7 @@ func DefaultProjectSettings(chipName string) ProjectSettings {
 		TargetPlatform: "keil",
 		Toolchain:      "armcc6",
 		CStandard:      "c11",
-		OptLevel:       "-O0",
+		OptLevel:       "-Os",
 		FloatABI:       "soft",
 		Defines:        []string{"TILEMCU_GENERATED"},
 		IncludePaths:   []string{"Core/Inc", "drivers"},
@@ -98,10 +100,14 @@ func (p *Project) NormalizeSettings() {
 		return
 	}
 	s := &p.Settings
-	s.TargetPlatform = normalizeChoice(s.TargetPlatform, validTargetPlatforms, "keil")
+	if c := canonicalExportTarget(s.TargetPlatform); c != "" {
+		s.TargetPlatform = c
+	} else {
+		s.TargetPlatform = "keil"
+	}
 	s.Toolchain = normalizeChoice(s.Toolchain, validToolchains, "armcc6")
 	s.CStandard = normalizeChoice(s.CStandard, validCStandards, "c11")
-	s.OptLevel = normalizeChoice(s.OptLevel, validOptLevels, "-O0")
+	s.OptLevel = normalizeChoice(s.OptLevel, validOptLevels, "-Os")
 	s.FloatABI = normalizeChoice(s.FloatABI, validFloatABIs, "soft")
 	s.Defines = cleanStringList(s.Defines)
 	s.IncludePaths = cleanStringList(s.IncludePaths)

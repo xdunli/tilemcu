@@ -16,8 +16,11 @@ type ComponentSpec struct {
 	Interface     string
 	Models        string // complete model / alias list, ' / ' or '、' separated
 	Summary       string
+	MountNote     string // optional direct-solder assembly note (芯片上板)
 	DefaultBus    string
 	DefaultPin    string
+	DefaultPin2   string // optional second pin (I2C SDA / UART RX / multi-pin actuator)
+	DefaultPin3   string // optional third pin (3-pin actuator)
 	DefaultAddr   string
 	ReadChannels  string
 	WriteChannels string
@@ -81,7 +84,7 @@ func buildComponents() []ComponentSpec {
 
 		// ======================= 传感器 =======================
 		cSpec("dht", "传感器", "DHT 单总线温湿度传感器", "单总线 GPIO",
-			"DHT11 / DHT11-N / DHT12 / DHT22 / DHT22-N / AM2302 / AM2301 / AM2301A / AM2302B / AM2320 / CM2302 / XY-DHT22 / GY-DHT11",
+			"DHT11 / DHT11-N / DHT12 / DHT22 / DHT22-N / AM2302 / AM2301 / AM2301A / AM2302B / AM2320 / CM2302 / XY-DHT22 / GY-DHT11 / 温湿传感器 / 温湿度传感器模块 / 单总线温湿传感器 / 温湿度传感器",
 			"单总线温湿度读取（温度 ℃ / 湿度 %RH）；读取间隔 ≥1s（DHT11）/2s（DHT22）", true, false),
 		cSpec("th_i2c", "传感器", "I2C 温湿度传感器", "I2C",
 			"SHT20 / SHT21 / SHT25 / SHT30 / SHT31 / SHT35 / SHT40 / SHT41 / SHT45 / SHTC3 / SHT3X / SHT4X / AHT10 / AHT15 / AHT20 / AHT21 / AHT25 / AHT30 / HDC1080 / HDC2080 / HDC2010 / Si7021 / Si7020 / HTU21D / HTU21DF / HS3001 / HS3002 / HS3003 / HS3004 / SHT85 / SHT71 / SHT75 / AM2320 / AM2321 / AM2322 / CHT8305 / CHT8310 / CHT8320",
@@ -99,10 +102,10 @@ func buildComponents() []ComponentSpec {
 			"SGP30 / SGP40 / SGP41 / SGP48 / SGP49 / SGPC3 / CCS811 / CCS811B / CCS801 / SCD30 / SCD40 / SCD41 / SCD42 / T6603-5 / T6713 / T6703 / K30 / K30-D / K30-F / Sensirion SCD4x / Sensirion SGP4x",
 			"eCO2 / TVOC / NDIR CO2 浓度读取、基线校准与温湿度补偿", true, true),
 		cSpec("co2_uart", "传感器", "CO2 传感器（UART 串口）", "UART",
-			"MH-Z19 / MH-Z19B / MH-Z19C / MH-Z19D / MH-Z19E / MH-Z14 / MH-Z14A / MH-Z16 / MH-Z18 / MH-Z132 / MH-Z154 / MH-Z192 / MH-Z19C-T / COZIR-A / COZIR-LP / COZIR-W / CozIR-Explorer / S8-0053 / S8-0063 / S8-3V / T6613 / T6615 / T6703 / T6713 / SenseAir S8 / Winsen MH-Z19B",
+			"MH-Z19 / MH-Z19B / MH-Z19C / MH-Z19D / MH-Z19E / MH-Z14 / MH-Z14A / MH-Z16 / MH-Z18 / MH-Z132 / MH-Z154 / MH-Z192 / MH-Z19C-T / JW01 / JW01-CO2 / JW01-CO2-V2.2 / JW01-V2.2 / JW01-3IN1 / COZIR-A / COZIR-LP / COZIR-W / CozIR-Explorer / S8-0053 / S8-0063 / S8-3V / T6613 / T6615 / T6703 / T6713 / SenseAir S8 / Winsen MH-Z19B / 二氧化碳传感器 / 二氧化碳变送器 / CO2传感器 / CO2变送器 / 红外二氧化碳传感器",
 			"串口 NDIR CO2 传感器：读取 CO2 ppm、ABC 自校准、零点校准、量程设置", true, true),
 		cSpec("mq_gas", "传感器", "MQ 系列气体 / 烟雾传感器（ADC）", "ADC",
-			"MQ-2 / MQ-2B / MQ-2S / MQ-3 / MQ-3B / MQ-4 / MQ-4S / MQ-5 / MQ-6 / MQ-7 / MQ-7B / MQ-8 / MQ-8B / MQ-9 / MQ-9B / MQ-135 / MQ-135B / MQ-136 / MQ-137 / MQ-138 / MQ-214 / MQ-216 / MQ-303A / MQ-306A / MQ-307A / MQ-309A / MQ-309B / MQ-309C / AQ-2 / AQ-3 / AQ-4",
+			"MQ-2 / MQ-2B / MQ-2S / MQ-3 / MQ-3B / MQ-4 / MQ-4S / MQ-5 / MQ-6 / MQ-7 / MQ-7B / MQ-8 / MQ-8B / MQ-9 / MQ-9B / MQ-135 / MQ-135B / MQ-136 / MQ-137 / MQ-138 / MQ-214 / MQ-216 / MQ-303A / MQ-306A / MQ-307A / MQ-309A / MQ-309B / MQ-309C / AQ-2 / AQ-3 / AQ-4 / 空气质量传感器 / 空气异味传感器",
 			"ADC 采集气敏电压并换算 ppm；含预热、RL 负载校准、R0 零点标定、报警阈值", true, false),
 		cSpec("dust_uart", "传感器", "粉尘 / 颗粒物传感器（UART）", "UART",
 			"PMS5003 / PMS5003S / PMS5003T / PMS5003ST / PMS7003 / PMS7003M / PMS7003P / PMS7003T / PMSA003 / PMSA003I / PMSX003 / PMS6003 / PMS5300 / PMS8003 / ZH03A / ZH03B / ZH06 / ZH07 / ZH08 / SDS011 / SDS018 / SDS021 / SDS198 / HM3301 / HM3302 / SM-UART-04L",
@@ -110,7 +113,7 @@ func buildComponents() []ComponentSpec {
 		cSpec("dust_adc", "传感器", "Sharp 粉尘传感器（ADC / PWM）", "ADC",
 			"GP2Y1010AU0F / GP2Y1010AU0F-1 / GP2Y1014AU0F / GP2Y1023AU0F / GP2Y1051AU0F / SHARP GP2Y1010AU0F",
 			"红外 LED 脉冲驱动 + ADC 采样，换算粉尘浓度 μg/m³", true, false),
-		cSpec("light_i2c", "传感器", "光照 / 环境光传感器（I2C）", "I2C",
+		cSpec("light_i2c", "传感器", "光照传感器 / BH1750 / 环境光传感器（I2C）", "I2C",
 			"BH1750 / BH1750FVI / BH1721 / BH1721FVC / BH1745 / BH1745NUC / BH1749 / BH1749NUC / BH1751 / BH1780 / TSL2561 / TSL2560 / TSL2591 / TSL25911 / VEML7700 / VEML6030 / VEML6035 / VEML6070 / VEML6075 / OPT3001 / OPT3002 / OPT3004 / OPT3006 / OPT3007 / MAX44009 / MAX44007 / APDS-9930 / APDS-9960 / LTR-303 / LTR-329 / LTR-308 / LTR-559 / ISL29023 / ISL29035",
 			"光照强度 lx、RGB/色温、UV、接近/手势检测与阈值中断", true, true),
 		cSpec("light_adc", "传感器", "光敏电阻 / 模拟光照传感器（ADC）", "ADC",
@@ -227,8 +230,8 @@ func buildComponents() []ComponentSpec {
 			"28BYJ-48 / 28BYJ-48-5V / 28BYJ-48-12V / ULN2003 / ULN2003A / ULN2003APG / ULN2803 / A4988 / A4988-A / DRV8825 / DRV8825-A / DRV8880 / DRV8824 / DRV8823 / DRV8811 / TMC2100 / TMC2130 / TMC2208 / TMC2209 / TMC2225 / TMC2226 / TMC2160 / TMC5160 / TMC4671 / TB6600 / TB6560 / TB67S109A / TB67S128FTG / LV8729 / S109 / ST820 / ST820A / ST820B / DM542 / DM556 / DM860 / EM542S / 42 步进电机 / 42BYGH / 42HS48 / NEMA17 / NEMA23 / 17HS4401 / 17HS8401 / 23HS8430 / JK42HS48-2504 / 步进电机",
 			"脉冲/方向或四相拍序驱动，步数/角度/速度/加减速与限位回零", true, true),
 		cSpec("motor", "执行器与显示", "直流电机 / 风扇 / 水泵驱动", "PWM / GPIO",
-			"L298N / L298P / L9110 / L9110S / L9110H / TB6612FNG / TB6612 / DRV8833 / DRV8870 / DRV8871 / DRV8874 / DRV8876 / DRV8251 / BTS7960 / BTS7970 / BTS7961 / AT8236 / AT8870 / TA6586 / RZ7889 / MX1508 / MX1919 / A4950 / A4953 / A4954 / BTN7971B / IR2110 / IR2104 / IRF3205 / 2N2222 / S8050 / S8550 / 130 电机 / 370 电机 / 520 电机 / 775 电机 / RS-380 / RS-385 / RZ-380 / N20 / N20 减速电机 / GA12-N20 / JGY370 / 微型水泵 / 隔膜水泵 / 蠕动泵 / 12V 水泵 / 5V 水泵 / 直流风扇 / 散热风扇",
-			"正反转、PWM 调速、软启动、刹车/滑行、电流采样与堵转保护", true, true),
+			"L298N / L298P / L9110 / L9110S / L9110H / TB6612FNG / TB6612 / DRV8833 / DRV8870 / DRV8871 / DRV8874 / DRV8876 / DRV8251 / BTS7960 / BTS7970 / BTS7961 / AT8236 / AT8870 / TA6586 / RZ7889 / MX1508 / MX1919 / A4950 / A4953 / A4954 / BTN7971B / IR2110 / IR2104 / IRF3205 / 2N2222 / S8050 / S8550 / 130 电机 / 370 电机 / 520 电机 / 775 电机 / RS-380 / RS-385 / RZ-380 / N20 / N20 减速电机 / GA12-N20 / JGY370 / 微型水泵 / 隔膜水泵 / 蠕动泵 / 12V 水泵 / 5V 水泵 / 直流风扇 / 散热风扇 / 风扇 / 温控风扇 / 换气扇 / 排风扇 / 水泵 / 抽水泵 / 排水泵 / 增压泵 / 雾化加湿器 / 雾化器 / 加湿器 / 超声波雾化模块 / 雾化片驱动",
+			"正反转、PWM 调速（PA6/PA7/PB0/PB1/PA0~PA3/PA8/PB8 等硬件定时器引脚）、无定时器引脚自动开关控制、软启动、刹车/滑行", true, true),
 		cSpec("buzzer", "执行器与显示", "蜂鸣器 / 报警器", "GPIO / PWM",
 			"有源蜂鸣器 / 无源蜂鸣器 / 5V 有源蜂鸣器 / 3.3V 有源蜂鸣器 / 12V 有源蜂鸣器 / 5V 无源蜂鸣器 / 3.3V 无源蜂鸣器 / SMD 蜂鸣器 / 贴片蜂鸣器 / 压电蜂鸣器 / 电磁式蜂鸣器 / 一体式蜂鸣器 / 分体式蜂鸣器 / 蜂鸣器模块 / KY-006 / KY-012 / 有源蜂鸣器模块 / 无源蜂鸣器模块 / 警报器 / 12mm 蜂鸣器 / 16mm 蜂鸣器 / 20mm 蜂鸣器 / 30mm 蜂鸣器 / 8550 蜂鸣器 / S8050 蜂鸣器",
 			"有源蜂鸣器高低电平 / 无源蜂鸣器频率与节拍鸣叫、间歇报警模式", false, true),
@@ -270,35 +273,47 @@ func buildComponents() []ComponentSpec {
 		cSpec("dac_adc", "存储与接口", "DAC / 外置 ADC 采集芯片", "I2C / SPI",
 			"MCP4725 / MCP4725A0 / MCP4725A1 / MCP4725A2 / MCP4726 / MCP4728 / MCP4716 / MCP4706 / MCP4821 / MCP4822 / MCP4921 / MCP4922 / MCP3204 / MCP3208 / MCP3004 / MCP3008 / MCP3304 / ADS1015 / ADS1014 / ADS1013 / ADS1015IDGS / ADS1110 / ADS1112 / ADS1113 / ADS1114 / ADS1115 / ADS1115IDGS / ADS1118 / ADS1120 / ADS1220 / ADS1256 / ADS1298 / AD7190 / AD7705 / AD7799 / AD7606 / AD7606B / AD7689 / AD5628 / AD5668 / AD5693 / AD5245 / AD5242 / AD5252 / AD5270 / AD5272 / AD5171 / AD5160 / AD8400 / AD8402 / AD8403 / AD5290 / AD5292 / AD5293 / PCF8591 / PCF8591P / PCF8591T / DAC8552 / DAC8562 / DAC8563 / DAC8568 / DAC8571 / DAC7571 / DAC7311 / DAC60508 / DAC60501 / TLC5615 / TLC5620 / TLC5628 / TLC7528 / TLC7524 / TLC0832 / TLC0834 / TLC0838 / TLC2543 / TLC1543 / TLC549 / ADC0832 / ADC0834 / ADC0838 / ADC0809 / ADC0804 / ADC0808 / ADC128S022",
 			"多通道 ADC 单次/差分/连续采样、可编程增益，DAC 电压输出与波形发生", true, true),
+		// ===== 追加组件：保持原有组件 ID 顺序不变，避免破坏旧工程/测试编号 =====
+		cSpec("wireless_uart", "通信模组", "无线串口模块 / 无线透传模块（UART）", "UART",
+			"无线模块 / 无线串口模块 / 串口无线模块 / 无线透传模块 / 串口透传模块 / WiFi模块 / WiFi串口模块 / 蓝牙模块 / 蓝牙串口模块 / 2.4G无线模块 / 433M无线模块 / Zigbee模块 / 透传模块 / ESP-01S / ESP-01 / HC-05 / HC-06 / E32-433T20D / E32-868T20D / ATK-ESP8266 / ATK-LORA-01",
+			"UART 无线透传/AT 模块：配置 TX/RX 与波特率，发送字符串/AT 指令并接收数据；适合 3.3V 无线模块接 USART1/USART2/USART3", true, true),
+		cSpec("air_quality", "传感器", "空气质量传感器 / 异味传感器（ADC）", "ADC",
+			"空气质量传感器 / 空气质量模块 / 空气异味传感器 / 异味传感器 / 空气质量检测模块 / MQ-135 空气质量传感器 / MQ135 / MQ-135",
+			"ADC 采集空气质量传感器：raw / voltage / ratio / ppm 估算 / air_quality 清洁度指数，支持 R0 校准", true, true),
+		cSpec("fan", "执行器与显示", "风扇 / 散热风扇 / 排风扇", "PWM / GPIO",
+			"风扇 / 散热风扇 / 温控风扇 / 换气扇 / 排风扇 / 直流风扇 / 5V 风扇 / 12V 风扇 / 迷你风扇",
+			"单引脚风扇控制：支持 speed 0~100 PWM 调速（PA6=TIM3_CH1）、on/off 开关；5V/12V 风扇请经 MOS/继电器驱动", false, true),
+		cSpec("pump", "执行器与显示", "水泵 / 抽水泵 / 增压泵", "PWM / GPIO",
+			"水泵 / 微型水泵 / 隔膜水泵 / 蠕动泵 / 抽水泵 / 排水泵 / 增压泵 / 5V 水泵 / 12V 水泵",
+			"单引脚水泵控制：speed 0~100 或 on/off；接继电器/MOS 驱动，支持与水位传感器互锁", false, true),
+		cSpec("humidifier", "执行器与显示", "雾化加湿器 / 超声波雾化模块", "PWM / GPIO",
+			"雾化加湿器 / 加湿器 / 雾化器 / 超声波雾化器 / 超声波雾化模块 / 雾化片 / 雾化片驱动 / 5V 雾化模块 / 12V 雾化器",
+			"单引脚雾化加湿器控制：on/off 或 speed 0~100；PA4 等无硬件 PWM 的引脚按开关控制，经 MOS/继电器驱动", false, true),
+		cSpec("heater", "执行器与显示", "加热模块 / PTC 加热片 / 电热丝（双路）", "GPIO",
+			"加热模块 / PTC 加热片 / 陶瓷加热片 / 加热片 / 电热丝 / 加热棒 / 12V 加热模块 / 5V 加热模块 / 双路加热模块 / 两档加热器 / 恒温加热模块 / 热床 / 暖风机",
+			"双控制引脚加热模块：pin=加热1，pin2=加热2；支持 off / low(一档) / high(两档) / 0~2 档位控制，12V 负载必须经继电器或 MOS 驱动", false, true),
+		cSpec("curtain", "执行器与显示", "遮光帘 / 电动窗帘（三线正反转）", "GPIO",
+			"遮光帘 / 电动窗帘 / 窗帘电机 / 卷帘电机 / 卷帘控制器 / 遮阳帘电机 / 12V 窗帘电机 / 正反转窗帘电机 / 直流窗帘电机 / 大棚遮光帘 / 温室遮光帘 / 三线窗帘 / L298N窗帘 / 继电器窗帘",
+			"三控制引脚：pin=正转/开，pin2=反转/关，pin3=使能/停止；支持 open / close / stop / toggle 控制，带互锁防直通", false, true),
 	}
 	// Defaults per interface family, applied only when a component did not
-	// specify explicit bus/pin/address values.
+	// specify explicit bus/pin/address values. Decide from the FIRST interface
+	// token so multi-interface devices default to their primary path
+	// (e.g. soil "ADC / UART / RS485" => ADC1, not USART2).
 	for i := range out {
 		c := &out[i]
+		bus, pin, pin2, addr := componentDefaultInterface(*c)
+		if c.DefaultBus == "" {
+			c.DefaultBus = bus
+		}
 		if c.DefaultPin == "" {
-			c.DefaultPin = "PA0"
+			c.DefaultPin = pin
+		}
+		if c.DefaultPin2 == "" {
+			c.DefaultPin2 = pin2
 		}
 		if c.DefaultAddr == "" {
-			c.DefaultAddr = "-"
-		}
-		if c.DefaultBus == "" {
-			switch {
-			case strings.Contains(c.Interface, "I2C"):
-				c.DefaultBus = "I2C1"
-				c.DefaultAddr = "0x3C"
-			case strings.Contains(c.Interface, "SPI"):
-				c.DefaultBus = "SPI1"
-			case strings.Contains(c.Interface, "UART"):
-				c.DefaultBus = "USART2"
-			case strings.Contains(c.Interface, "PWM"):
-				c.DefaultBus = "TIM3"
-				c.DefaultPin = "PA6"
-			case strings.Contains(c.Interface, "ADC"):
-				c.DefaultBus = "ADC1"
-				c.DefaultPin = "PA0"
-			default:
-				c.DefaultBus = "GPIO"
-			}
+			c.DefaultAddr = addr
 		}
 		if c.ReadChannels == "" {
 			c.ReadChannels = "value / raw / temperature / humidity / pressure / co2 / distance / current / voltage"
@@ -307,7 +322,77 @@ func buildComponents() []ComponentSpec {
 			c.WriteChannels = "value / on_off / angle / speed / color / text"
 		}
 	}
-	return extendComponentCatalog(out)
+	// Component-specific defaults for the exact greenhouse / multi-pin modules.
+	for i := range out {
+		switch out[i].ID {
+		case "wireless_uart":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultPin2, out[i].DefaultAddr = "USART1", "PA9", "PA10", "-"
+		case "light_i2c":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultPin2, out[i].DefaultAddr = "I2C1", "PB6", "PB7", "0x23"
+		case "co2_uart":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultPin2, out[i].DefaultAddr = "USART2", "PA2", "PA3", "-"
+		case "soil":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "ADC1", "PA0", "-"
+		case "liquid_level":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "ADC1", "PB0", "-"
+		case "air_quality", "mq_gas":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "ADC1", "PA3", "-"
+		case "fan":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "TIM3", "PA6", "-"
+		case "pump":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "GPIO", "PB8", "-"
+		case "humidifier":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultAddr = "GPIO", "PA4", "-"
+		case "heater":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultPin2, out[i].DefaultAddr = "GPIO", "PA5", "PA7", "-"
+		case "curtain":
+			out[i].DefaultBus, out[i].DefaultPin, out[i].DefaultPin2, out[i].DefaultPin3, out[i].DefaultAddr = "GPIO", "PA8", "PA1", "PA2", "-"
+		}
+	}
+	return appendGapCatalogComponents(extendComponentCatalog(out))
+}
+
+// componentDefaultInterface picks coherent default bus/pins for the primary
+// interface of a component family.
+func componentPrimaryInterface(c ComponentSpec) string {
+	iface := strings.ToUpper(strings.TrimSpace(c.Interface))
+	first := iface
+	for _, sep := range []string{"/", "·"} {
+		if idx := strings.Index(first, sep); idx >= 0 {
+			first = strings.TrimSpace(first[:idx])
+		}
+	}
+	return first
+}
+
+func componentDefaultInterface(c ComponentSpec) (bus, pin, pin2, addr string) {
+	first := componentPrimaryInterface(c)
+	addr = "-"
+	switch {
+	case strings.Contains(first, "I2C"):
+		return "I2C1", "PB6", "PB7", "0x3C"
+	case strings.Contains(first, "SPI"):
+		return "SPI1", "PA6", "", "-"
+	case strings.Contains(first, "UART"):
+		return "USART2", "PA2", "PA3", "-"
+	case strings.Contains(first, "PWM"):
+		return "TIM3", "PA6", "", "-"
+	case strings.Contains(first, "ADC"):
+		return "ADC1", "PA0", "", "-"
+	}
+	return "GPIO", "PA0", "", "-"
+}
+
+// uartPinsForBus returns the default STM32F1 TX/RX pins for a USART instance.
+func uartPinsForBus(bus string) (tx, rx string) {
+	switch strings.ToUpper(strings.TrimSpace(bus)) {
+	case "USART1", "UART1":
+		return "PA9", "PA10"
+	case "USART3", "UART3":
+		return "PB10", "PB11"
+	default:
+		return "PA2", "PA3"
+	}
 }
 
 func ListComponents() []ComponentSpec { return componentDB }
@@ -347,20 +432,78 @@ func ComponentIDFromChoice(raw string) string {
 		return c.ID
 	}
 	lower := strings.ToLower(raw)
+	choiceTokenEqual := func(text, token string) bool {
+		for _, part := range strings.FieldsFunc(text, func(r rune) bool {
+			return r == '/' || r == '|' || r == '、' || r == ',' || r == '，' || r == ';' || r == '；'
+		}) {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+		return false
+	}
+	// 1) Exact ID / Name / dropdown label.
 	for _, c := range componentDB {
 		if strings.ToLower(c.Name) == lower || strings.ToLower(ComponentChoiceLabel(c)) == lower {
 			return c.ID
 		}
 	}
-	// Tolerate pasted model names inside the compatibility list: return the
-	// first family whose Models text contains the token (longest token wins is
-	// unnecessary here because blocks store IDs after normalization).
+	// 2) Exact token in the display name (e.g. "水泵" => pump, "水位传感器" => liquid_level).
+	// board_dht carries bare-chip names like "DHT11 / DHT22 / AM2302 直焊温湿度裸片";
+	// a bare model token such as "DHT22" must resolve to the "dht" module family
+	// (step 4) instead of the direct-solder family. Only explicit bare-chip
+	// labels (裸片/直焊/SMD/TO-92/直插/贴片) may hit board_dht here.
+	for _, c := range componentDB {
+		if c.ID == "board_dht" && !isBareChipLabel(raw) {
+			continue
+		}
+		if choiceTokenEqual(c.Name, raw) {
+			return c.ID
+		}
+	}
+	// 3) Display name contains the requested keyword.
+	for _, c := range componentDB {
+		if c.ID == "board_dht" && !isBareChipLabel(raw) {
+			continue
+		}
+		if strings.Contains(strings.ToLower(c.Name), lower) {
+			return c.ID
+		}
+	}
+	// 4) Exact model token match in compatibility lists.
+	// Single-bus DHTxx models (DHT11/DHT22/AM2302...) belong to the "dht"
+	// module family first; the "board_dht" bare-chip family is resolved by its
+	// explicit "直焊裸片" labels so adding extra DHT models to I2C/temperature
+	// lists never steals the canonical "dht" resolution.
+	for _, c := range componentDB {
+		if (c.ID == "dht" || c.ID == "board_dht") && choiceTokenEqual(c.Models, raw) {
+			return "dht"
+		}
+	}
+	for _, c := range componentDB {
+		if c.ID == "dht" || c.ID == "board_dht" {
+			continue
+		}
+		if choiceTokenEqual(c.Models, raw) {
+			return c.ID
+		}
+	}
+	// 5) Tolerate pasted model names inside the compatibility list.
 	for _, c := range componentDB {
 		if strings.Contains(strings.ToLower(c.Models), lower) {
 			return c.ID
 		}
 	}
 	return ""
+}
+
+func isBareChipLabel(raw string) bool {
+	for _, token := range []string{"裸片", "直焊", "SMD", "TO-92", "直插", "贴片"} {
+		if strings.Contains(strings.ToUpper(raw), token) {
+			return true
+		}
+	}
+	return false
 }
 
 func ComponentOptions() []string {
@@ -388,8 +531,11 @@ func ComponentHelpText(id string) string {
 		return ""
 	}
 	models := strings.Split(c.Models, "/")
-	return "支持型号（全部 " + itoa(len(models)) + " 款）：" + c.Models + "\n接口：" + c.Interface + " · " + c.Summary +
-		"\n读取通道示例：" + c.ReadChannels + "\n写入通道示例：" + c.WriteChannels
+	text := "支持型号（全部 " + itoa(len(models)) + " 款）：" + c.Models + "\n接口：" + c.Interface + " · " + c.Summary
+	if c.MountNote != "" {
+		text += "\n直焊装配：" + c.MountNote
+	}
+	return text + "\n读取通道示例：" + c.ReadChannels + "\n写入通道示例：" + c.WriteChannels
 }
 
 // SearchComponents finds component families by ID, name, group, summary or any
