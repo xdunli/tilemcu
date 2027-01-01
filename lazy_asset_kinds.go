@@ -16,4 +16,12 @@ const (
 	lazyAssetKindCodegenExtras    = "codegen_extras"
 	lazyAssetKindProjectTemplates = "project_templates"
 	lazyAssetKindDrivers          = "drivers"
+	// lazyAssetKindGapParts carries the 7500-row real-device parts catalog
+	// (4000 non-MCU chips + 3500 components) as []PartSpec. It is kept out of
+	// core_catalog so the always-prefetched core chunk stays small; the browser
+	// fetches it on demand for the parts/component search.
+	lazyAssetKindGapParts = "gap_parts"
+	// lazyAssetKindGapPartsV2 carries the second 9,000-row real-device parts
+	// catalog (2996 active non-programmable chips + 6004 passive/discrete parts).
+	lazyAssetKindGapPartsV2 = "gap_parts_v2"
 )

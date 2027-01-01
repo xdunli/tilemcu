@@ -365,6 +365,21 @@ func cliRunBlock(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// cliPartManifestView is the lightweight part identity embedded in the default
+// agent manifest. Full part details stay available through `tilemcu parts`.
+type cliPartManifestView struct {
+	Name        string `json:"name"`
+	Domain      string `json:"domain"`
+	Category    string `json:"category"`
+	Subcategory string `json:"subcategory"`
+	Vendor      string `json:"vendor"`
+	Package     string `json:"package"`
+	Interface   string `json:"interface"`
+	LCSC        string `json:"lcsc,omitempty"`
+	NeedsSDK    bool   `json:"needsSdk"`
+	DriverDir   string `json:"driverDir,omitempty"`
+}
+
 type cliComponentView struct {
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`
@@ -373,6 +388,9 @@ type cliComponentView struct {
 	InterfaceMain string             `json:"interfacePrimary"`
 	Summary       string             `json:"summary"`
 	MountNote     string             `json:"mountNote,omitempty"`
+	OfficialSDK   string             `json:"officialSdk,omitempty"`
+	OfficialURL   string             `json:"officialUrl,omitempty"`
+	UsageNote     string             `json:"usageNote,omitempty"`
 	Models        []string           `json:"models"`
 	ModelCount    int                `json:"modelCount"`
 	DefaultBus    string             `json:"defaultBus"`
@@ -394,6 +412,7 @@ func cliComponentViewFor(c ComponentSpec, full bool) cliComponentView {
 	return cliComponentView{
 		ID: c.ID, Name: c.Name, Group: c.Group, Interface: c.Interface,
 		InterfaceMain: componentPrimaryInterface(c), Summary: c.Summary, MountNote: c.MountNote,
+		OfficialSDK: c.OfficialSDK, OfficialURL: c.OfficialURL, UsageNote: c.UsageNote,
 		Models: models, ModelCount: len(models),
 		DefaultBus: c.DefaultBus, DefaultPin: c.DefaultPin, DefaultPin2: c.DefaultPin2, DefaultPin3: c.DefaultPin3,
 		DefaultAddr: c.DefaultAddr, ReadChannels: c.ReadChannels, WriteChannels: c.WriteChannels,
@@ -440,6 +459,10 @@ func cliRunComponents(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "    说明："+c.Summary)
 			if c.MountNote != "" {
 				fmt.Fprintln(stdout, "    直焊装配："+c.MountNote)
+			}
+			if c.OfficialSDK != "" || c.OfficialURL != "" || c.UsageNote != "" {
+				fmt.Fprintln(stdout, "    官方SDK/资料："+c.OfficialSDK+"  官方链接："+c.OfficialURL)
+				fmt.Fprintln(stdout, "    调用要点："+c.UsageNote)
 			}
 			if c.ReadChannels != "" {
 				fmt.Fprintln(stdout, "    读取通道："+c.ReadChannels)
@@ -540,6 +563,15 @@ func cliRunComponent(args []string, stdout, stderr io.Writer) int {
 	if view.MountNote != "" {
 		fmt.Fprintln(stdout, "直焊装配："+view.MountNote)
 	}
+	if view.OfficialSDK != "" {
+		fmt.Fprintln(stdout, "官方SDK/资料："+view.OfficialSDK)
+	}
+	if view.OfficialURL != "" {
+		fmt.Fprintln(stdout, "官方链接："+view.OfficialURL)
+	}
+	if view.UsageNote != "" {
+		fmt.Fprintln(stdout, "调用要点："+view.UsageNote)
+	}
 	fmt.Fprintf(stdout, "兼容型号（%d）：%s\n", len(view.Models), strings.Join(view.Models, " / "))
 	fmt.Fprintf(stdout, "能力：初始化=%v 读取=%v 写入=%v\n", view.CanInit, view.CanRead, view.CanWrite)
 	if view.ReadChannels != "" {
@@ -584,7 +616,12 @@ type cliModuleView struct {
 	Chip         string             `json:"chip,omitempty"`
 	Profile      string             `json:"profile,omitempty"`
 	Frequency    string             `json:"frequency,omitempty"`
+	DriverDir    string             `json:"driverDir,omitempty"`
 	Summary      string             `json:"summary,omitempty"`
+	OfficialSDK  string             `json:"officialSdk,omitempty"`
+	OfficialURL  string             `json:"officialUrl,omitempty"`
+	UsageNote    string             `json:"usageNote,omitempty"`
+	Protocol     string             `json:"protocol,omitempty"`
 	Aliases      []string           `json:"aliases,omitempty"`
 	Blocks       []cliBlockListItem `json:"blocks,omitempty"`
 }
@@ -593,7 +630,10 @@ func cliModuleViewFor(m ModuleSpec, withBlocks bool) cliModuleView {
 	v := cliModuleView{
 		Name: m.Name, Slug: m.Slug, Vendor: m.Vendor, VendorEN: m.VendorEN,
 		Category: m.Category, CategoryName: m.CategoryName, Interface: m.Interface,
-		Chip: m.Chip, Profile: m.Profile, Frequency: m.Frequency, Summary: m.Summary,
+		Chip: m.Chip, Profile: m.Profile, Frequency: m.Frequency,
+		DriverDir: m.DriverDir, Summary: m.Summary,
+		OfficialSDK: m.OfficialSDK, OfficialURL: m.OfficialURL,
+		UsageNote: m.UsageNote, Protocol: m.Protocol,
 		Aliases: append([]string(nil), m.Aliases...),
 	}
 	if withBlocks {
@@ -620,7 +660,7 @@ func cliRunModules(args []string, stdout, stderr io.Writer) int {
 	iface := strings.ToLower(strings.TrimSpace(parsed.values["interface"]))
 	out := []cliModuleView{}
 	for _, m := range ListModules() {
-		hay := strings.ToLower(strings.Join([]string{m.Name, m.Slug, m.Vendor, m.VendorEN, m.Category, m.CategoryName, m.Interface, m.Chip, m.Frequency, m.Summary, strings.Join(m.Aliases, " ")}, " "))
+		hay := strings.ToLower(strings.Join([]string{m.Name, m.Slug, m.Vendor, m.VendorEN, m.Category, m.CategoryName, m.Interface, m.Chip, m.Frequency, m.Summary, m.DriverDir, m.OfficialSDK, m.OfficialURL, m.UsageNote, strings.Join(m.Aliases, " ")}, " "))
 		if query != "" && !cliQueryMatchAll(hay, query) {
 			continue
 		}
@@ -641,13 +681,23 @@ func cliRunModules(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, m := range out {
-		fmt.Fprintf(stdout, "%s  [%s / %s]  %s", m.Name, m.CategoryName, m.Interface, m.Chip)
-		if m.Frequency != "" {
-			fmt.Fprintf(stdout, "  · %s", m.Frequency)
+		chipLabel := m.Chip
+		if strings.TrimSpace(chipLabel) == "" {
+			chipLabel = "自定义（可填）"
 		}
+		fmt.Fprintf(stdout, "%s  [%s / %s]  %s", m.Name, m.CategoryName, m.Interface, chipLabel)
+		freqLabel := m.Frequency
+		if strings.TrimSpace(freqLabel) == "" {
+			freqLabel = "自定义（可填）"
+		}
+		fmt.Fprintf(stdout, "  · %s", freqLabel)
 		fmt.Fprintln(stdout)
 		if m.Summary != "" {
 			fmt.Fprintln(stdout, "    "+m.Summary)
+		}
+		if m.OfficialSDK != "" || m.OfficialURL != "" || m.UsageNote != "" || m.DriverDir != "" {
+			fmt.Fprintln(stdout, "    官方SDK："+m.OfficialSDK+"  官方链接："+m.OfficialURL+"  驱动："+m.DriverDir)
+			fmt.Fprintln(stdout, "    调用要点："+m.UsageNote)
 		}
 	}
 	fmt.Fprintf(stdout, "\n共 %d 个模块。\n", len(out))
@@ -684,16 +734,36 @@ func cliRunModule(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stdout, "%s  (%s · %s)\n", view.Name, view.Vendor, view.VendorEN)
-	fmt.Fprintf(stdout, "分类：%s（%s）  · 接口：%s  · 芯片：%s  · 档案：%s", view.CategoryName, view.Category, view.Interface, view.Chip, view.Profile)
-	if view.Frequency != "" {
-		fmt.Fprintf(stdout, "  · 频段：%s", view.Frequency)
+	chipLabel, freqLabel := view.Chip, view.Frequency
+	if chipLabel == "" {
+		chipLabel = "自定义（可填）"
 	}
+	if freqLabel == "" {
+		freqLabel = "自定义（可填）"
+	}
+	fmt.Fprintf(stdout, "分类：%s（%s）  · 接口：%s  · 芯片：%s  · 档案：%s", view.CategoryName, view.Category, view.Interface, chipLabel, view.Profile)
+	fmt.Fprintf(stdout, "  · 频段：%s", freqLabel)
 	fmt.Fprintln(stdout)
 	if len(view.Aliases) > 0 {
 		fmt.Fprintln(stdout, "别名："+strings.Join(view.Aliases, "、"))
 	}
 	if view.Summary != "" {
 		fmt.Fprintln(stdout, "说明："+view.Summary)
+	}
+	if view.Protocol != "" {
+		fmt.Fprintln(stdout, "协议："+view.Protocol)
+	}
+	if view.DriverDir != "" {
+		fmt.Fprintln(stdout, "驱动："+view.DriverDir)
+	}
+	if view.OfficialSDK != "" {
+		fmt.Fprintln(stdout, "官方SDK/资料："+view.OfficialSDK)
+	}
+	if view.OfficialURL != "" {
+		fmt.Fprintln(stdout, "官方链接："+view.OfficialURL)
+	}
+	if view.UsageNote != "" {
+		fmt.Fprintln(stdout, "调用要点："+view.UsageNote)
 	}
 	fmt.Fprintf(stdout, "专属积木（%d）：\n", len(view.Blocks))
 	for _, b := range view.Blocks {
@@ -716,6 +786,84 @@ type cliChipListItem struct {
 	PinCount    int    `json:"pinCount,omitempty"`
 	Curated     bool   `json:"curated"`
 	Popular     bool   `json:"popular"`
+}
+
+type cliPartView struct {
+	Name        string  `json:"name"`
+	Domain      string  `json:"domain"`
+	Category    string  `json:"category"`
+	Subcategory string  `json:"subcategory"`
+	Vendor      string  `json:"vendor"`
+	Package     string  `json:"package"`
+	Interface   string  `json:"interface"`
+	KeyParams   string  `json:"keyParams"`
+	PriceUSD    float64 `json:"priceUSD"`
+	Stock       int     `json:"stock"`
+	LCSC        string  `json:"lcsc"`
+	Preferred   bool    `json:"preferred"`
+	Priority    string  `json:"priority"`
+	OfficialSDK string  `json:"officialSdk"`
+	OfficialURL string  `json:"officialUrl"`
+	UsageNote   string  `json:"usageNote"`
+	NeedsSDK    bool    `json:"needsSdk"`
+}
+
+func cliRunParts(args []string, stdout, stderr io.Writer) int {
+	parsed, err := parseCLIArgs(args, map[string]cliFlagSpec{
+		"domain": {name: "domain", value: true}, "category": {name: "category", value: true},
+		"limit": {name: "limit", value: true}, "json": {name: "json"}, "j": {name: "json"},
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "错误："+err.Error())
+		return 2
+	}
+	query := strings.Join(parsed.positionals, " ")
+	limit := 30
+	if v := strings.TrimSpace(parsed.values["limit"]); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			limit = n
+		}
+	}
+	matches := SearchParts(query, parsed.values["domain"], parsed.values["category"])
+	total := len(matches)
+	shown := matches
+	if limit > 0 && len(shown) > limit {
+		shown = shown[:limit]
+	}
+	out := make([]cliPartView, 0, len(shown))
+	for _, p := range shown {
+		out = append(out, cliPartView{
+			Name: p.Name, Domain: p.Domain, Category: p.Category, Subcategory: p.Subcategory,
+			Vendor: p.Vendor, Package: p.Package, Interface: p.Interface, KeyParams: p.KeyParams,
+			PriceUSD: p.PriceUSD, Stock: p.Stock, LCSC: p.LCSC, Preferred: p.Preferred, Priority: p.Priority,
+			OfficialSDK: p.OfficialSDK, OfficialURL: p.OfficialURL,
+			UsageNote: p.UsageNote, NeedsSDK: p.NeedsSDK,
+		})
+	}
+	if cliBoolFlag(parsed, "json") {
+		cliWriteJSON(stdout, map[string]interface{}{
+			"total": total, "limit": limit, "parts": out,
+			"byDomain": CountPartsByDomain(),
+		})
+		return 0
+	}
+	if len(out) == 0 {
+		fmt.Fprintln(stdout, "没有匹配的物料。")
+		return 0
+	}
+	for _, p := range out {
+		fmt.Fprintf(stdout, "%s  [%s / %s / %s]  %s  %s  $%.4f  stock=%d  %s  %s  needsSdk=%t  sdk=%s\n",
+			p.Name, p.Domain, p.Category, p.Subcategory, p.Vendor, p.Package,
+			p.PriceUSD, p.Stock, p.LCSC, p.Priority, p.NeedsSDK, p.OfficialSDK)
+		if p.OfficialURL != "" {
+			fmt.Fprintf(stdout, "    URL: %s\n", p.OfficialURL)
+		}
+		if p.UsageNote != "" {
+			fmt.Fprintf(stdout, "    说明: %s\n", p.UsageNote)
+		}
+	}
+	fmt.Fprintf(stdout, "\n共 %d 条物料（显示 %d 条）。\n", total, len(out))
+	return 0
 }
 
 func cliRunChips(args []string, stdout, stderr io.Writer) int {
@@ -1026,6 +1174,7 @@ func cliRunManifest(args []string, stdout, stderr io.Writer) int {
 	counts := map[string]int{
 		"blocks": len(blocks), "coreBlocks": len(blockDefs),
 		"components": len(componentDB), "modules": len(moduleDB),
+		"parts": len(partsDB),
 	}
 	if includeModel {
 		counts["modelBlocks"] = ModelBlockCount()
@@ -1062,8 +1211,22 @@ func cliRunManifest(args []string, stdout, stderr io.Writer) int {
 		"modelBlocksIncluded": includeModel,
 		"chipNote":            "chips 字段只列精选芯片；完整目录用 `tilemcu chips <关键词> --json` 或 `tilemcu chip <型号> --json` 查询。",
 		"modelBlockNote":      "型号专属积木数量很大（数万条），默认不放进 manifest；用 `tilemcu blocks 关键词 --all --json`、`tilemcu blocks --component <ID> --json` 或 `tilemcu component <ID> --json` 按需获取，或用 `tilemcu manifest --all-blocks` 导出全量。",
+		"partNote":            "器件目录（16000+ 条）默认不展开进 manifest，避免文件过大；用 `tilemcu parts <关键词> --json`（支持 --domain/--category/--limit）检索，全量清单请用 `tilemcu manifest --all-blocks`。",
 	}
-	raw, err := json.MarshalIndent(doc, "", "  ")
+	if includeModel {
+		// Full export mode: keep the legacy searchable parts index too.
+		allParts := ListParts()
+		manifestParts := make([]cliPartManifestView, 0, len(allParts))
+		for _, p := range allParts {
+			manifestParts = append(manifestParts, cliPartManifestView{
+				Name: p.Name, Domain: p.Domain, Category: p.Category, Subcategory: p.Subcategory,
+				Vendor: p.Vendor, Package: p.Package, Interface: p.Interface, LCSC: p.LCSC,
+				NeedsSDK: p.NeedsSDK, DriverDir: p.DriverDir,
+			})
+		}
+		doc["parts"] = manifestParts
+	}
+	raw, err := json.Marshal(doc)
 	if err != nil {
 		fmt.Fprintln(stderr, "错误："+err.Error())
 		return 1

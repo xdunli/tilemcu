@@ -957,10 +957,11 @@ func blockFooter(b *Block) string {
 	switch b.Type {
 	case "module.init":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			freq := moduleFreqForDisplay(b, m)
 			if m.Interface == "SPI" {
-				return "CS " + b.Params["cs"] + " · IRQ " + b.Params["irq"] + " · SPI " + b.Params["spi"]
+				return "CS " + b.Params["cs"] + " · IRQ " + b.Params["irq"] + " · SPI " + b.Params["spi"] + " · " + freq
 			}
-			return m.Interface + " " + b.Params["uart"] + " · " + m.Frequency
+			return m.Interface + " " + b.Params["uart"] + " · " + freq
 		}
 	case "module.send", "module.recv", "module.command", "module.sleep", "module.deep_sleep", "module.wake", "uwb.range":
 		if m := ModuleByName(b.Params["module"]); m != nil {

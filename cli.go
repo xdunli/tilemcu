@@ -138,6 +138,21 @@ var cliCommandSpecs = []cliCommandSpec{
 		},
 	},
 	{
+		name: "parts", aliases: nil,
+		usage:   "tilemcu parts [关键词...] [--domain 领域] [--category 分类] [--limit N] [--json]",
+		summary: "列出或搜索 10,000 缺口目录中的芯片/元器件物料（parts 目录）。",
+		details: []string{
+			"--domain       按领域过滤：芯片 / 元器件",
+			"--category     按一级或二级分类过滤",
+			"--limit        最多显示条数（默认 30，0 表示全部）",
+			"--json, -j     输出 JSON",
+		},
+		examples: []string{
+			"tilemcu parts ATSHA204A --json",
+			"tilemcu parts --domain 芯片 --category 电源管理 --limit 10 --json",
+		},
+	},
+	{
 		name: "chips", aliases: nil,
 		usage:   "tilemcu chips [关键词...] [--curated] [--limit 30] [--page N] [--json]",
 		summary: "搜索芯片型号并查看内核、存储与常用外设。",
@@ -835,6 +850,36 @@ var cliCommandSpecs = []cliCommandSpec{
 	},
 }
 
+// needsCLIConsole reports whether args are a CLI/headless invocation that needs
+// stdio attached to the parent terminal on Windows (as opposed to a GUI launch
+// or opening a project/file from Explorer). Keep this in sync with the dispatch
+// in runCLIWithIO.
+func needsCLIConsole(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "-gen-lora-pingpong", "-gen-radio-pingpong":
+		return true
+	}
+	if hasHeadlessFlag(args) {
+		return true
+	}
+	cmd := strings.ToLower(strings.TrimSpace(args[0]))
+	if cmd == "serve" || cmd == "web" {
+		return true
+	}
+	if st, err := os.Stat(args[0]); err == nil && st != nil {
+		return false
+	}
+	pathLike := strings.ContainsAny(args[0], `/\`) || isTileProjectFile(args[0]) ||
+		isImportableSourceFile(args[0]) || strings.HasSuffix(strings.ToLower(args[0]), ".json")
+	if pathLike && !strings.HasPrefix(args[0], "-") {
+		return false
+	}
+	return true
+}
+
 func runCLI(args []string) int {
 	return runCLIWithIO(args, os.Stdout, os.Stderr)
 }
@@ -871,6 +916,8 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return cliRunModules(rest, stdout, stderr)
 	case "module":
 		return cliRunModule(rest, stdout, stderr)
+	case "parts":
+		return cliRunParts(rest, stdout, stderr)
 	case "chips":
 		return cliRunChips(rest, stdout, stderr)
 	case "chip":

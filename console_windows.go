@@ -3,96 +3,64 @@
 package main
 
 import (
+	"log"
 	"os"
-	"os/exec"
 	"syscall"
-	"unsafe"
 )
 
 const (
-	swHide                = 0
-	detachedProcess       = 0x00000008
-	createNewProcessGroup = 0x00000200
+	attachParentProcess = ^uintptr(0)
+	invalidHandleValue  = ^uintptr(0)
+	// GetStdHandle/SetStdHandle DWORD constants (STD_INPUT/OUTPUT/ERROR_HANDLE
+	// are -10/-11/-12 in the Windows SDK).
+	stdInputHandle  = uintptr(0xFFFFFFF6)
+	stdOutputHandle = uintptr(0xFFFFFFF5)
+	stdErrorHandle  = uintptr(0xFFFFFFF4)
 )
 
 var (
-	kernel32DLL               = syscall.NewLazyDLL("kernel32.dll")
-	user32DLL                 = syscall.NewLazyDLL("user32.dll")
-	procGetConsoleWindow      = kernel32DLL.NewProc("GetConsoleWindow")
-	procGetConsoleProcessList = kernel32DLL.NewProc("GetConsoleProcessList")
-	procFreeConsole           = kernel32DLL.NewProc("FreeConsole")
-	procShowWindow            = user32DLL.NewProc("ShowWindow")
+	kernel32DLL          = syscall.NewLazyDLL("kernel32.dll")
+	procAttachConsole    = kernel32DLL.NewProc("AttachConsole")
+	procGetConsoleWindow = kernel32DLL.NewProc("GetConsoleWindow")
+	procSetStdHandle     = kernel32DLL.NewProc("SetStdHandle")
 )
 
-// consoleProcessCount reports how many processes share this process's console.
-// 0 means detached/no console, 1 means Windows created a console only for this
-// process (double-click in Explorer, shortcut or Start-Process), and >1 means
-// we were started from an existing terminal such as cmd.exe or PowerShell.
-func consoleProcessCount() int {
-	var pids [64]uint32
-	n, _, _ := procGetConsoleProcessList.Call(
-		uintptr(unsafe.Pointer(&pids[0])),
-		uintptr(len(pids)),
-	)
-	return int(n)
+func validStdHandle(h uintptr) bool {
+	return h != 0 && h != invalidHandleValue
 }
 
-func hideAndDetachOwnConsole() {
+// ensureConsoleStream reopens a standard stream on the attached console only
+// when the GUI-subsystem binary did not inherit a usable handle (or a redirected
+// pipe/file) for it.
+func ensureConsoleStream(cur *os.File, name string, flag int, stdID uintptr, dst **os.File) {
+	if cur != nil && validStdHandle(cur.Fd()) {
+		return
+	}
+	f, err := os.OpenFile(name, flag, 0)
+	if err != nil {
+		return
+	}
+	*dst = f
+	procSetStdHandle.Call(stdID, f.Fd())
+}
+
+// prepareCLIConsole gives CLI/headless invocations working stdio on Windows.
+// tilemcu.exe is linked as a GUI-subsystem binary (-H=windowsgui) so launching
+// the desktop app never allocates or flashes a console window at all. When a
+// CLI command is run from an existing cmd/PowerShell terminal, attach to that
+// parent console and wire up the standard streams; redirected stdout/stderr
+// handles inherited from the parent are kept as-is.
+func prepareCLIConsole() {
+	attached := false
 	if hwnd, _, _ := procGetConsoleWindow.Call(); hwnd != 0 {
-		procShowWindow.Call(hwnd, swHide)
+		attached = true
+	} else if ok, _, _ := procAttachConsole.Call(attachParentProcess); ok != 0 {
+		attached = true
 	}
-	procFreeConsole.Call()
-}
-
-// hideConsoleForGUILaunch runs before argument dispatch so a plain double-click
-// (no arguments) hides the console created for this console-subsystem binary as
-// early as possible and lets the desktop window take over.
-func hideConsoleForGUILaunch() {
-	if len(os.Args) <= 1 && consoleProcessCount() == 1 {
-		hideAndDetachOwnConsole()
+	if attached {
+		ensureConsoleStream(os.Stdin, "CONIN$", os.O_RDONLY, stdInputHandle, &os.Stdin)
+		ensureConsoleStream(os.Stdout, "CONOUT$", os.O_WRONLY, stdOutputHandle, &os.Stdout)
+		ensureConsoleStream(os.Stderr, "CONOUT$", os.O_WRONLY, stdErrorHandle, &os.Stderr)
 	}
-}
-
-// hideConsoleForHeadlessLaunch hides the console Windows created when the
-// headless web server is started directly (for example via Start-Process),
-// matching the old windowless experience; when run from an existing terminal,
-// that terminal and its log output stay untouched.
-func hideConsoleForHeadlessLaunch() {
-	if consoleProcessCount() == 1 {
-		hideAndDetachOwnConsole()
-	}
-}
-
-// prepareGUIConsole hands off to the desktop UI after CLI/headless dispatch.
-// When launched from an existing terminal, the GUI is re-launched as a detached
-// process so the shell returns immediately and no extra console window lingers.
-// Standalone launches simply hide/detach their temporary console. It returns
-// true when the caller should exit because a detached GUI child was started.
-func prepareGUIConsole() bool {
-	count := consoleProcessCount()
-	if count > 1 {
-		return relaunchDetachedGUI()
-	}
-	if count == 1 {
-		hideAndDetachOwnConsole()
-	}
-	return false
-}
-
-func relaunchDetachedGUI() bool {
-	exe, err := os.Executable()
-	if err != nil || exe == "" {
-		exe = os.Args[0]
-	}
-	cmd := exec.Command(exe, os.Args[1:]...)
-	cmd.Env = os.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: detachedProcess | createNewProcessGroup,
-		HideWindow:    true,
-	}
-	if err := cmd.Start(); err != nil {
-		return false
-	}
-	_ = cmd.Process.Release()
-	return true
+	log.SetOutput(os.Stderr)
 }
