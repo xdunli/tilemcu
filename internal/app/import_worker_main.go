@@ -1,6 +1,6 @@
 //go:build import_worker
 
-package main
+package app
 
 import (
 	"encoding/json"

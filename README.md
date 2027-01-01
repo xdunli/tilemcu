@@ -6,13 +6,11 @@
 
 **拖拽一下，单片机开发如此简单。**
 
-[简体中文](README.md) | [English](README_EN.md)
-
 在浏览器或桌面端拖积木、看引脚、写代码、做体检，需要时让 AI 一起改；画完导出完整 Keil、CMake、Makefile 等标准 C 工程，回到熟悉的 IDE 继续开发。
 
 ![Website](https://img.shields.io/badge/website-tilemcu.com-1F8A70?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=000000) ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=000000) ![WebAssembly](https://img.shields.io/badge/WebAssembly-browser%20IDE-654FF0?style=for-the-badge&logo=webassembly&logoColor=white&labelColor=000000) ![STM32](https://img.shields.io/badge/STM32-ARM%20Cortex--M-03234B?style=for-the-badge&logo=stmicroelectronics&logoColor=white&labelColor=000000) ![License](https://img.shields.io/badge/license-AGPL--3.0-3DA639?style=for-the-badge&labelColor=000000)
 
-**[官网](https://tilemcu.com)** &nbsp;·&nbsp; **[在线编辑器](https://go.tilemcu.com)** &nbsp;·&nbsp; **[文档站](https://docs.tilemcu.com)** &nbsp;·&nbsp; **[GitHub](https://github.com/xdunli/tilemcu)** &nbsp;·&nbsp; **[功能总览](#功能总览)** &nbsp;·&nbsp; **[快速开始](#快速开始)** &nbsp;·&nbsp; **[命令行](#命令行与-agent-接口)**
+**[官网](https://tilemcu.com)** &nbsp;·&nbsp; **[在线编辑器](https://go.tilemcu.com)** &nbsp;·&nbsp; **[文档站](https://docs.tilemcu.com)** &nbsp;·&nbsp; **[GitHub](https://github.com/xdunli/tilemcu)** &nbsp;·&nbsp; **[功能总览](#功能总览)** &nbsp;·&nbsp; **[快速开始](#快速开始)** &nbsp;·&nbsp; **[命令行](#命令行与-agent-接口)** &nbsp;·&nbsp; **简体中文** &nbsp;·&nbsp; **[English](README_EN.md)**
 
 </div>
 

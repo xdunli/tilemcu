@@ -206,21 +206,61 @@ func main() {
 		}
 		chunks = append(chunks, chunkSpec{name: "gap_parts_v2.json.gz", data: compact})
 	}
+
+	// gap_parts_v3 is the third 12,060-row real-device catalog, kept separate
+	// from gap_parts / gap_parts_v2 so legacy chunk sizes stay stable.
+	{
+		raw, err := os.ReadFile(filepath.Join(absRoot, "assets", "lazy", "gap_parts_v3.json"))
+		if err != nil {
+			fatal(err)
+		}
+		var parts []any
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			fatal(fmt.Errorf("解析 assets/lazy/gap_parts_v3.json 失败：%w", err))
+		}
+		if len(parts) == 0 {
+			fatal(fmt.Errorf("assets/lazy/gap_parts_v3.json 内容为空"))
+		}
+		compact, err := marshalJSONString(parts)
+		if err != nil {
+			fatal(err)
+		}
+		chunks = append(chunks, chunkSpec{name: "gap_parts_v3.json.gz", data: compact})
+	}
+	// gap_parts_v4 is the fourth 10,309-row real-device catalog (N_EXPANSION_V4).
+	{
+		raw, err := os.ReadFile(filepath.Join(absRoot, "assets", "lazy", "gap_parts_v4.json"))
+		if err != nil {
+			fatal(err)
+		}
+		var parts []any
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			fatal(fmt.Errorf("解析 assets/lazy/gap_parts_v4.json 失败：%w", err))
+		}
+		if len(parts) == 0 {
+			fatal(fmt.Errorf("assets/lazy/gap_parts_v4.json 内容为空"))
+		}
+		compact, err := marshalJSONString(parts)
+		if err != nil {
+			fatal(err)
+		}
+		chunks = append(chunks, chunkSpec{name: "gap_parts_v4.json.gz", data: compact})
+	}
+
 	for _, c := range chunks {
 		gz, err := gzipBytes(c.data)
 		if err != nil {
 			fatal(err)
 		}
-		outPath := filepath.Join(*outDir, c.name)
-		if err := os.WriteFile(outPath, gz, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(*outDir, c.name), gz, 0o644); err != nil {
 			fatal(err)
 		}
-		fmt.Printf("%-22s %8d B raw -> %8d B gz\n", c.name, len(c.data), len(gz))
+		fmt.Printf("%-28s %8d B raw -> %8d B gz\n", c.name, len(c.data), len(gz))
 	}
 	fmt.Printf("asset chunks written to %s\n", *outDir)
 }
 
 func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "chunkgen:", err)
+	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
 }

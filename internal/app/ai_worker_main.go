@@ -1,6 +1,6 @@
 //go:build ai_worker
 
-package main
+package app
 
 import (
 	"context"

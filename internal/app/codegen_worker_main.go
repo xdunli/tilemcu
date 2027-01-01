@@ -1,6 +1,6 @@
 //go:build codegen_worker
 
-package main
+package app
 
 import (
 	"encoding/json"

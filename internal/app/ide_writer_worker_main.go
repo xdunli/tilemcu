@@ -1,6 +1,6 @@
 //go:build ide_writer_worker
 
-package main
+package app
 
 import (
 	"encoding/json"

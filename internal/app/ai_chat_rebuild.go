@@ -1,6 +1,6 @@
 //go:build !js || ai_worker
 
-package main
+package app
 
 import (
 	"fmt"

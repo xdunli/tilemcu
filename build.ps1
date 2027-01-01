@@ -4,7 +4,7 @@ param(
     [int]$Port = 8080,
     [switch]$SkipWeb,
     [switch]$WithWebSDK,
-    [string]$Version = "0.0.3"
+    [string]$Version = "0.0.4"
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +19,11 @@ function Stop-RunningTileMCU {
     }
 }
 
+function Update-DesktopResources {
+    & (Join-Path $PSScriptRoot "scripts\build-resources.ps1") -Root $PSScriptRoot
+}
+
+
 if (-not $SkipWeb) {
     Write-Host "同步模板与核心目录元数据..."
     $oldSync = $env:TILEMCU_SYNC_TEMPLATE_CATALOG
@@ -27,7 +32,7 @@ if (-not $SkipWeb) {
     $env:TILEMCU_SYNC_TEMPLATE_CATALOG = "1"
     $env:TILEMCU_SYNC_CORE_CATALOG = "1"
     $env:TILEMCU_SYNC_CODEGEN_RUNTIME = "1"
-    & go test -run '^(TestSyncProjectTemplateCatalogChunk|TestSyncCoreCatalogAsset|TestSyncCodegenRuntimeSources)$' .
+    & go test -run '^(TestSyncProjectTemplateCatalogChunk|TestSyncCoreCatalogAsset|TestSyncCodegenRuntimeSources)$' ./internal/app
     $syncExit = $LASTEXITCODE
     if ($null -eq $oldSync) { Remove-Item Env:TILEMCU_SYNC_TEMPLATE_CATALOG -ErrorAction SilentlyContinue } else { $env:TILEMCU_SYNC_TEMPLATE_CATALOG = $oldSync }
     if ($null -eq $oldCoreSync) { Remove-Item Env:TILEMCU_SYNC_CORE_CATALOG -ErrorAction SilentlyContinue } else { $env:TILEMCU_SYNC_CORE_CATALOG = $oldCoreSync }
@@ -46,77 +51,8 @@ if (-not $SkipWeb) {
     try {
         go build -tags mygo_noinspector -trimpath -ldflags "-s -w -X github.com/egoist/mygo.production=1" -o (Join-Path $webDir "tilemcu.wasm") .
         if ($LASTEXITCODE -ne 0) { throw "WebAssembly 构建失败" }
-        Write-Host "构建按需加载的 IDE 工程导出模块（独立 WASM Worker）..."
-        $ideWorkerFiles = @(
-            "ide_writer_worker_main.go", "ide_writer_protocol.go", "ide_writer_worker_model.go",
-            "mounriver_project.go", "mounriver_common.go", "keil_project.go", "iar_project.go",
-            "cubeide_project.go", "extra_ide_targets.go", "extra_ide_projects.go",
-            "export_targets.go", "chip_arch_util.go", "c51_platform.go",
-            "esp8266_arduino_runtime.go"
-        )
-        & go build -trimpath -ldflags "-s -w" -o (Join-Path $chunksDir "ide_writer.wasm") @ideWorkerFiles
-        if ($LASTEXITCODE -ne 0) { throw "IDE 导出 Worker 构建失败" }
-        Write-Host "构建按需加载的代码生成与导出附加模块（独立 WASM Worker）..."
-        $codegenWorkerFiles = @(
-            "codegen_worker_main.go", "codegen_worker_protocol.go", "codegen_worker_support_js.go",
-            "model.go", "project_model.go", "codegen_types.go", "codegen_context_types.go",
-            "codegen_helpers.go", "export_extras_types.go", "export_path_helpers.go",
-            "platform_helpers.go", "bsp_prune.go", "lazy_asset_kinds.go", "ide_writer_protocol.go",
-            "ide_writer_capture_js.go", "embed_assets_js.go", "lazy_strings.go",
-            "sdk_virtual_js.go", "sdk_index_js.go", "blocks.go", "blocks_schema.go", "blocks_esp_idf.go",
-            "core_catalog.go", "core_catalog_browser.go", "chip.go", "chip_catalog.go",
-            "history.go", "user_vars.go", "oled_image.go", "oled_pixelart.go", "oled_hzk.go",
-            "model_blocks.go", "components.go", "components_js.go",
-            "module_catalog.go", "modules.go", "module_drivers.go",
-            "lora_multi_driver.go", "module_driver_sx128x.go", "module_driver_lr1121.go", "module_driver_lr2021.go", "module_driver_nrf24.go", "module_driver_pan3120.go",
-            "module_drivers_uart.go", "module_drivers_lorawan.go", "module_drivers_zigbee.go", "module_drivers_sub1g_wired.go", "module_drivers_t2_connectivity.go", "module_drivers_t3_rf.go", "sensor_drivers_p1.go", "module_drivers_p1.go",
-            "browser_reverse_stubs_js.go", "components_gap_catalog_js.go", "gap_parts_data_js.go", "layout.go", "module_instances.go", "oled.go",
-			"blocks_esp8266.go", "esp8266_arduino_runtime.go",
-            "export_targets.go", "sdk.go", "sdk_files.go", "sdk_fallback.go", "symbols.go",
-            "fuzzy_control.go", "bldc_codegen.go", "bldc_runtime_native.go", "block_disable_core.go", "chip_arch_util.go", "c51_platform.go",
-            "signal_codegen.go", "key_codegen.go", "wireless_mesh_runtime.go",
-            "extra_ide_targets.go", "mounriver_common.go", "mounriver_readme.go",
-            "esp_idf_font_data.go", "c_source_parse.go", "codegen.go", "codegen_real.go",
-            "codegen_wireless_mesh.go", "platform.go", "codegen_dfp.go", "arch_support.go", "arch_ch32v.go",
-            "arch_vendor.go", "esp_idf_export.go", "export_report.go", "export_dts.go",
-            "export_websim.go", "export_rtthread.go", "pdf_report.go", "pdf_vector_js.go",
-            "export_extras.go", "oled_system_font_js.go", "codegen_worker_keil_stub.go", "gap_parts_apply_worker_js.go"
-        )
-        & go build -tags codegen_worker -trimpath -ldflags "-s -w" -o (Join-Path $chunksDir "codegen_worker.wasm") @codegenWorkerFiles
-        if ($LASTEXITCODE -ne 0) { throw "代码生成 Worker 构建失败" }
-        Write-Host "构建按需加载的工程导入模块（独立 WASM Worker）..."
-        $importWorkerFiles = @(
-            (@($codegenWorkerFiles | Where-Object { $_ -ne "codegen_worker_main.go" -and $_ -ne "codegen_worker_keil_stub.go" -and $_ -ne "browser_reverse_stubs_js.go" }) + @(
-                "import_worker_main.go", "import_worker_protocol.go", "import_types.go",
-                "import.go", "import_pipeline.go", "import_ino.go", "reverse.go", "reverse_http_client.go", "reverse_arduino.go", "keil_config.go",
-                "project_file.go", "project_meta_embed.go", "source_context.go"
-            )) | Select-Object -Unique
-        )
-        & go build -tags "codegen_worker import_worker" -trimpath -ldflags "-s -w" -o (Join-Path $chunksDir "import_worker.wasm") @importWorkerFiles
-        if ($LASTEXITCODE -ne 0) { throw "工程导入 Worker 构建失败" }
-        Write-Host "构建按需加载的 AI 对话与布局模块（独立 WASM Worker）..."
-        $aiWorkerFiles = @(
-            "ai_worker_main.go", "ai_worker_support_js.go", "ai_worker_assets_js.go", "ai_worker_protocol.go",
-            "ai_chat_shared.go", "ai.go", "ai_call_worker.go", "ai_reply_view.go",
-            "ai_chat.go", "ai_chat_llm.go", "ai_chat_recover.go", "ai_chat_rebuild.go", "ai_chat_fallback.go",
-            "ai_debug.go", "ai_gate.go", "ai_http_js.go", "ai_pin_edit.go",
-            "pin_uses.go", "text_helpers.go", "templates.go", "templates_browser.go",            "lazy_asset_kinds.go", "lazy_strings.go", "browser_files_js.go", "import_types.go",
-            "model.go", "project_model.go", "codegen_types.go", "codegen_context_types.go", "codegen_browser_stubs_js.go",
-            "model_blocks.go", "blocks.go", "blocks_esp_idf.go", "blocks_esp8266.go", "blocks_car.go",
-            "blocks_schema.go", "blocks_wireless_mesh.go", "components.go", "components_js.go", "components_gap_catalog_js.go", "gap_parts_data_js.go",
-            "chip.go", "chip_catalog.go", "chip_arch_util.go", "core_catalog.go", "core_catalog_browser.go",
-            "modules.go", "module_catalog.go", "module_drivers.go", "lora_multi_driver.go",
-            "module_driver_sx128x.go", "module_driver_lr1121.go", "module_driver_lr2021.go",
-            "module_driver_nrf24.go", "module_driver_pan3120.go", "module_drivers_uart.go",
-            "module_drivers_lorawan.go", "module_drivers_zigbee.go", "module_drivers_sub1g_wired.go",
-            "module_drivers_t2_connectivity.go", "module_drivers_t3_rf.go",
-            "sensor_drivers_p1.go", "module_drivers_p1.go", "module_instances.go", "export_targets.go",
-            "layout.go", "history.go", "user_vars.go", "oled.go", "oled_image.go", "oled_pixelart.go",
-            "oled_hzk.go", "oled_system_font_js.go", "block_disable_core.go",
-            "browser_reverse_stubs_js.go", "c_source_parse.go"
-        )
-        & go build -tags ai_worker -trimpath -ldflags "-s -w" -o (Join-Path $chunksDir "ai_worker.wasm") @aiWorkerFiles
-        if ($LASTEXITCODE -ne 0) { throw "AI 对话 Worker 构建失败" }
+        & (Join-Path $PSScriptRoot "scripts\build-workers.ps1") -Root $PSScriptRoot -ChunksDir $chunksDir
+        if ($LASTEXITCODE -ne 0) { throw "WASM Worker 构建失败" }
     } finally {
         if ($null -eq $oldGOOS) { Remove-Item Env:GOOS -ErrorAction SilentlyContinue } else { $env:GOOS = $oldGOOS }
         if ($null -eq $oldGOARCH) { Remove-Item Env:GOARCH -ErrorAction SilentlyContinue } else { $env:GOARCH = $oldGOARCH }
@@ -224,9 +160,8 @@ if (-not $SkipWeb) {
         if (Test-Path $workerWasmPath) { $shellSeed += (Get-FileHash $workerWasmPath -Algorithm SHA256).Hash }
     }
     $dataSeed = ""
-    foreach ($chunkName in @("chip_catalog.json.gz", "templates.json.gz", "spl_f1.json.gz", "hzk16.bin.gz", "ai_prompts.json.gz", "codegen_templates.json.gz", "codegen_extras.json.gz", "project_templates.json.gz", "drivers.json.gz", "core_catalog.json.gz", "gap_parts.json.gz", "gap_parts_v2.json.gz")) {
-        $chunkPath = Join-Path $chunksDir $chunkName
-        if (Test-Path $chunkPath) { $dataSeed += (Get-FileHash $chunkPath -Algorithm SHA256).Hash }
+    foreach ($dataChunk in (Get-ChildItem -LiteralPath $chunksDir -File | Where-Object { $_.Name -notlike "*.wasm.gz" } | Sort-Object Name)) {
+        $dataSeed += (Get-FileHash $dataChunk.FullName -Algorithm SHA256).Hash
     }
     $buildId = Get-ShortSha256 $shellSeed
     $dataVersion = Get-ShortSha256 $dataSeed
@@ -289,6 +224,8 @@ if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式应为 主版本.次版本.修订号，例如 0.0.1" }
     $desktopLdflags += " -X tilemcu/internal/app.appVersion=$Version"
 }
+Write-Host "生成桌面版外部资源目录（resources/）..."
+Update-DesktopResources
 go build -ldflags $desktopLdflags -o tilemcu.exe .
 if ($LASTEXITCODE -ne 0) {
     Write-Host "构建失败：若 tilemcu.exe 正在运行，请先关闭后再构建。"

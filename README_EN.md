@@ -8,11 +8,9 @@
 
 Drag blocks, inspect pins, write code, and run project checkups in the browser or on the desktop, and let AI edit the project with you when needed; when you are done, export a complete standard C project for Keil, CMake, Makefile, and more, and continue development in your familiar IDE.
 
-[Simplified Chinese](README.md) | [English](README_EN.md)
-
 ![Website](https://img.shields.io/badge/website-tilemcu.com-1F8A70?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=000000) ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=000000) ![WebAssembly](https://img.shields.io/badge/WebAssembly-browser%20IDE-654FF0?style=for-the-badge&logo=webassembly&logoColor=white&labelColor=000000) ![STM32](https://img.shields.io/badge/STM32-ARM%20Cortex--M-03234B?style=for-the-badge&logo=stmicroelectronics&logoColor=white&labelColor=000000) ![License](https://img.shields.io/badge/license-AGPL--3.0-3DA639?style=for-the-badge&labelColor=000000)
 
-**[Website](https://tilemcu.com)** &nbsp;·&nbsp; **[Online Editor](https://go.tilemcu.com)** &nbsp;·&nbsp; **[Docs](https://docs.tilemcu.com)** &nbsp;·&nbsp; **[GitHub](https://github.com/xdunli/tilemcu)** &nbsp;·&nbsp; **[Features](#features)** &nbsp;·&nbsp; **[Quick Start](#quick-start)** &nbsp;·&nbsp; **[CLI & Agent Interface](#cli--agent-interface)**
+**[Website](https://tilemcu.com)** &nbsp;·&nbsp; **[Online Editor](https://go.tilemcu.com)** &nbsp;·&nbsp; **[Docs](https://docs.tilemcu.com)** &nbsp;·&nbsp; **[GitHub](https://github.com/xdunli/tilemcu)** &nbsp;·&nbsp; **[Features](#features)** &nbsp;·&nbsp; **[Quick Start](#quick-start)** &nbsp;·&nbsp; **[CLI & Agent Interface](#cli--agent-interface)** &nbsp;·&nbsp; **[简体中文](README.md)** &nbsp;·&nbsp; **English**
 
 </div>
 
