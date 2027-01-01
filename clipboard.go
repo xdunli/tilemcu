@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // BlockClipboard stores a self-contained copy of one or more blocks plus the
 // internal edges between them. Positions are relative to the cluster's
@@ -53,6 +56,7 @@ func cloneBlocksForClipboard(r *Routine, ids []string) *BlockClipboard {
 			Y:        b.Y - minY,
 			Params:   map[string]string{},
 			Rotation: b.Rotation,
+			Disabled: b.Disabled,
 		}
 		for k, v := range b.Params {
 			cp.Params[k] = v
@@ -118,9 +122,27 @@ func (a *App) pasteClipboard(hasPos bool, wx, wy float32) int {
 	if r == nil {
 		return 0
 	}
+	n := a.insertBlockCluster(cb.Blocks, cb.Edges, hasPos, wx, wy, "粘贴代码块", "")
+	if n > 0 {
+		a.status = fmt.Sprintf("已粘贴 %d 个代码块到画布「%s」", n, r.Name)
+	}
+	return n
+}
+
+// insertBlockCluster inserts a self-contained cluster (clipboard or saved
+// snippet) into the current routine, remapping block ids and internal wires.
+// Positions in srcBlocks are relative to the cluster's top-left corner.
+func (a *App) insertBlockCluster(srcBlocks []*Block, srcEdges []Edge, hasPos bool, wx, wy float32, historyLabel, statusText string) int {
+	r := a.currentRoutine()
+	if r == nil || len(srcBlocks) == 0 {
+		return 0
+	}
 	if !hasPos {
 		maxX, maxY := float32(0), float32(0)
-		for _, b := range cb.Blocks {
+		for _, b := range srcBlocks {
+			if b == nil {
+				continue
+			}
 			w, h := blockSize(b)
 			if b.X+w > maxX {
 				maxX = b.X + w
@@ -136,11 +158,48 @@ func (a *App) pasteClipboard(hasPos bool, wx, wy float32) int {
 			baseY = cy - maxY/2
 		}
 		wx, wy = baseX, baseY
+		// When the user didn't aim at a pointer position (keyboard paste,
+		// quick insert, command palette), avoid dropping the cluster exactly
+		// on top of existing blocks. Try below/right/above/left rings so the
+		// newly inserted blocks are visibly distinct from the source.
+		if len(r.Blocks) > 0 && !a.clusterPositionFree(r, wx, wy, maxX, maxY) {
+			stepX, stepY := maxX+70, maxY+70
+			if stepX < 280 {
+				stepX = 280
+			}
+			if stepY < 170 {
+				stepY = 170
+			}
+			found := false
+			for ring := 1; ring <= 8 && !found; ring++ {
+				offsets := [][2]float32{
+					{0, float32(ring) * stepY},
+					{float32(ring) * stepX, 0},
+					{-float32(ring) * stepX, 0},
+					{0, -float32(ring) * stepY},
+					{float32(ring) * stepX, float32(ring) * stepY},
+				}
+				for _, off := range offsets {
+					candX, candY := baseX+off[0], baseY+off[1]
+					if a.clusterPositionFree(r, candX, candY, maxX, maxY) {
+						wx, wy = candX, candY
+						found = true
+						break
+					}
+				}
+			}
+		}
 	}
-	a.pushUndoWithHistory("粘贴代码块")
+	if strings.TrimSpace(historyLabel) == "" {
+		historyLabel = "插入代码块"
+	}
+	a.pushUndoWithHistory(historyLabel)
 	oldToNew := map[string]string{}
-	created := make([]*Block, 0, len(cb.Blocks))
-	for _, src := range cb.Blocks {
+	created := make([]*Block, 0, len(srcBlocks))
+	for _, src := range srcBlocks {
+		if src == nil {
+			continue
+		}
 		nb := &Block{
 			ID:       a.proj.NextBlockID(),
 			Type:     src.Type,
@@ -149,6 +208,7 @@ func (a *App) pasteClipboard(hasPos bool, wx, wy float32) int {
 			Y:        clampBlockCoord(wy + src.Y),
 			Params:   map[string]string{},
 			Rotation: src.Rotation,
+			Disabled: src.Disabled,
 		}
 		for k, v := range src.Params {
 			nb.Params[k] = v
@@ -158,15 +218,15 @@ func (a *App) pasteClipboard(hasPos bool, wx, wy float32) int {
 		oldToNew[src.ID] = nb.ID
 		created = append(created, nb)
 	}
-	for _, e := range cb.Edges {
+	if len(created) == 0 {
+		return 0
+	}
+	for _, e := range srcEdges {
 		nf, ok1 := oldToNew[e.From]
 		nt, ok2 := oldToNew[e.To]
 		if ok1 && ok2 {
 			a.proj.AddEdge(r, nf, e.FromPort, nt, e.ToPort)
 		}
-	}
-	if len(created) == 0 {
-		return 0
 	}
 	a.selectedBlockIDs = map[string]bool{}
 	for _, nb := range created {
@@ -174,31 +234,69 @@ func (a *App) pasteClipboard(hasPos bool, wx, wy float32) int {
 	}
 	a.selectedBlockID = created[len(created)-1].ID
 	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
 	a.centerTab = 0
 	a.editSessionActive = false
 	a.symDirty = true
-	if a.curRoutineID == r.ID && a.centerTab == 0 {
-		// Keep the pasted blocks within view when the pointer position is used.
-		if a.canvasW > 0 && a.canvasH > 0 {
-			for _, nb := range created {
-				w, h := blockSize(nb)
-				sx := nb.X*a.zoom + a.panX
-				sy := nb.Y*a.zoom + a.panY
-				if sx < 40 {
-					a.panX += 40 - sx
-				} else if sx+w*a.zoom > a.canvasW-40 {
-					a.panX -= sx + w*a.zoom - (a.canvasW - 40)
-				}
-				if sy < 40 {
-					a.panY += 40 - sy
-				} else if sy+h*a.zoom > a.canvasH-40 {
-					a.panY -= sy + h*a.zoom - (a.canvasH - 40)
-				}
-				break
+	if a.canvasW > 0 && a.canvasH > 0 {
+		minSX, minSY := float32(1e9), float32(1e9)
+		maxSX, maxSY := float32(-1e9), float32(-1e9)
+		for _, nb := range created {
+			w, h := blockSize(nb)
+			sx := nb.X*a.zoom + a.panX
+			sy := nb.Y*a.zoom + a.panY
+			if sx < minSX {
+				minSX = sx
+			}
+			if sy < minSY {
+				minSY = sy
+			}
+			if sx+w*a.zoom > maxSX {
+				maxSX = sx + w*a.zoom
+			}
+			if sy+h*a.zoom > maxSY {
+				maxSY = sy + h*a.zoom
 			}
 		}
+		dx, dy := float32(0), float32(0)
+		if minSX < 40 {
+			dx = 40 - minSX
+		} else if maxSX > a.canvasW-40 {
+			dx = a.canvasW - 40 - maxSX
+			if minSX+dx < 40 {
+				dx = 40 - minSX
+			}
+		}
+		if minSY < 40 {
+			dy = 40 - minSY
+		} else if maxSY > a.canvasH-40 {
+			dy = a.canvasH - 40 - maxSY
+			if minSY+dy < 40 {
+				dy = 40 - minSY
+			}
+		}
+		a.panX += dx
+		a.panY += dy
 	}
 	a.refreshBlockBuffers()
-	a.status = fmt.Sprintf("已粘贴 %d 个代码块到画布「%s」", len(created), r.Name)
+	if statusText != "" {
+		a.status = statusText
+	}
 	return len(created)
+}
+
+// clusterPositionFree reports whether a cluster of size w x h at (x,y) can be
+// placed without overlapping existing blocks (with a comfortable margin).
+func (a *App) clusterPositionFree(r *Routine, x, y, w, h float32) bool {
+	const margin float32 = 28
+	for _, eb := range r.Blocks {
+		if eb == nil {
+			continue
+		}
+		ew, eh := blockSize(eb)
+		if x-margin < eb.X+ew && x+w+margin > eb.X && y-margin < eb.Y+eh && y+h+margin > eb.Y {
+			return false
+		}
+	}
+	return true
 }

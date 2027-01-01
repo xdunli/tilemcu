@@ -2,7 +2,6 @@ package main
 
 import (
 	_ "embed"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -44,20 +43,9 @@ func init() {
 	}
 }
 
-// appVersion is the current TileMCU project version. Packaging scripts may
-// override it at link time with -ldflags "-X main.appVersion=<version>".
-var appVersion = "0.0.1"
-
 const appTitle = "TileMCU · 使用指南"
 
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "version", "--version", "-version":
-			fmt.Printf("TileMCU %s\n", appVersion)
-			return
-		}
-	}
 	if code := runHeadless(os.Args[1:]); code >= 0 {
 		os.Exit(code)
 	}
