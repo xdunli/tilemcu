@@ -287,7 +287,7 @@ if ($env:OS -eq "Windows_NT" -or $IsWindows) {
 }
 if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式应为 主版本.次版本.修订号，例如 0.0.1" }
-    $desktopLdflags += " -X main.appVersion=$Version"
+    $desktopLdflags += " -X tilemcu/internal/app.appVersion=$Version"
 }
 go build -ldflags $desktopLdflags -o tilemcu.exe .
 if ($LASTEXITCODE -ne 0) {

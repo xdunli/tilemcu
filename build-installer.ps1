@@ -31,7 +31,7 @@ if (-not $SkipBuild) {
             $env:GOOS = "windows"
             $env:GOARCH = $Arch
             $env:CGO_ENABLED = "0"
-            & go build -trimpath -ldflags "-s -w -H=windowsgui -X main.appVersion=$Version" -o (Join-Path $PSScriptRoot "tilemcu.exe") .
+            & go build -trimpath -ldflags "-s -w -H=windowsgui -X tilemcu/internal/app.appVersion=$Version" -o (Join-Path $PSScriptRoot "tilemcu.exe") .
             if ($LASTEXITCODE -ne 0) { throw "桌面版构建失败（windows/$Arch）" }
         } finally {
             if ($null -eq $oldGoos) { Remove-Item Env:GOOS -ErrorAction SilentlyContinue } else { $env:GOOS = $oldGoos }

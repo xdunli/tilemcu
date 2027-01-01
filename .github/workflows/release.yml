@@ -89,13 +89,13 @@ jobs:
           $env:GOOS = 'windows'
 
           $env:GOARCH = 'amd64'
-          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.appVersion=$env:VERSION" -o tilemcu.exe .
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X tilemcu/internal/app.appVersion=$env:VERSION" -o tilemcu.exe .
           if ($LASTEXITCODE -ne 0) { throw 'windows/amd64 build failed' }
           .\build-installer.ps1 -Version $env:VERSION -SkipBuild -Arch amd64 `
             -OutputName "TileMCU-Setup-$env:VERSION-win-x64.exe" -OutputDir release-assets
 
           $env:GOARCH = 'arm64'
-          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.appVersion=$env:VERSION" -o tilemcu.exe .
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X tilemcu/internal/app.appVersion=$env:VERSION" -o tilemcu.exe .
           if ($LASTEXITCODE -ne 0) { throw 'windows/arm64 build failed' }
           .\build-installer.ps1 -Version $env:VERSION -SkipBuild -Arch arm64 `
             -OutputName "TileMCU-Setup-$env:VERSION-win-arm64.exe" -OutputDir release-assets

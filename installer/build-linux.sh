@@ -55,7 +55,7 @@ build_one() {
 
   local bin="$WORK/tilemcu-linux-${arch}"
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build \
-    -trimpath -ldflags "-s -w -X main.appVersion=${VERSION}" -o "$bin" .
+    -trimpath -ldflags "-s -w -X tilemcu/internal/app.appVersion=${VERSION}" -o "$bin" .
 
   # Portable tar.gz
   local portable="$WORK/portable-${arch}"
