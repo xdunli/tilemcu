@@ -63,6 +63,8 @@ func (p *winSerial) Close() error {
 	return err
 }
 
+func serialSupportIssue() string { return "" }
+
 func ListSerialPorts() []string {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `HARDWARE\DEVICEMAP\SERIALCOMM`, registry.QUERY_VALUE)
 	if err != nil {

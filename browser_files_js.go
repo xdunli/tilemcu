@@ -7,11 +7,34 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"sync"
 	"syscall/js"
 )
 
 func isBrowserRuntime() bool { return true }
+
+// browserPageURL returns the current page URL for AI diagnostic records. It
+// distinguishes file:// (no same-origin AI proxy possible) from HTTP servers.
+func browserPageURL() string {
+	loc := js.Global().Get("location")
+	if loc.Type() == js.TypeObject {
+		if h := loc.Get("href"); h.Type() == js.TypeString {
+			return h.String()
+		}
+	}
+	return ""
+}
+
+// browserInstallAppPrompt asks the web shell to show the browser's PWA
+// install prompt. It returns true when the prompt was actually displayed.
+func browserInstallAppPrompt() bool {
+	fn := js.Global().Get("tilemcuInstallApp")
+	if fn.Type() != js.TypeFunction {
+		return false
+	}
+	return fn.Invoke().Bool()
+}
 
 func awaitBrowserPromise(promise js.Value) (js.Value, error) {
 	ch := make(chan struct {
@@ -100,29 +123,49 @@ func decodeBrowserPickResult(value js.Value) (string, []ImportInput, error) {
 	return name, files, nil
 }
 
-// browserPickProjectFolder opens the page's folder picker and returns the
-// selected files as in-memory relative paths. A nil files slice with nil error
-// means the user cancelled the picker.
-func browserPickProjectFolder() (string, []ImportInput, error) {
+// browserStartProjectFolderPick invokes the page's folder picker synchronously
+// so the browser still sees the click as a user gesture. The returned promise
+// must be awaited from a goroutine with browserAwaitProjectFolderPick; calling
+// the picker from a goroutine loses the user activation in real browsers and
+// makes the dialog silently fail to open.
+type browserPickPromise struct{ value js.Value }
+
+func browserStartProjectFolderPick() (browserPickPromise, error) {
 	fn := js.Global().Get("tilemcuPickProjectFolder")
 	if fn.Type() != js.TypeFunction {
-		return "", nil, errors.New("页面还未准备好文件夹选择功能，请刷新页面后重试")
+		return browserPickPromise{}, errors.New("页面还未准备好文件夹选择功能，请刷新页面后重试")
 	}
-	value, err := awaitBrowserPromise(fn.Invoke())
+	return browserPickPromise{value: fn.Invoke()}, nil
+}
+
+func browserAwaitProjectFolderPick(promise browserPickPromise) (string, []ImportInput, error) {
+	value, err := awaitBrowserPromise(promise.value)
 	if err != nil {
 		return "", nil, err
 	}
 	return decodeBrowserPickResult(value)
 }
 
-// browserPickSingleFile opens the page's file picker and returns the selected
-// file name and bytes. Empty name with nil error means cancelled.
-func browserPickSingleFile(accept string) (string, []byte, error) {
+// browserStartSingleFilePick and browserStartMultipleFilesPick follow the same
+// invoke-now/await-later rule as browserStartProjectFolderPick.
+func browserStartSingleFilePick(accept string) (browserPickPromise, error) {
 	fn := js.Global().Get("tilemcuPickFiles")
 	if fn.Type() != js.TypeFunction {
-		return "", nil, errors.New("页面还未准备好文件选择功能，请刷新页面后重试")
+		return browserPickPromise{}, errors.New("页面还未准备好文件选择功能，请刷新页面后重试")
 	}
-	value, err := awaitBrowserPromise(js.Global().Call("tilemcuPickFiles", accept, false))
+	return browserPickPromise{value: fn.Invoke(accept, false)}, nil
+}
+
+func browserStartRawFilePick(accept string) (browserPickPromise, error) {
+	fn := js.Global().Get("tilemcuPickRawFile")
+	if fn.Type() != js.TypeFunction {
+		return browserPickPromise{}, errors.New("页面还未准备好文件选择功能，请刷新页面后重试")
+	}
+	return browserPickPromise{value: fn.Invoke(accept)}, nil
+}
+
+func browserAwaitSingleFilePick(promise browserPickPromise) (string, []byte, error) {
+	value, err := awaitBrowserPromise(promise.value)
 	if err != nil {
 		return "", nil, err
 	}
@@ -140,13 +183,16 @@ func browserPickSingleFile(accept string) (string, []byte, error) {
 	return base, files[0].Data, nil
 }
 
-// browserPickMultipleFiles opens the page's file picker for several files.
-func browserPickMultipleFiles(accept string, multiple bool) ([]ImportInput, error) {
+func browserStartMultipleFilesPick(accept string, multiple bool) (browserPickPromise, error) {
 	fn := js.Global().Get("tilemcuPickFiles")
 	if fn.Type() != js.TypeFunction {
-		return nil, errors.New("页面还未准备好文件选择功能，请刷新页面后重试")
+		return browserPickPromise{}, errors.New("页面还未准备好文件选择功能，请刷新页面后重试")
 	}
-	value, err := awaitBrowserPromise(js.Global().Call("tilemcuPickFiles", accept, multiple))
+	return browserPickPromise{value: fn.Invoke(accept, multiple)}, nil
+}
+
+func browserAwaitMultipleFilesPick(promise browserPickPromise) ([]ImportInput, error) {
+	value, err := awaitBrowserPromise(promise.value)
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +201,41 @@ func browserPickMultipleFiles(accept string, multiple bool) ([]ImportInput, erro
 		return nil, err
 	}
 	return files, nil
+}
+
+// browserAbsoluteURL resolves a same-origin path against the current page so
+// the Go HTTP client (which requires an absolute URL) can reach a same-origin
+// helper endpoint without triggering cross-origin preflight.
+func browserAbsoluteURL(p string) string {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
+		return p
+	}
+	loc := js.Global().Get("location")
+	origin := ""
+	if loc.Type() == js.TypeObject {
+		if v := loc.Get("origin"); v.Type() == js.TypeString {
+			origin = v.String()
+		}
+	}
+	if origin == "" {
+		return p
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return origin + p
+}
+
+// browserPickProjectFolder opens the page's folder picker and waits for the
+// selected files. Prefer the Start/Await pair in UI callbacks to preserve the
+// user gesture; this combined helper remains for non-UI callers.
+func browserPickProjectFolder() (string, []ImportInput, error) {
+	promise, err := browserStartProjectFolderPick()
+	if err != nil {
+		return "", nil, err
+	}
+	return browserAwaitProjectFolderPick(promise)
 }
 
 // browserDownloadFile triggers a browser download for generated artifacts.
@@ -167,6 +248,41 @@ func browserDownloadFile(filename string, raw []byte, mime string) bool {
 }
 
 const browserAutoSaveKey = "tilemcu.autosave.v1"
+const browserConfigKeyPrefix = "tilemcu.config.v1."
+
+// browserConfigGet/Set/Remove persist small per-user settings (AI service
+// configuration, display preferences, chip history) in localStorage. The
+// browser's Go filesystem is read-only, so os.WriteFile would always fail
+// there and settings would silently fall back to defaults on every reload.
+func browserConfigGet(name string) ([]byte, bool) {
+	storage := js.Global().Get("tilemcuStorage")
+	if storage.Type() != js.TypeObject {
+		return nil, false
+	}
+	raw := storage.Call("get", browserConfigKeyPrefix+name)
+	if raw.Type() != js.TypeString || raw.String() == "" {
+		return nil, false
+	}
+	return []byte(raw.String()), true
+}
+
+func browserConfigSet(name string, raw []byte) error {
+	storage := js.Global().Get("tilemcuStorage")
+	if storage.Type() != js.TypeObject {
+		return errors.New("页面存储尚未就绪")
+	}
+	if !storage.Call("set", browserConfigKeyPrefix+name, string(raw)).Bool() {
+		return errors.New("浏览器本机存储不可用或空间不足")
+	}
+	return nil
+}
+
+func browserConfigRemove(name string) {
+	storage := js.Global().Get("tilemcuStorage")
+	if storage.Type() == js.TypeObject {
+		storage.Call("remove", browserConfigKeyPrefix+name)
+	}
+}
 
 func browserSaveAutoSaveDraft(raw []byte) error {
 	storage := js.Global().Get("tilemcuStorage")

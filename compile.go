@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -14,12 +16,15 @@ import (
 	"time"
 )
 
-// CompilerInfo describes a locally detected C compiler usable for syntax checks.
+// CompilerInfo describes a locally detected C compiler usable for builds.
 type CompilerInfo struct {
-	Key    string // armclang, arm-none-eabi-gcc, gcc
-	Label  string
-	Path   string
-	Family string // armclang, armgcc, hostgcc
+	Key        string // armclang, arm-none-eabi-gcc, c51, gcc
+	Label      string
+	Path       string
+	Family     string // armclang, armgcc, c51, hostgcc
+	IncludeDir string // Keil C51 INC directory
+	BinDir     string // Keil C51 BIN directory (C51/UV4 tools)
+	UV4        string // Keil uVision executable for project builds
 }
 
 // CompileDiagnostic is one compiler diagnostic mapped back onto a Tile block
@@ -63,6 +68,7 @@ type CompileResult struct {
 	OutputDir    string // firmware output directory (never the user's export dir)
 	Skipped      []string
 	Firmware     []FirmwareArtifact
+	Size         *FirmwareSizeReport // Flash/RAM usage parsed from the built ELF
 }
 
 func fileExists(path string) bool {
@@ -96,11 +102,108 @@ func globFirst(patterns ...string) string {
 	return ""
 }
 
+// findKeilC51 locates an installed Keil C51 toolchain (C51.exe, INC, UV4).
+// It checks environment overrides, the Windows registry, and common install
+// locations including per-user Keil_v5_C51 installs.
+func findKeilC51() *CompilerInfo {
+	roots := []string{}
+	addRoot := func(p string) {
+		p = strings.TrimSpace(strings.Trim(p, `"`))
+		if p == "" {
+			return
+		}
+		roots = append(roots, filepath.Clean(p))
+	}
+	for _, env := range []string{"TILEMCU_C51", "KEIL_C51_DIR", "C51_HOME"} {
+		v := strings.TrimSpace(os.Getenv(env))
+		if v == "" {
+			continue
+		}
+		addRoot(v)
+		addRoot(filepath.Join(v, "C51"))
+		addRoot(filepath.Dir(v))
+	}
+	for _, p := range keilRegistryC51Paths() {
+		addRoot(p)
+		addRoot(filepath.Dir(p))
+	}
+	local := os.Getenv("LOCALAPPDATA")
+	home, _ := os.UserHomeDir()
+	for _, base := range []string{local, home} {
+		if base == "" {
+			continue
+		}
+		if entries, err := os.ReadDir(base); err == nil {
+			for _, e := range entries {
+				if e.IsDir() && strings.HasPrefix(strings.ToLower(e.Name()), "keil") {
+					addRoot(filepath.Join(base, e.Name()))
+				}
+			}
+		}
+	}
+	addRoot(`C:\Keil_v5`)
+	addRoot(`C:\Keil`)
+	addRoot(`D:\Keil_v5`)
+	addRoot(`D:\Keil`)
+	addRoot(`C:\Program Files\Keil_v5`)
+	addRoot(`C:\Program Files (x86)\Keil_v5`)
+	for _, pat := range []string{
+		filepath.Join(local, "Keil*"),
+		filepath.Join(home, "Keil*"),
+		`C:\Keil*`,
+		`D:\Keil*`,
+	} {
+		if matches, err := filepath.Glob(pat); err == nil {
+			for _, m := range matches {
+				addRoot(m)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, root := range roots {
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		c51Dir := root
+		if !fileExists(filepath.Join(c51Dir, "BIN", "C51.exe")) && !fileExists(filepath.Join(c51Dir, "BIN", "C51.EXE")) {
+			c51Dir = filepath.Join(root, "C51")
+		}
+		exe := filepath.Join(c51Dir, "BIN", "C51.exe")
+		if !fileExists(exe) {
+			exe = filepath.Join(c51Dir, "BIN", "C51.EXE")
+		}
+		if !fileExists(exe) {
+			continue
+		}
+		installRoot := filepath.Dir(c51Dir)
+		uv4 := filepath.Join(installRoot, "UV4", "UV4.exe")
+		if !fileExists(uv4) {
+			uv4 = globFirst(
+				filepath.Join(installRoot, "UV4", "UV4.EXE"),
+				filepath.Join(installRoot, "*", "UV4", "UV4.exe"),
+			)
+		}
+		return &CompilerInfo{
+			Key:        "c51",
+			Label:      "Keil C51（8051）",
+			Path:       exe,
+			Family:     "c51",
+			IncludeDir: filepath.Join(c51Dir, "INC"),
+			BinDir:     filepath.Join(c51Dir, "BIN"),
+			UV4:        uv4,
+		}
+	}
+	return nil
+}
+
 // findCompiler locates one compiler family. Env overrides come first.
 func findCompiler(key string) *CompilerInfo {
 	home, _ := os.UserHomeDir()
 	localApp := os.Getenv("LOCALAPPDATA")
 	switch key {
+	case "c51":
+		return findKeilC51()
 	case "armclang":
 		cands := []string{
 			os.Getenv("TILEMCU_ARMCLANG"),
@@ -149,6 +252,23 @@ func findCompiler(key string) *CompilerInfo {
 				return &CompilerInfo{Key: "gcc", Label: "主机 GCC（语法检查）", Path: c, Family: "hostgcc"}
 			}
 		}
+	case "riscv64-unknown-elf-gcc":
+		cands := []string{
+			os.Getenv("TILEMCU_RISCV_GCC"),
+			lookPathOrEmpty("riscv64-unknown-elf-gcc"),
+			lookPathOrEmpty("riscv64-unknown-elf-gcc.exe"),
+			globFirst(
+				`F:\bl602-tools\xuantie\*\bin\riscv64-unknown-elf-gcc.exe`,
+				`D:\xpack-riscv-none-elf-gcc*\bin\riscv-none-elf-gcc.exe`,
+				`C:\xpack-riscv-none-elf-gcc*\bin\riscv-none-elf-gcc.exe`,
+				`C:\Program Files\RISC-V\*\bin\riscv64-unknown-elf-gcc.exe`,
+			),
+		}
+		for _, c := range cands {
+			if fileExists(c) {
+				return &CompilerInfo{Key: "riscv64-unknown-elf-gcc", Label: "RISC-V GCC", Path: c, Family: "riscv-gcc"}
+			}
+		}
 	}
 	return nil
 }
@@ -156,7 +276,7 @@ func findCompiler(key string) *CompilerInfo {
 // DetectCompilers returns all locally available C compilers.
 func DetectCompilers() []*CompilerInfo {
 	out := []*CompilerInfo{}
-	for _, k := range []string{"armclang", "arm-none-eabi-gcc", "gcc"} {
+	for _, k := range []string{"armclang", "arm-none-eabi-gcc", "c51", "riscv64-unknown-elf-gcc", "gcc"} {
 		if c := findCompiler(k); c != nil {
 			out = append(out, c)
 		}
@@ -164,26 +284,28 @@ func DetectCompilers() []*CompilerInfo {
 	return out
 }
 
-func chipIsCortexM(core string) bool {
-	return strings.Contains(strings.ToLower(core), "cortex-m")
-}
-
 // selectCompiler chooses a compiler for a project. preferred is one of
-// "auto", "armclang", "arm-none-eabi-gcc", "gcc".
+// "auto", "armclang", "arm-none-eabi-gcc", "c51", "gcc".
 func selectCompiler(preferred, projectToolchain, chipCore string) *CompilerInfo {
 	isCM := chipIsCortexM(chipCore)
+	is51 := chipIs8051(chipCore) || strings.EqualFold(strings.TrimSpace(projectToolchain), "c51")
 	order := []string{}
 	switch preferred {
-	case "armclang", "arm-none-eabi-gcc", "gcc":
+	case "armclang", "arm-none-eabi-gcc", "c51", "riscv64-unknown-elf-gcc", "gcc":
 		order = append(order, preferred)
 	case "auto", "":
 		// Prefer the toolchain configured in project settings, then fallbacks.
+		if is51 {
+			order = append(order, "c51")
+		}
 		switch projectToolchain {
 		case "gnu":
 			if isCM {
 				order = append(order, "arm-none-eabi-gcc")
 			}
 			order = append(order, "gcc", "armclang")
+		case "c51":
+			order = append(order, "c51")
 		default: // armcc6 / armcc5
 			if isCM {
 				order = append(order, "armclang", "arm-none-eabi-gcc")
@@ -202,6 +324,15 @@ func selectCompiler(preferred, projectToolchain, chipCore string) *CompilerInfo 
 		if k == "armclang" || k == "arm-none-eabi-gcc" {
 			if !isCM {
 				continue // ARM compilers cannot parse RISC-V / 8051 / Xtensa targets
+			}
+		}
+		if k == "c51" && !is51 {
+			continue
+		}
+		if k == "riscv64-unknown-elf-gcc" {
+			low := strings.ToLower(chipCore)
+			if !strings.Contains(low, "risc-v") && !strings.Contains(low, "riscv") {
+				continue
 			}
 		}
 		if c := findCompiler(k); c != nil {
@@ -488,7 +619,11 @@ func compileProjectSyntaxOnly(p *Project, preferred string) *CompileResult {
 			if !strings.HasSuffix(strings.ToLower(f.Path), ".h") {
 				continue
 			}
-			if strings.HasPrefix(f.Path, "Drivers/") {
+			if strings.HasPrefix(f.Path, "Drivers/") || strings.HasPrefix(f.Path, "SDK/") || strings.HasPrefix(f.Path, "CMSIS/") {
+				// Real-SDK exports place vendor headers under Drivers/ (ST HAL)
+				// or SDK/<pack>/... (DFP / architecture packs) and ARM CMSIS core
+				// headers under CMSIS/Include. Add every header directory so host
+				// syntax checks resolve the same includes as the exported Keil/GCC project.
 				incDirs[filepath.ToSlash(filepath.Dir(f.Path))] = true
 			}
 		}
@@ -524,6 +659,10 @@ func compileProjectSyntaxOnly(p *Project, preferred string) *CompileResult {
 			args = append(args, "-D"+gp.FamilyDefine)
 		}
 		args = append(args, "-DUSE_HAL_DRIVER")
+		if chip != nil && (strings.HasPrefix(strings.ToLower(gp.SDKID), "nxp-") || strings.EqualFold(strings.TrimSpace(chip.Vendor), "NXP")) {
+			// NXP MCUXpresso DFP 通过 CPU_<型号> 选择具体器件的寄存器头文件。
+			args = append(args, "-DCPU_"+chip.Name)
+		}
 	}
 	switch comp.Family {
 	case "armclang":

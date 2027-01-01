@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -21,6 +23,14 @@ import (
 // Explicit "gcc"/"armclang" choices or targets without a supported firmware
 // toolchain fall back to an isolated syntax-only check in a temp directory.
 func CompileProject(p *Project, preferred string) *CompileResult {
+	res := compileProjectInternal(p, preferred)
+	if res != nil && res.OK && len(res.Firmware) > 0 {
+		res.Size = AnalyzeCompileResultSize(res)
+	}
+	return res
+}
+
+func compileProjectInternal(p *Project, preferred string) *CompileResult {
 	if p == nil {
 		return &CompileResult{Message: "工程为空"}
 	}
@@ -29,6 +39,12 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	proj.EnsureSettings()
 
 	if is8051Project(proj) {
+		if preferred == "gcc" {
+			return compileProjectSyntaxOnly(p, preferred)
+		}
+		if c51 := findCompiler("c51"); c51 != nil {
+			return compileC51Project(proj, p, c51)
+		}
 		res := &CompileResult{
 			TargetChip:  proj.Chip,
 			ProjectTool: proj.Settings.Toolchain,
@@ -37,9 +53,9 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 		}
 		keil := originalKeilProjectFile(proj.ImportedFiles)
 		if keil != "" {
-			res.Message = fmt.Sprintf("未生成固件：当前是 Keil C51/C351（8051）工程，需要 Keil C51 / 长缨-I 编译（原工程 %s）。TileMCU 未改动导出目录和源码，也不会覆盖已有文件。", keil)
+			res.Message = fmt.Sprintf("未生成固件：当前是 Keil C51/C351（8051）工程，本机未检测到 Keil C51（C51.EXE / UV4.exe）。可在设置中安装或指定 C51 安装目录（原工程 %s）。TileMCU 未改动导出目录和源码。", keil)
 		} else {
-			res.Message = "未生成固件：当前是 8051/C51 芯片，需要安装 Keil C51 / 长缨-I 工具链；TileMCU 未改动导出目录和源码，也不会覆盖已有文件。"
+			res.Message = "未生成固件：本机未检测到 Keil C51（C51.EXE / UV4.exe），请安装 Keil C51 或设置 TILEMCU_C51；TileMCU 未改动导出目录和源码。"
 		}
 		return res
 	}
@@ -53,9 +69,15 @@ func CompileProject(p *Project, preferred string) *CompileResult {
 	if preferred == "gcc" || preferred == "armclang" {
 		return compileProjectSyntaxOnly(p, preferred)
 	}
-	if chipIsCortexM(core) {
+	if chipIsCortexM(core) || strings.Contains(strings.ToLower(core), "cortex-a") {
 		if arm := findCompiler("arm-none-eabi-gcc"); arm != nil {
 			return compileFirmwareProject(proj, p, arm)
+		}
+	}
+	lowCore := strings.ToLower(core)
+	if (strings.Contains(lowCore, "risc-v") || strings.Contains(lowCore, "riscv")) && !strings.Contains(lowCore, "xt804") {
+		if rv := findCompiler("riscv64-unknown-elf-gcc"); rv != nil {
+			return compileFirmwareProject(proj, p, rv)
 		}
 	}
 	return compileProjectSyntaxOnly(p, preferred)
@@ -73,8 +95,9 @@ func is8051Project(proj *Project) bool {
 		core = strings.ToLower(chip.Core)
 		name = strings.ToUpper(chip.Name)
 	}
-	return strings.Contains(core, "8051") || strings.Contains(name, "8051") ||
-		strings.Contains(name, "STC8") || strings.Contains(name, "STC32")
+	return strings.Contains(core, "8051") || strings.Contains(core, "mcs-51") ||
+		strings.Contains(core, "8xc251") || strings.Contains(core, "motor engine") ||
+		strings.Contains(name, "8051") || strings.Contains(name, "STC8") || strings.Contains(name, "STC32")
 }
 
 // firmwareOutputDir is where final flashable artifacts are stored. It is
@@ -328,6 +351,9 @@ func compileFirmwareProject(proj *Project, orig *Project, armGCC *CompilerInfo) 
 		Toolchain:   "arm-none-eabi-gcc",
 		Compiler:    armGCC.Path,
 	}
+	if armGCC.Family == "riscv-gcc" || strings.Contains(strings.ToLower(filepath.Base(armGCC.Path)), "riscv") {
+		res.Toolchain = "riscv64-unknown-elf-gcc"
+	}
 	tmpRoot, tmpErr := os.MkdirTemp("", "tilemcu-fw-*")
 	if tmpErr != nil {
 		res.Message = "创建临时构建目录失败：" + tmpErr.Error()
@@ -339,7 +365,7 @@ func compileFirmwareProject(proj *Project, orig *Project, armGCC *CompilerInfo) 
 	makeTool := findMakeTool()
 	if makeTool == "" {
 		res.Skipped = append(res.Skipped, "make")
-		res.Message = "未生成固件：未找到 make（mingw32-make/make）。已安装 arm-none-eabi-gcc 但缺少 make，请把 make 加入 PATH 或设置 TILEMCU_MAKE 环境变量。未改动导出目录和源码。"
+		res.Message = "未生成固件：未找到 make（mingw32-make/make）。已检测到 GCC 工具链但缺少 make，请把 make 加入 PATH 或设置 TILEMCU_MAKE 环境变量。未改动导出目录和源码。"
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
@@ -411,7 +437,7 @@ func compileFirmwareProject(proj *Project, orig *Project, armGCC *CompilerInfo) 
 			if ee := (*exec.ExitError)(nil); errors.As(runErr, &ee) {
 				res.Message = fmt.Sprintf("固件编译失败（退出码 %d），未修改导出目录和源码。请查看完整构建输出。", ee.ExitCode())
 			} else {
-				res.Message = "调用 arm-none-eabi-gcc / make 失败：" + runErr.Error() + "（未改动导出目录和源码）"
+				res.Message = "调用 " + armGCC.Label + " / make 失败：" + runErr.Error() + "（未改动导出目录和源码）"
 			}
 		} else {
 			res.Message = fmt.Sprintf("固件编译失败：发现 %d 个错误、%d 个警告，未改动导出目录和源码。", res.Errors, res.Warnings)
