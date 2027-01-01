@@ -164,6 +164,48 @@ func main() {
 		}
 		chunks = append(chunks, chunkSpec{name: kind + ".json.gz", data: compact})
 	}
+	// gap_parts is a bare []PartSpec array (the 7500-row real-device catalog),
+	// not a keyed map, so it is compacted separately. Kept out of core_catalog
+	// so the always-prefetched core chunk stays small; the browser fetches it
+	// on demand for parts/component search.
+	{
+		raw, err := os.ReadFile(filepath.Join(absRoot, "assets", "lazy", "gap_parts.json"))
+		if err != nil {
+			fatal(err)
+		}
+		var parts []any
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			fatal(fmt.Errorf("解析 assets/lazy/gap_parts.json 失败：%w", err))
+		}
+		if len(parts) == 0 {
+			fatal(fmt.Errorf("assets/lazy/gap_parts.json 内容为空"))
+		}
+		compact, err := marshalJSONString(parts)
+		if err != nil {
+			fatal(err)
+		}
+		chunks = append(chunks, chunkSpec{name: "gap_parts.json.gz", data: compact})
+	}
+	// gap_parts_v2 is the second 9,000-row real-device catalog, kept separate
+	// from gap_parts so the legacy 7,500-row chunk and parity checks stay stable.
+	{
+		raw, err := os.ReadFile(filepath.Join(absRoot, "assets", "lazy", "gap_parts_v2.json"))
+		if err != nil {
+			fatal(err)
+		}
+		var parts []any
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			fatal(fmt.Errorf("解析 assets/lazy/gap_parts_v2.json 失败：%w", err))
+		}
+		if len(parts) == 0 {
+			fatal(fmt.Errorf("assets/lazy/gap_parts_v2.json 内容为空"))
+		}
+		compact, err := marshalJSONString(parts)
+		if err != nil {
+			fatal(err)
+		}
+		chunks = append(chunks, chunkSpec{name: "gap_parts_v2.json.gz", data: compact})
+	}
 	for _, c := range chunks {
 		gz, err := gzipBytes(c.data)
 		if err != nil {

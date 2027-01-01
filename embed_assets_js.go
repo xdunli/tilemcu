@@ -26,6 +26,8 @@ var (
 	freeRTOSGCCPortC      string
 	freeRTOSGCCPortmacroH string
 	splF1Pack             lazyTemplateFS
+	gapPartsCatalogTSV    string
+	gapPartsV2TSV         string
 )
 
 type lazyTemplateFS struct {
@@ -203,6 +205,15 @@ func applyLazyAssetChunk(kind string, raw []byte) error {
 			oledGlyphCache.Delete(key)
 			return true
 		})
+
+	case lazyAssetKindGapParts:
+		if err := applyGapPartsLazyChunk(raw); err != nil {
+			return err
+		}
+	case lazyAssetKindGapPartsV2:
+		if err := applyGapPartsV2LazyChunk(raw); err != nil {
+			return err
+		}
 
 	case lazyAssetKindAIPrompts, lazyAssetKindCodegenTemplates, lazyAssetKindCodegenExtras, lazyAssetKindProjectTemplates, lazyAssetKindDrivers:
 		if err := applyLazyStringChunk(kind, raw); err != nil {

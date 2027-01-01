@@ -17,6 +17,9 @@ func isBrowserRuntime() bool { return true }
 // browserPageURL returns the current page URL for AI diagnostic records. It
 // distinguishes file:// (no same-origin AI proxy possible) from HTTP servers.
 func browserPageURL() string {
+	if v := js.Global().Get("tilemcuMainPageURL"); v.Type() == js.TypeString && v.String() != "" {
+		return v.String()
+	}
 	loc := js.Global().Get("location")
 	if loc.Type() == js.TypeObject {
 		if h := loc.Get("href"); h.Type() == js.TypeString {

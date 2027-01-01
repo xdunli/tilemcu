@@ -513,6 +513,18 @@ func (p *Project) AutoLayout(r *Routine) {
 	}
 }
 
+// AutoLayoutAll runs the automatic layout on every routine (main program and
+// all subroutines) so saved template projects never contain hand-placed or
+// stale coordinates from a builder.
+func (p *Project) AutoLayoutAll() {
+	if p == nil {
+		return
+	}
+	for _, r := range p.Routines {
+		p.AutoLayout(r)
+	}
+}
+
 // layoutLoopCycleNodes detects a loop unit whose head (flow.loop / flow.for)
 // feeds at least two body nodes. It returns nodes with [head, body..., prefix...]
 // where prefix nodes are the optional initialization chain leading into the

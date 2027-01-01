@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"strings"
+	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -34,15 +34,55 @@ func loadWindowGlyphs() {
 }
 
 // windowTitleBar draws the app's own title bar for desktop windows created
-// with mygo.TitleBarHidden + HideWindowButtons. The empty area drags the
-// window and double-clicks to maximize (MyGo handles both for DragWindow);
-// buttons call the native window methods on the captured app.win.
+// with mygo.TitleBarHidden/HiddenInset. The empty area drags the window and
+// double-clicks to maximize (MyGo handles both for DragWindow). When the
+// system keeps its own controls — macOS traffic lights on the left — only a
+// centered logo is drawn and the window buttons are left to the system;
+// otherwise the app draws Windows-style minimize/maximize/close on the right.
 func (a *App) windowTitleBar(c *ui.Context, p palette) {
 	if isBrowserRuntime() {
 		return
 	}
 	winW, _ := c.Size()
 	if isMobileLayoutWidth(winW) {
+		return
+	}
+	bar := c.TitleBar()
+	if runtime.GOOS == "darwin" {
+		// Native traffic lights (macOS). bar.Bottom is their bottom edge; a
+		// light is ~14 tall, so its center sits ~7 above bar.Bottom. Keep the
+		// bar compact — just a little room under the lights before the toolbar
+		// below — and pin the logo onto the lights' center line rather than the
+		// bar's, so tightening the bar never moves it off the lights. Equal
+		// left/right padding by the controls' width keeps it centered while
+		// clearing them (macOS has no right-hand controls).
+		const logoH = 18
+		lightCenter := bar.Bottom - 7
+		if bar.Bottom <= 0 {
+			// Fullscreen: the controls hide and bar is zero, so just center in
+			// the standard strip.
+			lightCenter = windowTitleBarHeight / 2
+		}
+		h := bar.Bottom + 7
+		if h < windowTitleBarHeight {
+			h = windowTitleBarHeight
+		}
+		top := lightCenter - logoH/2
+		if top < 0 {
+			top = 0
+		}
+		ui.Row(c).FillWidth().Height(h).Shrink(0).Padding(top, bar.Left, 0, bar.Left).
+			AlignItems(ui.Start).Justify(ui.Center).
+			Background(p.Surface).DragWindow().Children(func() {
+			ui.Row(c).Height(logoH).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
+				if brandLogo != nil {
+					ui.Image(c, brandLogo).Width(logoH).Height(logoH).Shrink(0)
+				} else {
+					ui.Box(c).Width(logoH).Height(logoH).Radius(5).Background(p.Accent).Shrink(0)
+				}
+				textT(c, "TileMCU").FontSize(12).Bold().TextColor(p.Text2).SingleLine()
+			})
+		})
 		return
 	}
 	ui.Row(c).FillWidth().Height(windowTitleBarHeight).Shrink(0).
@@ -54,12 +94,6 @@ func (a *App) windowTitleBar(c *ui.Context, p palette) {
 			ui.Box(c).Width(18).Height(18).Radius(5).Background(p.Accent).Shrink(0)
 		}
 		textT(c, "TileMCU").FontSize(12).Bold().TextColor(p.Text2).SingleLine()
-		ui.Box(c).Width(1).Height(12).Background(p.Border).Shrink(0)
-		name := strings.TrimSpace(a.proj.Name)
-		if name == "" {
-			name = T("未命名工程")
-		}
-		textT(c, fitRunes(name, 44)).FontSize(11.5).TextColor(p.Text3).SingleLine()
 		ui.Box(c).Grow(1).Height(1)
 		a.windowControlButtons(c, p)
 	})

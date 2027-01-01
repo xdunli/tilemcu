@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -87,7 +88,7 @@ func renameArchPortableSymbols(s string) string {
 	return s
 }
 
-func archBSPC(arch string) string {
+func archBSPC(arch string, chip *ChipSpec) string {
 	s := bspCMSISSource
 	s = strings.Replace(s, `#include "bsp_vendor.h"`, `#include "device.h"`, 1)
 	s = strings.Replace(s, `(void)SysTick_Config(SystemCoreClock / 1000U);`, `bsp_arch_timer_init();`, 1)
@@ -102,6 +103,9 @@ func archBSPC(arch string) string {
 	if arch == "riscv-gcc" && !strings.Contains(s, "bsp_wave_tick_hook(void);") {
 		s = strings.Replace(s, `#include "bsp_hal.h"`, "#include \"bsp_hal.h\"\nvoid bsp_wave_tick_hook(void);", 1)
 	}
+	if arch == "riscv-gcc" && chip != nil && strings.HasPrefix(strings.ToUpper(chip.Name), "CH32V") {
+		s = applyCH32VHardwareHooks(s)
+	}
 	return s
 }
 
@@ -115,7 +119,7 @@ func archBSPSoftSource() string {
 	return renameArchPortableSymbols(bspRiscvSoftSource)
 }
 
-func archDeviceHeader(arch, device, core string, flashKB, ramKB int, clockHz int) string {
+func archDeviceHeader(arch, device, core string, flashKB, ramKB int, clockHz int, flashBase uint32) string {
 	if clockHz <= 0 {
 		clockHz = 8000000
 	}
@@ -129,7 +133,7 @@ func archDeviceHeader(arch, device, core string, flashKB, ramKB int, clockHz int
 	b.WriteString(fmt.Sprintf("#define TILEMcu_FLASH_KB %dU\n", maxInt(flashKB, 16)))
 	b.WriteString(fmt.Sprintf("#define TILEMcu_RAM_KB %dU\n", maxInt(ramKB, 8)))
 	b.WriteString(fmt.Sprintf("#define TILEMcu_DEFAULT_CLOCK_HZ %dU\n", clockHz))
-	b.WriteString("#define TILEMcu_FLASH_BASE 0x08000000U\n")
+	b.WriteString(fmt.Sprintf("#define TILEMcu_FLASH_BASE 0x%08XU\n", flashBase))
 	b.WriteString("#define TILEMcu_SRAM_BASE 0x20000000U\n")
 	if arch == "arm-a-gcc" {
 		b.WriteString("#define __WFI() __asm__ volatile(\"wfi\")\n")
@@ -226,7 +230,46 @@ Default_Handler:
     b Default_Handler
 `
 
-func archLinkerScript(chip *ChipSpec, arch string) string {
+// defaultArchFlashBase returns the reset-time flash mapping used by each
+// architecture. WCH CH32V (and RISC-V targets using the arch support pack)
+// execute and link from 0x00000000; WCH-Link rejects HEX records starting at
+// 0x08000000. ARM Cortex-A exports keep the 0x08000000 flash alias.
+func defaultArchFlashBase(arch string) uint32 {
+	if arch == "riscv-gcc" {
+		return 0x00000000
+	}
+	return 0x08000000
+}
+
+// parseArchFlashBase accepts hex (0x... / 0x optional) or decimal addresses.
+func parseArchFlashBase(raw string) (uint32, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	lower := strings.ToLower(raw)
+	base := 10
+	if strings.HasPrefix(lower, "0x") {
+		lower = strings.TrimPrefix(lower, "0x")
+		base = 16
+	} else if strings.ContainsAny(lower, "abcdef") {
+		base = 16
+	}
+	v, err := strconv.ParseUint(lower, base, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+func resolveArchFlashBase(arch, custom string) uint32 {
+	if v, ok := parseArchFlashBase(custom); ok {
+		return v
+	}
+	return defaultArchFlashBase(arch)
+}
+
+func archLinkerScript(chip *ChipSpec, arch string, flashBaseOverride ...uint32) string {
 	flash := chip.FlashKB
 	if flash <= 0 {
 		flash = 64
@@ -234,6 +277,10 @@ func archLinkerScript(chip *ChipSpec, arch string) string {
 	ram := chip.RAMKB
 	if ram <= 0 {
 		ram = 20
+	}
+	flashBase := defaultArchFlashBase(arch)
+	if len(flashBaseOverride) > 0 {
+		flashBase = flashBaseOverride[0]
 	}
 	entry := "_start"
 	vec := "KEEP(*(.init))"
@@ -251,7 +298,7 @@ _estack = ORIGIN(RAM) + LENGTH(RAM) - 4;
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = %dK
+  FLASH (rx)  : ORIGIN = 0x%08X, LENGTH = %dK
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = %dK
 }
 
@@ -273,6 +320,21 @@ SECTIONS
     _sdata = .;
     *(.data)
     *(.data*)
+    *(.gnu.linkonce.r.*)
+    *(.gnu.linkonce.d.*)
+    . = ALIGN(8);
+    PROVIDE(__global_pointer$ = . + 0x800);
+    *(.sdata)
+    *(.sdata.*)
+    *(.sdata2.*)
+    *(.gnu.linkonce.s.*)
+    . = ALIGN(8);
+    *(.srodata.cst16)
+    *(.srodata.cst8)
+    *(.srodata.cst4)
+    *(.srodata.cst2)
+    *(.srodata)
+    *(.srodata.*)
     . = ALIGN(4);
     _edata = .;
   } >RAM AT> FLASH
@@ -280,8 +342,12 @@ SECTIONS
   .bss :
   {
     _bss_start = .;
+    *(.sbss)
+    *(.sbss*)
+    *(.gnu.linkonce.sb.*)
     *(.bss)
     *(.bss*)
+    *(.gnu.linkonce.b.*)
     *(COMMON)
     . = ALIGN(4);
     _bss_end = .;
@@ -289,7 +355,7 @@ SECTIONS
     _end = .;
   } >RAM
 }
-`, chip.Name, chip.Core, archLine, entry, flash, ram, vec)
+`, chip.Name, chip.Core, archLine, entry, flashBase, flash, ram, vec)
 }
 
 func riscvMakefile(projectName, march, abi string, defines, includes []string) string {
@@ -417,13 +483,23 @@ func applyArchGCCProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	add("Core/Inc/bsp_hal.h", fixDFPBSPHeader(renameArchPortableSymbols(lazyChunkString(lazyAssetKindCodegenTemplates, "tileHalHeader"))))
 	add("Core/Inc/bsp_model_ids.h", renameArchPortableSymbols(mustBaseFile(base, "Core/Inc/tile_model_ids.h")))
 	add("Core/Inc/bsp_app_config.h", renameArchPortableSymbols(mustBaseFile(base, "Core/Inc/tile_app_config.h")))
-	add("Core/Inc/device.h", archDeviceHeader(arch, layout.Device, layout.Core, layout.FlashKB, layout.RAMKB, 8000000))
+	flashBase := resolveArchFlashBase(arch, p.Settings.FlashBase)
+	add("Core/Inc/device.h", archDeviceHeader(arch, layout.Device, layout.Core, layout.FlashKB, layout.RAMKB, 8000000, flashBase))
 	add("Core/Src/system_device.c", archSystemSource(8000000))
-	add("Core/Src/bsp_arch.c", archBSPC(arch))
+	add("Core/Src/bsp_arch.c", archBSPC(arch, chip))
 	add("Core/Src/bsp_soft.c", archBSPSoftSource())
 	startup := "Core/Startup/gcc/startup_riscv.s"
 	linker := "Core/Linker/generated_flash.ld"
-	add(linker, archLinkerScript(chip, arch))
+	linkerContent := archLinkerScript(chip, arch, flashBase)
+	if custom := strings.TrimSpace(p.Settings.LinkerScript); custom != "" {
+		if clean, ok := safeRelPath(custom); ok {
+			if content, exists := p.ImportedFiles[clean]; exists && strings.TrimSpace(content) != "" {
+				linker = "Core/Linker/" + filepath.Base(clean)
+				linkerContent = content
+			}
+		}
+	}
+	add(linker, linkerContent)
 	defines := []string{strings.ToUpper(strings.TrimRight(layout.DeviceMacro, "xX"))}
 	for _, d := range strings.Fields(target.Defines) {
 		defines = append(defines, d)

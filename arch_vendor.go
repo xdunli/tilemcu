@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -30,7 +31,7 @@ func vendorDeviceHeader(arch, device, core string, flashKB, ramKB int) string {
 	b.WriteString("#define TILEMcu_FLASH_KB " + itoaSmall(flashKB) + "U\n")
 	b.WriteString("#define TILEMcu_RAM_KB " + itoaSmall(ramKB) + "U\n")
 	b.WriteString("#define TILEMcu_DEFAULT_CLOCK_HZ 8000000U\n")
-	b.WriteString("#define TILEMcu_FLASH_BASE 0x08000000U\n")
+	b.WriteString("#define TILEMcu_FLASH_BASE 0x" + fmt.Sprintf("%08X", defaultArchFlashBase(arch)) + "U\n")
 	b.WriteString("#define TILEMcu_SRAM_BASE 0x20000000U\n")
 	b.WriteString("#ifndef __WFI\n#define __WFI() do { } while (0)\n#endif\n")
 	b.WriteString("#ifndef SysTick_Config\nstatic inline uint32_t SysTick_Config(uint32_t ticks) { (void)ticks; return 0U; }\n#endif\n")

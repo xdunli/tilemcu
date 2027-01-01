@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -53,8 +54,10 @@ func cleanupLegacyUsageFiles() {
 }
 
 func main() {
-	hideConsoleForGUILaunch()
 	cleanupLegacyUsageFiles()
+	if len(os.Args) > 1 && needsCLIConsole(os.Args[1:]) {
+		prepareCLIConsole()
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "-gen-lora-pingpong" {
 		os.Exit(runLoRaPingPongGenerator(os.Args[1:]))
 	}
@@ -64,14 +67,8 @@ func main() {
 	if code := runCLI(os.Args[1:]); code >= 0 {
 		os.Exit(code)
 	}
-	if hasHeadlessFlag(os.Args[1:]) {
-		hideConsoleForHeadlessLaunch()
-	}
 	if code := runHeadless(os.Args[1:]); code >= 0 {
 		os.Exit(code)
-	}
-	if prepareGUIConsole() {
-		os.Exit(0)
 	}
 	// TileMCU 默认使用简体中文；显式接入 MyGo 的界面语言，文本输入框右键菜单
 	// （剪切/复制/粘贴/全选）和系统对话框才不会退回默认英文。切换界面语言时
@@ -120,11 +117,15 @@ func main() {
 			Content:         ui.View(app.view),
 		}
 		if !isBrowserRuntime() {
-			// The app draws its own title bar and window buttons in
-			// window_chrome.go; hiding the system ones keeps the shadow,
-			// rounded corners and resize edges of the native window.
+			// The app draws its own title bar in window_chrome.go. macOS keeps
+			// its native traffic lights on the left (TitleBarHiddenInset); other
+			// platforms hide the system controls and draw Windows-style buttons.
 			opts.TitleBarStyle = mygo.TitleBarHidden
-			opts.HideWindowButtons = true
+			if runtime.GOOS == "darwin" {
+				opts.TitleBarStyle = mygo.TitleBarHiddenInset
+			} else {
+				opts.HideWindowButtons = true
+			}
 		}
 		app.win = mygo.NewWindow(opts)
 		app.win.OnMaximize(func() {
@@ -158,6 +159,13 @@ func main() {
 		if isBrowserRuntime() {
 			app.requestBrowserAsset(lazyAssetKindChipCatalog)
 			app.requestBrowserAsset(lazyAssetKindSDKIndex)
+			// Parts (7500-row real-device catalog) are loaded on demand as the
+			// gap_parts chunk so the always-prefetched core_catalog stays small.
+			// Kick it off in the background right after the UI is up; callers that
+			// need it earlier (component/parts search) also request it themselves.
+			app.requestBrowserAsset(lazyAssetKindGapParts)
+			// 第二批 9,000 条真实器件目录额外 chunk（不改变首批 7,500 条测试与加载契约）。
+			app.requestBrowserAsset(lazyAssetKindGapPartsV2)
 			if incomingTemplateShare {
 				app.openTemplateShareFromURL()
 			}

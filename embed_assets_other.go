@@ -17,6 +17,12 @@ var vendorChipCatalogTSV string
 //go:embed assets/chips-stm32.tsv
 var stm32ChipCatalogTSV string
 
+//go:embed assets/parts-gap.tsv
+var gapPartsCatalogTSV string
+
+//go:embed assets/parts-gap-v2.tsv
+var gapPartsV2TSV string
+
 //go:embed assets/hzk16.bin
 var oledHZK16Data []byte
 
