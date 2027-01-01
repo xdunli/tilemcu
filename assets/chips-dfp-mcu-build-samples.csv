@@ -1,0 +1,16 @@
+﻿vendor,sample_model,pack,compose_result,compiler,build_ok,errors,warnings,status,note
+Ambiq,AP330MPA-CBR,ambiq-apollo-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_AP330MPA_CBR_eaad3.bin、chk_AP330MPA_CBR_eaad3.elf、chk_AP330MPA_CBR_eaad3.hex、chk_AP330MPA_CBR_eaad3.map。未改动导出目录和源码。
+Analog Devices,ADuCM320,adi-aducm320-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_ADuCM320_8b83e.bin、chk_ADuCM320_8b83e.elf、chk_ADuCM320_8b83e.hex、chk_ADuCM320_8b83e.map。未改动导出目录和源码。
+CMSemicon,CMS32F030,cmsemicon-cms32-series,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_CMS32F030_8737d.bin、chk_CMS32F030_8737d.elf、chk_CMS32F030_8737d.hex、chk_CMS32F030_8737d.map。未改动导出目录和源码。
+Fudan Microelectronics,FT32F103VE,fudan-ft32f1xx-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_FT32F103VE_6b423.bin、chk_FT32F103VE_6b423.elf、chk_FT32F103VE_6b423.hex、chk_FT32F103VE_6b423.map。未改动导出目录和源码。
+Geehy,APM32F103RC,geehy-apm32f1xx-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_APM32F103RC_84c20.bin、chk_APM32F103RC_84c20.elf、chk_APM32F103RC_84c20.hex、chk_APM32F103RC_84c20.map。未改动导出目录和源码。
+GigaDevice,GD32F101T4,gigadevice-gd32f10x-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_GD32F101T4_e785d.bin、chk_GD32F101T4_e785d.elf、chk_GD32F101T4_e785d.hex、chk_GD32F101T4_e785d.map。未改动导出目录和源码。
+Holtek,HT32F49163_32QFN,holtek-ht32f491x3-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_HT32F49163_32QFN_12a5f.bin、chk_HT32F49163_32QFN_12a5f.elf、chk_HT32F49163_32QFN_12a5f.hex、chk_HT32F49163_32QFN_12a5f.map。未改动导出目录和源码。
+Infineon,XMC1100-T016x0008,infineon-xmc1000-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_XMC1100_T016x0008_e4c0b.bin、chk_XMC1100_T016x0008_e4c0b.elf、chk_XMC1100_T016x0008_e4c0b.hex、chk_XMC1100_T016x0008_e4c0b.map。未改动导出目录和源码。
+KungFu,MG32F103C9T6,megawin-cm3-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_MG32F103C9T6_008df.bin、chk_MG32F103C9T6_008df.elf、chk_MG32F103C9T6_008df.hex、chk_MG32F103C9T6_008df.map。未改动导出目录和源码。
+MindMotion,MM32L051PF,mindmotion-mm32l0xx-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_MM32L051PF_eb95d.bin、chk_MM32L051PF_eb95d.elf、chk_MM32L051PF_eb95d.hex、chk_MM32L051PF_eb95d.map。未改动导出目录和源码。
+Nordic Semiconductor,nRF52832_xxAB,nordic-nrf-devicefamilypack,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_nRF52832_xxAB_b5e14.bin、chk_nRF52832_xxAB_b5e14.elf、chk_nRF52832_xxAB_b5e14.hex、chk_nRF52832_xxAB_b5e14.map。未改动导出目录和源码。
+Puya Semiconductor,PY32F002Ax5,puya-py32f0xx-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_PY32F002Ax5_191e8.bin、chk_PY32F002Ax5_191e8.elf、chk_PY32F002Ax5_191e8.hex、chk_PY32F002Ax5_191e8.map。未改动导出目录和源码。
+Silicon Labs,EFM32GG12B110F1024GM64,silabs-efm32gg12b-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_EFM32GG12B110F1024GM64_99331.bin、chk_EFM32GG12B110F1024GM64_99331.elf、chk_EFM32GG12B110F1024GM64_99331.hex、chk_EFM32GG12B110F1024GM64_99331.map。未改动导出目录和源码。
+SinoWealth,SH30F9871,sinowealth-sh3xf9xx-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_SH30F9871_b64b1.bin、chk_SH30F9871_b64b1.elf、chk_SH30F9871_b64b1.hex、chk_SH30F9871_b64b1.map。未改动导出目录和源码。
+Toshiba,TMPM344F10XBG,toshiba-tx03-m344-dfp,ok,arm-none-eabi-gcc,true,0,0,编译验证通过、待上板,固件已生成并可烧录：chk_TMPM344F10XBG_18cef.bin、chk_TMPM344F10XBG_18cef.elf、chk_TMPM344F10XBG_18cef.hex、chk_TMPM344F10XBG_18cef.map。未改动导出目录和源码。

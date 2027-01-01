@@ -126,7 +126,7 @@ func gapDriverPath(m moduleSpec) (driver, protocol string) {
 	case spi && (m.Profile == "cc1101" || has("CC1101", "CC1100")):
 		return "module_drivers_sub1g_wired.go writeCC1101Driver", "SPI 寄存器级"
 	case spi && (m.Profile == "si446x" || has("SI4463", "SI4464", "SI4461", "SI4460", "SI4432", "SI4438")):
-		return "module_drivers_sub1g_wired.go writeSi446xDriver", "SPI 寄存器级"
+		return "module_drivers_sub1g_real.go writeSi446xRealDriver", "SPI 寄存器级/命令 API"
 	case spi && (m.Profile == "rfm69" || m.Profile == "sx1231" || m.Profile == "sx1212" || has("RFM69", "SX1231", "SX1212")):
 		return "module_drivers_sub1g_wired.go writeRFM69Driver", "SPI 寄存器级"
 	case spi && (m.Profile == "mcp2515" || has("MCP2515")):
@@ -135,9 +135,9 @@ func gapDriverPath(m moduleSpec) (driver, protocol string) {
 		return "module_drivers_sub1g_wired.go writeNRF24SPIDriver", "SPI 寄存器级"
 	case spi && (m.Profile == "pan3029" || m.Profile == "pan3031" || m.Profile == "pan3060" ||
 		has("PAN3029", "PAN3031", "PAN3060")):
-		return "module_drivers_sub1g_wired.go writePAN302xDriver", "SPI 寄存器级"
+		return "module_drivers_sub1g_real.go writePAN302xRealDriver", "SPI 寄存器级"
 	case spi && (m.Profile == "cmt2300" || has("CMT2300")):
-		return "module_drivers_sub1g_wired.go writeCMT2300Driver", "SPI 寄存器级"
+		return "module_drivers_sub1g_real.go writeCMT2300RealDriver", "单线 SDIO 寄存器级（CSB/FCSB/SCLK/SDIO）"
 	case spi && (m.Profile == "cc2500" || has("CC2500")):
 		return "module_drivers_sub1g_wired.go writeCC2500Driver", "SPI 寄存器级"
 	case spi && (m.Profile == "w5x00" || m.Profile == "w5100s" || m.Profile == "w5500" || m.Profile == "w6100" ||
@@ -343,6 +343,66 @@ func applyT4WiredRef(m *moduleSpec) bool {
 	return true
 }
 
+// applySub1GHzWiredRef keeps gapgen regeneration aligned with the real
+// Sub-1GHz drivers in module_drivers_sub1g_real.go (Si446x/Si4438 command API,
+// CMT2300A single-wire SDIO, PAN302x 408-510MHz). Without this override a
+// gapgen run reverts DriverDir/Protocol/UsageNote to the old placeholder
+// writers. High-band PAN302x modules stay explicitly marked blocked.
+func applySub1GHzWiredRef(m *moduleSpec) bool {
+	siReal := map[string]bool{
+		"SI4463TR4-GC": true, "SI4463S89S-V1-C2A": true,
+		"SI4438S4S-V1-B1C": true, "SI4438S4S-V1-C2A": true,
+	}
+	cmtReal := map[string]bool{
+		"CMT2300ATR4-GC": true, "CMT2300S433N0S1": true,
+	}
+	panReal := map[string]bool{
+		"PAN3029ZTR4-GC": true, "PAN3031ZTR4": true, "PAN3029ATR4-GC": true,
+		"PAN3060ZTR4-GC": true, "PAN3060ATR4-GC": true, "DL-PAN3029-S-433S": true,
+		"PAN3060S490N0M1": true, "PAN3031S433N0S1": true,
+		"HJ-P3029_LD-A500": true, "HJ-P3060_LD-P400": true,
+		"HJ-P3029_LD-P400": true, "HJ-P3029_LD-P500": true,
+		"HJ-P3060_LD-P500": true, "HJ-P3029_LD-A400": true,
+	}
+	panHigh := map[string]bool{
+		"DL-PAN3029-S-868S": true, "PAN3060S915N0M1": true,
+		"HJ-P3029_LD-P800": true, "HJ-P3060_LD-P800": true,
+		"HJ-P3029_LD-P900": true, "HJ-P3060_LD-P900": true,
+		"HJ-P3029_LD-A800": true, "HJ-P3029_LD-A900": true,
+	}
+	switch {
+	case siReal[m.Name]:
+		m.DriverDir = "module_drivers_sub1g_real.go writeSi446xRealDriver"
+		m.Protocol = "SPI 寄存器级/命令 API"
+		m.OfficialSDK = "Silicon Labs EZRadioPRO AN633 + WDS（社区 ZakKemble/Si446x 参考移植）"
+		m.OfficialURL = "https://www.silabs.com/documents/public/application-notes/AN633.pdf | https://github.com/ZakKemble/Si446x"
+		m.UsageNote = "真实驱动已移植：Silicon Labs EZRadioPRO 命令 API（AN633）+ WDS 440B 433MHz/30MHz 晶振配置表；CTS(0x44) 轮询、SET_PROPERTY/FIFO/START_TX/RX/GET_INT_STATUS；默认按目录频点（未标注 433MHz），FREQ= 支持 350–525MHz；868/915 需另配 WDS 表。未上板实测。"
+		return true
+	case cmtReal[m.Name]:
+		m.DriverDir = "module_drivers_sub1g_real.go writeCMT2300RealDriver"
+		m.Protocol = "单线 SDIO 寄存器级（CSB/FCSB/SCLK/SDIO）"
+		m.OfficialSDK = "CMOSTEK AN142/AN143/RFPDK（社区 anisyanka/cmt2300a 参考移植）"
+		m.OfficialURL = "https://github.com/anisyanka/cmt2300a | https://www.cmostek.com/"
+		m.UsageNote = "真实驱动已移植：CMT2300A 单线 SDIO bit-bang（CSB/FCSB/SCLK/SDIO，非 4 线 SPI），codegen 在 module.init 自动调用 _ConfigPins(sck,sdio,fcsb)；RFPDK 434MHz FSK 100kbps 可变长包 96B 初始化表、状态机/FIFO/中断清标志；不支持 FREQ= 动态改频。未上板实测。"
+		return true
+	case panReal[m.Name]:
+		m.DriverDir = "module_drivers_sub1g_real.go writePAN302xRealDriver"
+		m.Protocol = "SPI 寄存器级"
+		m.OfficialSDK = "Panchip PAN3029 参考固件（社区 LingLong/PAN3029 移植，408–510MHz）"
+		m.OfficialURL = "https://docs.panchip.com/pan3029dk-doc/latest/index.html | https://github.com/JasonWU-wjq/LingLong_ML307R_PAN3029"
+		m.UsageNote = "真实驱动已移植：4 线 SPI 寄存器帧((reg<<1)|1 / &0xFE)，厂家默认参数表+40B AGC 表+Calibrate+VCO 频点公式+TX/RX/SLEEP 状态机+FIFO burst/IRQ；默认按目录频点（未标注 470.5MHz），FREQ= 支持 408–510MHz。未上板实测。"
+		return true
+	case panHigh[m.Name]:
+		m.DriverDir = "module_drivers_sub1g_real.go writePAN302xRealDriver（仅408–510MHz；本型号高频段仍 blocked）"
+		m.Protocol = "SPI 寄存器级（高频段待补配置）"
+		m.OfficialSDK = "Panchip PAN3029 低频段参考固件（高频段配置缺失）"
+		m.OfficialURL = "https://docs.panchip.com/pan3029dk-doc/latest/index.html"
+		m.UsageNote = "当前真实驱动仅覆盖 408–510MHz（社区参考固件 477MHz 低频段配置）；本型号为 800/900/868/915MHz 高频段，需厂家高频段 WDS/VCO/PA 配置与匹配网络资料后才能解除 blocked，未冒充支持。"
+		return true
+	}
+	return false
+}
+
 // fillGapModuleRef populates DriverDir, Protocol, OfficialSDK, OfficialURL and
 // UsageNote for one gap catalog module. URLs come only from the validated CSV;
 // missing families stay empty and are clearly marked 待确认厂商资料 in UsageNote.
@@ -352,6 +412,9 @@ func fillGapModuleRef(m *moduleSpec, refs *gapRefs) {
 			m.OfficialSDK = sdk
 			m.OfficialURL = url
 		}
+		return
+	}
+	if applySub1GHzWiredRef(m) {
 		return
 	}
 	driver, protocol := gapDriverPath(*m)

@@ -32,6 +32,7 @@ const (
 	defaultSensorFamilyCSV = `D:\tilemcu-gap-catalog\TileMCU-缺口传感器家族说明.csv`
 	defaultSensorModelCSV  = `D:\tilemcu-gap-catalog\TileMCU-缺口传感器型号明细-含SDK建议.csv`
 	defaultPartDescCSV     = `D:\tilemcu-gap-catalog\TileMCU-缺口芯片与元器件分类说明.csv`
+	defaultCommunityCSV    = `D:\tilemcu-gap-catalog\TileMCU-社区开源资料核验清单.csv`
 )
 
 type row struct {
@@ -116,6 +117,7 @@ var (
 	sensorFamilyCSVPath = flag.String("sensor-family-csv", defaultSensorFamilyCSV, "path to the 32-family sensor reference CSV")
 	sensorModelCSVPath  = flag.String("sensor-model-csv", defaultSensorModelCSV, "path to the 1501-model sensor reference CSV")
 	partDescCSVPath     = flag.String("part-desc-csv", defaultPartDescCSV, "path to the 184-row part category description CSV")
+	communityCSVPath    = flag.String("community-csv", defaultCommunityCSV, "path to the 142-row verified community/open-source reference CSV")
 	outDir              = flag.String("out", ".", "TileMCU project root")
 	profileUnknown      int
 )
@@ -146,6 +148,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gapgen:", err)
 		os.Exit(1)
 	}
+	community, err := loadCommunityRefs(*communityCSVPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gapgen:", err)
+		os.Exit(1)
+	}
 
 	var parts []partSpec
 	var mods []moduleSpec
@@ -157,10 +164,12 @@ func main() {
 		case "芯片", "元器件":
 			p := makePart(r)
 			fillPartRef(&p, partRefs)
+			community.applyPart(&p)
 			parts = append(parts, p)
 		case "模组":
 			m := makeModule(r)
 			fillGapModuleRef(&m, refs)
+			community.applyModule(&m)
 			mods = append(mods, m)
 		case "传感器":
 			if _, ok := sensorGroups[r.Cat2]; !ok {
@@ -174,7 +183,9 @@ func main() {
 	}
 	var families []sensorFamily
 	for i, cat2 := range sensorOrder {
-		families = append(families, makeSensorFamily(cat2, sensorGroups[cat2], i+1, sensorRefs))
+		family := makeSensorFamily(cat2, sensorGroups[cat2], i+1, sensorRefs)
+		community.applySensor(&family)
+		families = append(families, family)
 	}
 
 	if err := writePartsTSV(filepath.Join(*outDir, "assets", "parts-gap.tsv"), parts); err != nil {
@@ -193,6 +204,7 @@ func main() {
 	reportRefStats(mods)
 	reportSensorRefStats(families)
 	reportPartRefStats(parts)
+	communityStats(community, mods, families, parts)
 	fmt.Printf("gapgen: parts=%d modules=%d sensorFamilies=%d sensors=%d genericProfileFallback=%d\n",
 		len(parts), len(mods), len(families), 1500, profileUnknown)
 }

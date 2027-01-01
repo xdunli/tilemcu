@@ -306,12 +306,45 @@ func componentDetailNote(sub string) string {
 	return ""
 }
 
-// fillPartRef attaches the validated structured reference fields to one part.
-// Datasheet stays empty unless a verified official datasheet link exists:
-// marketplace product pages (e.g. LCSC) are selection references, not
-// datasheets, so they must never be copied into this field.
+// activeChipSubcategories preserves the 47 active IC subcategories (1631 parts)
+// of the shipped 7500-part catalog. The remaining 28 chip subcategories are
+// hardware peripheral / passivity parts that carry no MCU register interface.
+var activeChipSubcategories = map[string]bool{
+	"ADC 模数转换器": true, "CAN 控制器": true, "CPLD / FPGA": true,
+	"DAC 数模转换器": true, "DDR SDRAM": true, "DSP / DSC": true,
+	"EEPROM": true, "FRAM": true, "I/O 扩展器": true, "LCD 驱动 IC": true,
+	"NAND Flash": true, "NOR Flash": true, "OLED 驱动 IC": true,
+	"PSRAM": true, "RF 开关": true, "RF 收发器 IC": true,
+	"RF 放大器/LNA/PA": true, "RF 杂项 IC": true, "RF 调制解调器": true,
+	"RFID 芯片": true, "SDRAM": true, "SRAM": true, "UART 接口": true,
+	"USB Hub 控制器": true, "USB PD 控制器": true, "USB 转串口/桥接": true,
+	"eMMC": true, "专用 ADC/DAC": true, "专用接口 IC": true,
+	"专用电源管理 IC": true, "串行器/解串器 SerDes": true, "以太网控制器": true,
+	"以太网收发器/PHY": true, "信号缓冲/中继/分配": true, "安全认证/加密 IC": true,
+	"实时时钟 RTC": true, "微控制器 MCU/MPU/SoC": true, "数字电位器": true,
+	"数码管驱动 IC": true, "无刷直流 BLDC 驱动": true, "时钟发生器/PLL/频率合成": true,
+	"有刷直流电机驱动": true, "模拟前端 AFE": true, "步进电机驱动": true,
+	"电池管理/BMS": true, "电能计量 IC": true, "直接数字合成 DDS": true,
+}
+
+// partLCSCPage is the LCSC selection reference bound to each part. It is kept
+// strictly in datasheet/usageNote (never in officialUrl unless a verified CSV
+// link exists) so the shipped catalog's selection index stays reproducible.
+func partLCSCPage(p partSpec) string {
+	if p.LCSC == "" {
+		return ""
+	}
+	return "https://www.lcsc.com/product-detail/" + p.LCSC + ".html"
+}
+
+// fillPartRef attaches the validated structured reference fields to one part,
+// preserving the enriched native/browser catalog fields (LCSC selection page,
+// driver status) while adding verified official + community references.
 func fillPartRef(p *partSpec, refs *partRefs) {
-	p.Datasheet = ""
+	lcscPage := partLCSCPage(*p)
+	// LCSC product-detail HTML pages are selection references, never a
+	// datasheet or official URL (verified PDFs are bound by the datasheet
+	// post-processing step); keep the LCSC clue only in usageNote.
 	if p.Domain == "元器件" {
 		p.NeedsSDK = false
 		p.OfficialSDK = "不需要 SDK"
@@ -322,18 +355,80 @@ func fillPartRef(p *partSpec, refs *partRefs) {
 		}
 		return
 	}
-	p.NeedsSDK = chipNeedsSDK(p.Category, p.Subcategory)
+	p.NeedsSDK = chipNeedsActivePart(*p)
 	if !p.NeedsSDK {
-		p.OfficialSDK = "不需要 SDK"
+		p.Datasheet = ""
+		p.OfficialSDK = "无需 MCU SDK（仅选型/参数；无 MCU 可编程主机接口）"
 		p.DriverDir = "无（逻辑/分立/接口电路，无需专用 MCU 驱动）"
-	} else {
-		p.DriverDir = "未移植（仅选型/库存；无专用驱动）"
+		p.UsageNote = refs.chipUsageNote(*p)
+		return
 	}
-	p.UsageNote = refs.chipUsageNote(*p)
+	p.DriverDir = "未移植（该型号专用驱动未接入）"
+	p.OfficialSDK = "未取得（需该型号原厂 SDK/寄存器手册）"
+	p.UsageNote = "需按型号官方数据手册/SDK核对初始化序列、寄存器/协议帧与错误处理后再移植"
+	if lcscPage != "" {
+		p.UsageNote += "；第三方资料线索（仅选型参考，非原厂官方数据手册）：" + lcscPage
+	}
 	if rule, ok := refs.matchChipRule(*p); ok {
-		p.OfficialSDK = rule.SDK
-		p.OfficialURL = refs.joinURLs(rule)
+		if u := refs.joinURLs(rule); u != "" {
+			p.OfficialSDK = rule.SDK
+			p.OfficialURL = appendOfficialURL(p.OfficialURL, u)
+			if rule.Usage != "" {
+				p.UsageNote = refs.chipUsageNote(*p)
+			}
+		}
 	}
+}
+
+// chipNeedsActivePart reproduces the shipped 1631/4000 active-chip split: a
+// chip needs a dedicated MCU SDK/register port only when its subcategory is one
+// of the 47 active families AND its bus is a real programmable interface (or an
+// unverified interface inside a family whose parts are all active). Passive /
+// power / analog peripheral chips stay "不需要 SDK".
+func chipNeedsActivePart(p partSpec) bool {
+	if !activeChipSubcategories[p.Subcategory] {
+		return false
+	}
+	iface := p.Interface
+	// GPIO/PWM motor drivers and LVDS buffers are pin/power-level hardware,
+	// not register-programmable ICs (PLL/clock generators are still active).
+	if iface == "GPIO/PWM" || iface == "PWM" ||
+		(iface == "LVDS" && p.Subcategory == "信号缓冲/中继/分配") {
+		return false
+	}
+	for _, bus := range []string{"SPI", "I2C", "UART", "USB", "Ethernet", "Parallel", "I2S",
+		"LVDS", "MIPI", "PCIe", "SDIO", "JTAG", "1-Wire", "GPIO", "DAC", "ADC", "RSD"} {
+		if strings.Contains(iface, bus) {
+			return true
+		}
+	}
+	// Unverified-interface parts are active only when every member of their
+	// subcategory is a programmable part (e.g. CPLD/FPGA, DDR SDRAM, memory).
+	switch p.Subcategory {
+	case "CPLD / FPGA", "DDR SDRAM", "SDRAM", "eMMC", "RF 杂项 IC",
+		"LCD 驱动 IC", "OLED 驱动 IC", "数码管驱动 IC", "实时时钟 RTC",
+		"时钟发生器/PLL/频率合成", "CAN 控制器", "RF 收发器 IC",
+		"RF 调制解调器", "专用接口 IC", "串行器/解串器 SerDes",
+		"以太网收发器/PHY", "NAND Flash", "PSRAM", "SRAM", "UART 接口":
+		return true
+	case "USB 转串口/桥接":
+		// Only the three PD/charging-controller bridges in this subcategory
+		// were triaged as active in the delivered catalog.
+		return p.Name == "HUSB238_002DD" || p.Name == "FP6601AP5" || p.Name == "RH7901"
+	}
+	return false
+}
+
+func appendOfficialURL(existing, add string) string {
+	for _, u := range strings.Split(existing, " ; ") {
+		if u == add {
+			return existing
+		}
+	}
+	if existing == "" {
+		return add
+	}
+	return existing + " ; " + add
 }
 
 func reportPartRefStats(parts []partSpec) {

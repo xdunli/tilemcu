@@ -7676,3 +7676,1031 @@ STC12C5A32S2|STC Micro|8051|stc8051|STC 8051|35|64|8|stc:40|UART1|||||pwm,exti
 STC12C5608AD|STC Micro|8051|stc8051|STC 8051|35|64|8|stc:40|UART1|||||pwm,exti
 STC32F12K54|STC Micro|8051|stc8051|STC 8051|35|64|8|stc:40|UART1|||||pwm,exti
 STC32H12K64|STC Micro|8051|stc8051|STC 8051|35|64|8|stc:40|UART1|||||pwm,exti
+ADuCM3029-1|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|26|256|16||UART0|I2C0|SPI0,SPI1,SPI2|TMR0,TMR1,TMR2|ADC0|
+ADuCM3029-2|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|26|256|16||UART0|I2C0|SPI0,SPI1,SPI2|TMR0,TMR1,TMR2|ADC0|
+ADuCM320|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|80|256|32||UART|I2C0,I2C1|SPI0,SPI1|TMR0,TMR1,TMR2|ADC|pwm
+ADuCM320i|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|80|256|32||UART|I2C0,I2C1|SPI0,SPI1|TMR0,TMR1,TMR2|ADC|pwm
+ADuCM322|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|80|256|32||UART|I2C0,I2C1|SPI0,SPI1|TMR0,TMR1,TMR2|ADC|pwm
+ADuCM322i|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|80|256|32||UART|I2C0,I2C1|SPI0,SPI1|TMR0,TMR1,TMR2|ADC|pwm
+ADuCM356|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|26|256|32||UART0|I2C0|SPI0,SPI1|TMR0,TMR1,TMR2||
+ADuCM362|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|16|256|24||UART1,UART2|I2C|SPI0,SPI1||ADC0,ADC1|pwm
+ADuCM363|Analog Devices|Cortex-M3|catalog-adi|Analog Devices catalogue|16|256|24||UART1,UART2|I2C|SPI0,SPI1||ADC1|pwm
+AP330MPA-CBR|Ambiq|Cortex-M55|catalog-ambiq|Ambiq catalogue|96|1984|2048||UART0,UART1|||TIMER|ADC|
+AP330NPA-CBR|Ambiq|Cortex-M55|catalog-ambiq|Ambiq catalogue|96|1984|2048||UART0,UART1|||TIMER|ADC|
+AP330BPA-CBR|Ambiq|Cortex-M55|catalog-ambiq|Ambiq catalogue|96|1984|2048||UART0,UART1|||TIMER|ADC|
+AP510BLA-CBR|Ambiq|Cortex-M55|catalog-ambiq|Ambiq catalogue|96|1984|2048||UART0,UART1|||TIMER|ADC|
+AP510BLA-CCR|Ambiq|Cortex-M55|catalog-ambiq|Ambiq catalogue|96|1984|2048||UART0,UART1|||TIMER|ADC|
+AMAP42KK-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|96|1952|1888||UART0,UART1,UART2,UART3|||TIMER|ADC|
+AMAP42KP-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|96|1952|2816||UART0,UART1,UART2,UART3|||TIMER|ADC|
+AMA4B2KP-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|96|1952|2816||UART0,UART1,UART2,UART3|||TIMER|ADC|
+AMAP42KL-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|96|1952|2816||UART0,UART1,UART2,UART3|||TIMER|ADC|
+AMA4B2KL-KXR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|96|1952|2816||UART0,UART1,UART2,UART3|||TIMER|ADC|
+AMA3B1KK-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|48|976|384||UART0,UART1||||ADC|
+AMA3B1KK-KCR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|48|976|384||UART0,UART1||||ADC|
+AMAPH1KK-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|48|1024|256||UART0,UART1||||ADC|
+AMAPH1KK-KCR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|48|1024|256||UART0,UART1||||ADC|
+APOLLO512-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|24|512|64||UART||||ADC|
+APOLLO256-KBR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|24|256|32||UART||||ADC|
+APOLLO512-KCR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|24|512|64||UART||||ADC|
+APOLLO256-KCR|Ambiq|Cortex-M4|catalog-ambiq|Ambiq catalogue|24|256|32||UART||||ADC|
+CMS32F030|CMSemicon|Cortex-M0|catalog-cmsemicon|CMSemicon catalogue|32|32|4||UART0,UART1,UART2|I2C0||TIMER0,TIMER1|ADC|pwm
+CMS32MEBIKE|CMSemicon|Cortex-M0|catalog-cmsemicon|CMSemicon catalogue|64|64|8||UART0,UART1|IIC0||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+FT32F103VE|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|512|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103RE|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|512|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103VD|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|384|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103RD|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|384|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103VC|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|256|48||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103RC|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|256|48||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103T4|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|16|6||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103T6|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|32|10||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103T8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103TB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103C4|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|16|6||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103C6|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|32|10||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103C8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103CB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103R4|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|16|6||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103R6|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|32|10||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103R8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F103RB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113TC|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|256|48||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113C8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113CB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113R8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113RB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113V8|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|64|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+FT32F113VB|Fudan Microelectronics|Cortex-M3|catalog-fudanmicro|Fudan Microelectronics catalogue|72|128|20||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TIM1,TIM2,TIM3,TIM4,TIM5,TIM6,TIM7,TIM8,TIM9,TIM10,TIM11,TIM12,TIM13,TIM14,TIM15,TIM16,TIM17|ADC1,ADC2,ADC3|exti
+APM32E030G4|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|16|4|||||||
+APM32E030G6|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|32|4||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32E030G8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|64|8||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32E030K6|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|32|4||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32E030K8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|64|8||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32E030R8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|72|64|8||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32E103VE|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|120|512|128||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14,TMR15,TMR16,TMR17|ADC1,ADC2,ADC3|
+APM32E103ZC|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|120|256|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14,TMR15,TMR16,TMR17|ADC1,ADC2,ADC3|
+APM32E103ZE|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|120|512|128||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14,TMR15,TMR16,TMR17|ADC1,ADC2,ADC3|
+APM32F030F8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030G4|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|16|8|||||||
+APM32F030G6|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|32|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030G8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030K6|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|32|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030K8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030R8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|8||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F030RC|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|256|32||USART1,USART2,USART3,USART4,USART5,USART6|I2C1,I2C2|SPI1,SPI2|TMR1,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F051R8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|8||USART1,USART2|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F072VB|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F071V8|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|64|16|||||||
+APM32F071CB|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|128|16|||||||
+APM32F070RB|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|128|16|||||||
+APM32F070CB|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|128|16|||||||
+APM32F091VC|Geehy|Cortex-M0+|catalog-geehy|Geehy catalogue|48|256|32||USART1,USART2,USART3,USART4,USART5,USART6,USART7,USART8|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR6,TMR7,TMR14,TMR15,TMR16,TMR17|ADC|
+APM32F103RC|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|256|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103RD|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|384|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103RE|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|512|128||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103VC|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|256|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103VD|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|384|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103VE|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|512|128||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103ZC|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|256|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103ZD|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|384|64||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103ZE|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|512|128||UART4,UART5,USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR5,TMR6,TMR7,TMR8|ADC1,ADC2,ADC3|
+APM32F103VB|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|128|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103V8|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|64|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103RB|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|128|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103R8|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|64|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103R6|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|32|10||USART1,USART2|I2C1|SPI1|TMR1,TMR2,TMR3|ADC1,ADC2|
+APM32F103R4|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|16|6||USART1,USART2|I2C1|SPI1|TMR1,TMR2,TMR3|ADC1,ADC2|
+APM32F103TB|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|128|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103T8|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|64|20||USART1,USART2,USART3|I2C1,I2C2|SPI1,SPI2|TMR1,TMR2,TMR3,TMR4|ADC1,ADC2|
+APM32F103T6|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|32|10||USART1,USART2|I2C1|SPI1|TMR1,TMR2,TMR3|ADC1,ADC2|
+APM32F103T4|Geehy|Cortex-M3|catalog-geehy|Geehy catalogue|96|16|6||USART1,USART2|I2C1|SPI1|TMR1,TMR2,TMR3|ADC1,ADC2|
+GD32C103TB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32C103CB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32C103RB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32C103VB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32E103T8|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|64|20|||||||exti
+GD32E103TB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32E103C8|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|64|20|||||||exti
+GD32E103CB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32E103R8|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|64|20|||||||exti
+GD32E103RB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32E103V8|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|64|20|||||||exti
+GD32E103VB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32|||||||exti
+GD32E503CC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503CE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503RC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503RE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503VC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503VE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503ZC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E503ZE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505RB|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|128|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505RC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505RE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505VC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505VE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505ZC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E505ZE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507RC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507RE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507VC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507VE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507ZC|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32E507ZE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E508RE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E508VE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32E508ZE|GigaDevice|Cortex-M33|catalog-gd32|GigaDevice catalogue|180|512|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101T4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|16|4||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101T6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|32|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101T8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|64|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101TB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|128|16||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101C4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|16|4||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101C6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|32|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101C8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|64|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101CB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|128|16||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101R4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|16|4||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101R6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|32|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101R8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|64|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|128|16||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101V8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|64|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|128|16||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|256|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|256|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|256|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|384|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|384|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|384|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|512|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|512|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|512|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|768|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|768|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|768|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|1024|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|1024|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|1024|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|2048|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|2048|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|2048|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101RK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|3072|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101VK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|3072|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F101ZK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|56|3072|80||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103T4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|16|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103C4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|16|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103R4|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|16|6||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103T6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|32|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103C6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|32|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103R6|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|32|10||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103T8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103C8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103R8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103TB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103CB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103V8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|20||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZI|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103RK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103VK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F103ZK|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105R8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105V8|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|64|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105ZC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105ZD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105ZE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105ZF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105RG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105VG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F105ZG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VB|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|128|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107ZC|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|256|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107ZD|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|384|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107ZE|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107ZF|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|768|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107RG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107VG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F107ZG|GigaDevice|Cortex-M3|catalog-gd32|GigaDevice catalogue|108|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303CB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303CC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303CE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303CG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303RK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VB|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|128|32||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303VK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303ZC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303ZE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|512|64||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303ZG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|1024|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303ZI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|2048|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F303ZK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|120|3072|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403RC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403RE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403RG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|1024|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403RI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|2048|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403RK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|3072|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403VC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403VE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403VG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|1024|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403VI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|2048|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403VK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|3072|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403ZC|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|256|48||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403ZE|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|512|96||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403ZG|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|1024|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403ZI|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|2048|128||USART|I2C|SPI|TIMER|ADC|exti
+GD32F403ZK|GigaDevice|Cortex-M4|catalog-gd32|GigaDevice catalogue|168|3072|128||USART|I2C|SPI|TIMER|ADC|exti
+HT32F49163_32QFN|Holtek|Cortex-M4|catalog-holtek|Holtek catalogue|150|256|48||USART1,USART2,USART3,USART4,USART5,USART6,USART7,USART8|I2C1,I2C2,I2C3|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR6,TMR7,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14|ADC1|
+HT32F49163_48LQFP|Holtek|Cortex-M4|catalog-holtek|Holtek catalogue|150|256|48||USART1,USART2,USART3,USART4,USART5,USART6,USART7,USART8|I2C1,I2C2,I2C3|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR6,TMR7,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14|ADC1|
+HT32F49163_64LQFP|Holtek|Cortex-M4|catalog-holtek|Holtek catalogue|150|256|48||USART1,USART2,USART3,USART4,USART5,USART6,USART7,USART8|I2C1,I2C2,I2C3|SPI1,SPI2,SPI3|TMR1,TMR2,TMR3,TMR4,TMR6,TMR7,TMR9,TMR10,TMR11,TMR12,TMR13,TMR14|ADC1|
+TLE9844QX|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|25|64|4||UART1,UART2|||TIMER2,TIMER21|ADC1,ADC2|
+TLE9845QX|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|40|48|4||UART1,UART2|||TIMER2,TIMER21|ADC1,ADC2|
+TLE9854QXW|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|40|64|4||UART1,UART2|||TIMER2,TIMER21|ADC1,ADC2|
+TLE9855QX|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|40|96|4||UART1,UART2|||TIMER2,TIMER21|ADC1,ADC2|
+TLE9868QXB20|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|24|123|3||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9869QXA20|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|24|123|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9877QTW40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|59|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9877QXA40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|59|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9877QXW40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|59|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9879QTW40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|123|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9879QXA40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|123|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9879QXW40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|123|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+TLE9879-2QXA40|Infineon|Cortex-M3|catalog-infineon|Infineon catalogue|40|123|5||UART1,UART2|||TIMER2,TIMER3,TIMER21|ADC1,ADC2,ADC34|
+XMC1100-T016x0008|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|8|16||||||VADC|
+XMC1100-T016x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1100-T038x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1100-Q040x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1100-T016x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1100-T038x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1100-Q040x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1100-T016x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1100-T038x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1201-T028x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1201-T028x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1201-T038x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1201-T038x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1201-T038x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1201-T038x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|128|16||||||VADC|
+XMC1201-Q040x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|200|16||||||VADC|
+XMC1201-T038x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|200|16||||||VADC|
+XMC1202-Q024x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1202-Q040x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1202-T016x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1202-T028x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1202-Q024x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1202-Q040x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1202-T016x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1202-T028x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1202-T028x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1202-T016x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1301-T016x0008|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|8|16||||||VADC|
+XMC1301-T038x0008|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|8|16||||||VADC|
+XMC1301-T016x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1301-T038x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1301-T038x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1301-T016x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-T016x0008|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|8|16||||||VADC|
+XMC1302-T028x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1302-T028x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-T028x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1302-T028x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|128|16||||||VADC|
+XMC1302-T028x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|200|16||||||VADC|
+XMC1302-Q024x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1302-Q040x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1302-T016x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1302-T038x0016|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|16|16||||||VADC|
+XMC1302-Q024x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-Q040x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-T016x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-T038x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|32|16||||||VADC|
+XMC1302-Q024x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1302-Q040x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1301-T038x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1302-T038x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|64|16||||||VADC|
+XMC1302-Q040x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|128|16||||||VADC|
+XMC1302-T038x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|128|16||||||VADC|
+XMC1302-T038x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|200|16||||||VADC|
+XMC1302-Q040x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|32|200|16||||||VADC|
+XMC1402-T038x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|32|16||||||VADC|
+XMC1402-T038x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1402-T038x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1402-T038x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1402-Q040x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|32|16||||||VADC|
+XMC1402-Q040x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16|||||||
+XMC1402-Q040x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1402-Q040x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1402-Q048x0032|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|32|16||||||VADC|
+XMC1402-Q048x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1402-Q048x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1402-Q048x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1402-Q064x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1402-Q064x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1402-Q064x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1402-F064x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1402-F064x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1403-Q040x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1403-Q040x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1403-Q040x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1403-Q048x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1403-Q048x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1403-Q048x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1403-Q064x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1403-Q064x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1403-Q064x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1404-Q040x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-Q040x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-Q040x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-Q048x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-Q048x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1404-Q048x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1404-Q064x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-Q064x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1404-Q064x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+XMC1404-F064x0064|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|64|16||||||VADC|
+XMC1404-F064x0128|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|128|16||||||VADC|
+XMC1404-F064x0200|Infineon|Cortex-M0|catalog-infineon|Infineon catalogue|48|200|16||||||VADC|
+MG32F02A132|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|132|14|||||||
+MG32F02A072|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|72|8|||||||
+MG32F02A032|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|32|4|||||||
+MG32F02A128|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|128|14|||||||
+MG32F02A064|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|64|8|||||||
+MG32F02U128|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|128|14|||||||
+MG32F02U064|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|64|14|||||||
+MG32F02V032|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|32|4|||||||
+MG32F02N128|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|128|14|||||||
+MG32F02D032|KungFu|Cortex-M0|catalog-kungfu|KungFu catalogue|48|32|2|||||||
+MG32L003F8U6|KungFu|Cortex-M0+|catalog-kungfu|KungFu catalogue|24|64|4|||||||
+MG32L003K8U6|KungFu|Cortex-M0+|catalog-kungfu|KungFu catalogue|24|64|4|||||||
+MG32L003F8P6|KungFu|Cortex-M0+|catalog-kungfu|KungFu catalogue|24|64|4|||||||
+MG32L003K8T6|KungFu|Cortex-M0+|catalog-kungfu|KungFu catalogue|24|64|4|||||||
+MG32F103C9T6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|72|96|28|||||||
+MG32F103CBT6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|72|128|28|||||||
+MG32F103RBT6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|72|128|28|||||||
+MG32F104RCT6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|36|||||||
+MG32F157RCT6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MG32F157VCT6|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MG32F157CCT7|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MG32F157CCU7|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MG32F157RCT7|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MG32F157VCT7|KungFu|Cortex-M3|catalog-kungfu|KungFu catalogue|96|256|64|||||||
+MM32L051PF|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|32|4||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L051PT|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|32|4||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L051TW|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|32|4||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L062PF|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|64|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L062PT|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|64|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L062TW|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|64|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L073TW|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|128|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L073PT|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|128|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+MM32L073PF|MindMotion|Cortex-M0|catalog-mindmotion|MindMotion catalogue|48|128|8||UART1,UART2|I2C1|SPI1,SPI2|TIM1,TIM2,TIM3,TIM4,TIM14,TIM16,TIM17|ADC1|exti
+nRF51822_xxAA|Nordic Semiconductor|Cortex-M0|catalog-nordic|Nordic Semiconductor catalogue|16|256|16||UART0|TWI0,TWI1|SPI0,SPI1|TIMER0,TIMER1,TIMER2|ADC|
+nRF51822_xxAB|Nordic Semiconductor|Cortex-M0|catalog-nordic|Nordic Semiconductor catalogue|16|128|16||UART0|TWI0,TWI1|SPI0,SPI1|TIMER0,TIMER1,TIMER2|ADC|
+nRF51822_xxAC|Nordic Semiconductor|Cortex-M0|catalog-nordic|Nordic Semiconductor catalogue|16|256|32||UART0|TWI0,TWI1|SPI0,SPI1|TIMER0,TIMER1,TIMER2|ADC|
+nRF51824_xxAA|Nordic Semiconductor|Cortex-M0|catalog-nordic|Nordic Semiconductor catalogue|16|256|16||UART0|TWI0,TWI1|SPI0,SPI1|TIMER0,TIMER1,TIMER2|ADC|
+nRF52832_xxAB|Nordic Semiconductor|Cortex-M4|catalog-nordic|Nordic Semiconductor catalogue|64|256|32||UART0|TWI0,TWI1|SPI0,SPI1,SPI2|TIMER0,TIMER1,TIMER2,TIMER3,TIMER4|SAADC|pwm
+nRF52833_xxAA|Nordic Semiconductor|Cortex-M4|catalog-nordic|Nordic Semiconductor catalogue|64|512|128||UART0|TWI0,TWI1|SPI0,SPI1,SPI2|TIMER0,TIMER1,TIMER2,TIMER3,TIMER4|SAADC|pwm
+nRF52840_xxAA|Nordic Semiconductor|Cortex-M4|catalog-nordic|Nordic Semiconductor catalogue|64|1024|256||UART0|TWI0,TWI1|SPI0,SPI1,SPI2|TIMER0,TIMER1,TIMER2,TIMER3,TIMER4|SAADC|pwm
+PY32F001Cx4|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|16|3|||||||
+PY32F002Ax5|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|20|3||USART1|I2C|SPI1|TIM1,TIM16|ADC1|exti
+PY32F002Bx5|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|24|3||USART1|I2C|SPI1|TIM1,TIM14|ADC1|exti
+PY32F002Zx4|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|24|16|3||USART1|I2C||TIM1,TIM14|ADC1|exti
+PY32F002Cx5|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|3|||||||
+PY32F002Xx2|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|8|3|||||||
+PY32F002Xx4|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|16|3|||||||
+PY32F002Xx5|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|24|3|||||||
+PY32F021x8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8|||||||
+PY32F032x8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||LPUART1,UART1,USART1|I2C1|SPI1,SPI2|LPTIM1,TIM1,TIM3,TIM14,TIM16,TIM17|ADC|exti
+PY32F040Ex6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F040Ex8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F040Ex9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F040ExB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F040EPxB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071x6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071x8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071x9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071xB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071Cx6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071Cx8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071Cx9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071CxB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071Ex6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4|||||||
+PY32F071Ex8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071Ex9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F071ExB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072x6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072x8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072x9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072xB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Cx6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Cx8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Cx9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072CxB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Ex6|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|32|4||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Ex8|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|64|8||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072Ex9|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|96|12||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+PY32F072ExB|Puya Semiconductor|Cortex-M0+|catalog-puya|Puya Semiconductor catalogue|48|128|16||USART1,USART2,USART3,USART4|I2C1,I2C2|SPI1,SPI2|LPTIM1,TIM1,TIM2,TIM3,TIM6,TIM7,TIM14,TIM15,TIM16,TIM17|ADC1|exti
+EFM32G210F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32G290F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G290F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|8||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G290F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|64|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G800F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G840F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G840F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|8||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G840F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|64|16||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G842F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G842F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|8||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G842F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|64|16||LEUART0,LEUART1,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G880F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G880F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|8||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G880F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|64|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G890F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|128|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G890F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|8||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32G890F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|64|16||LEUART0,LEUART1,UART0,USART0,USART1,USART2|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32GG330F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG330F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG332F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG332F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG380F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG380F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG390F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG390F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG395F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG395F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG840F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG840F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG842F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG842F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG880F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG880F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG890F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG890F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG895F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG895F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG900F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG900F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG940F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG940F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG942F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG942F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG980F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG980F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG990F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG990F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG995F1024|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|1024|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG995F512|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|512|128||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32GG11B110F2048GM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B110F2048GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B110F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B110F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B120F2048GM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B120F2048GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B120F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B120F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B310F2048GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B310F2048GQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B320F2048GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B320F2048GQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B420F2048IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B420F2048IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B420F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B420F2048IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B420F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B510F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B510F2048IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B510F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|384||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B520F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B520F2048IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B520F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048IL152|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B820F2048IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|2048|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024IL152|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG11B840F1024IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|512||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4,USART5|I2C0,I2C1,I2C2||TIMER0,TIMER1,TIMER2,TIMER3,TIMER4,TIMER5,TIMER6,WTIMER0,WTIMER1,WTIMER2,WTIMER3|ADC0,ADC1|
+EFM32GG12B110F1024GM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B110F1024GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B110F1024IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B110F1024IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B130F512GM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B130F512GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B130F512IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B130F512IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B310F1024GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B310F1024GQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B330F512GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B330F512GQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B390F1024GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B390F512GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B410F1024IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B410F1024IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B410F1024IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B410F1024IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B410F1024IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B430F512IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B430F512IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B430F512IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B430F512IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B430F512IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B510F1024IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B510F1024IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B510F1024IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B510F1024IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B510F1024IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B530F512IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B530F512IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B530F512IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B530F512IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B530F512IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B810F1024IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B810F1024IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B810F1024IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B810F1024IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B810F1024IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|1024|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512GL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512GL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512GM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512GQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512GQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512IL112|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512IL120|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512IM64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512IQ100|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32GG12B830F512IQ64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|50|512|192||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2,USART3,USART4|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3,WTIMER0,WTIMER1|ADC0,ADC1|
+EFM32HG309F32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG309F64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG310F32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG310F64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG321F32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG321F64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG322F32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG322F64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG350F32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32HG350F64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EFM32JG1B200F256IM48|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|40|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32LG330F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG330F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG330F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG332F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG332F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG332F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG360F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG360F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG360F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG380F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG380F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG380F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG390F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG390F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG390F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG395F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG395F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG395F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG840F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG840F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG840F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG842F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG842F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG842F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG880F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG880F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG880F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG890F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG890F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG890F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG895F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG895F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG895F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG900F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG940F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG940F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG940F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG942F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG942F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG942F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG980F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG980F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG980F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG990F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG990F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG990F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG995F128|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG995F256|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32LG995F64|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32PG1B200F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|40|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32PG1B200F256IM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|40|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG230F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG230F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG230F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG232F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG232F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG232F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG822F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG822F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG822F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG825F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG825F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG825F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG840F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG840F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG840F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG842F16|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|16|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG842F32|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|32|4||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG842F8|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|32|8|2||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFM32TG11B120F128IM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B120F128IQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B120F128IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B140F64IM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B140F64IQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B140F64IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B320F128IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64GM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64GQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64GQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64IM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64IQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B340F64IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128GQ80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IM32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IM80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B520F128IQ80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64GQ80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IM32|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IM64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IM80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IQ48|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IQ64|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32TG11B540F64IQ80|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,UART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFM32WG330F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG330F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG330F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG332F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG332F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG332F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG360F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG360F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG360F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG380F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG380F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG380F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG390F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG390F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG390F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG395F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG395F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG395F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG840F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG840F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG840F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG842F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG842F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG842F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG880F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG880F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG880F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG890F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG890F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG890F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG895F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG895F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG895F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG900F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG940F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG940F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG940F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG942F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG942F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG942F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG980F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG980F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG980F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG990F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG990F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG990F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG995F128|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG995F256|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFM32WG995F64|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART0,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EFR32BG12P232F512IM68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|512|64||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFR32BG14P532F256GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P532F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P632F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P632F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P632F256IM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P732F256GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P732F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG14P733F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32BG1B132F256GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B132F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B132F256GM56|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B132F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B232F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B232F256GM56|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1B232F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1V132F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32BG1V132F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG14P231F256IM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32FG1P131F256IM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1P131F64GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1P131F64GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1P132F64GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V131F32GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V131F64GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V131F64GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V132F32GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|32|8||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V132F64GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32FG1V132F64GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|64|16||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32MG12P231F1024GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|1024|128||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFR32MG12P231F1024GM68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|1024|128||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFR32MG12P431F1024GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|1024|256||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFR32MG12P431F1024GM68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|1024|256||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+EFR32MG14P732F256GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|32||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1,WTIMER0|ADC0|
+EFR32MG1B732F256GM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32MG1B732F256IM32|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32MG1P131F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32MG1P133F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EFR32MG1P231F256GM48|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|256|31||LEUART0,USART0,USART1|I2C0||TIMER0,TIMER1|ADC0|
+EZR32HG220F32R68|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F32R69|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R55|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R60|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R61|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R63|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R67|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R68|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG220F64R69|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F32R68|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F32R69|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|32|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R55|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R60|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R61|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R63|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R67|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R68|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32HG320F64R69|Silicon Labs|Cortex-M0+|catalog-siliconlabs|Silicon Labs catalogue|24|64|8||LEUART0,USART0|I2C0||TIMER0,TIMER1,TIMER2|ADC0|
+EZR32LG230F128R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F128R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R55|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R60|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R61|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R63|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R67|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F256R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R55|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R60|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R61|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R63|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R67|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG230F64R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F128R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F128R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R55|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R60|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R61|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R63|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R67|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F256R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R55|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R60|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R61|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R63|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R67|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R68|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32LG330F64R69|Silicon Labs|Cortex-M3|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F128R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F128R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R55|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R60|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R61|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R63|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R67|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F256R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R55|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R60|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R61|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R63|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R67|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG230F64R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F128R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F128R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|128|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R55|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R60|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R61|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R63|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R67|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F256R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|256|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R55|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R60|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R61|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R63|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R67|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R68|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+EZR32WG330F64R69|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|48|64|32||LEUART0,LEUART1,UART0,UART1,USART1,USART2|I2C0,I2C1||TIMER0,TIMER1,TIMER2,TIMER3|ADC0|
+MGM12P32F1024GE|Silicon Labs|Cortex-M4|catalog-siliconlabs|Silicon Labs catalogue|38|1024|256||LEUART0,USART0,USART1,USART2,USART3|I2C0,I2C1||TIMER0,TIMER1,WTIMER0,WTIMER1|ADC0|
+SH32F205|SinoWealth|Cortex-M3|catalog-sinowealth|SinoWealth catalogue|120|256|24||UART1,UART2,UART3|TWI1|SPI1,SPI2|TIM5,TIM6,TIM7,TIM8|ADC1,ADC2,ADC3|exti
+SH32F2053|SinoWealth|Cortex-M3|catalog-sinowealth|SinoWealth catalogue|120|256|24||UART1,UART2,UART3|TWI1|SPI1,SPI2|TIM5,TIM6,TIM7,TIM8|ADC1,ADC2,ADC3|exti
+SH32F284|SinoWealth|Cortex-M3|catalog-sinowealth|SinoWealth catalogue|84|128|24||UART1,UART2,UART3|TWI1|SPI1,SPI2|TIM5,TIM6,TIM7,TIM8|ADC1,ADC2,ADC3|exti
+SH32F2601|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|84|64|16||UART0,UART1,UART2|TWI0|SPI0|TIM7,TIM8|ADC|exti
+SH33F2801|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|84|128|16||UART0,UART1,UART2|TWI0|SPI0|TIM7,TIM8|ADC|exti
+SH33F2811|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|84|128|16||UART0,UART1,UART2|TWI0|SPI0|TIM7,TIM8|ADC|exti
+SH33F2821|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|84|128|16||UART0,UART1,UART2|TWI0|SPI0|TIM7,TIM8|ADC|exti
+SH33F2802|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|84|128|16||UART0,UART1,UART2|TWI0|SPI0|TIM7,TIM8|ADC|exti
+SH33F2053|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|240|252|32||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1|ADC0,ADC1,ADC2|exti
+SH33F2054|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|168|252|32||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1|ADC0,ADC1,ADC2|exti
+SH33F2056|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|168|252|32||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1|ADC0,ADC1,ADC2|exti
+SH33F2057|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|168|252|32||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1|ADC0,ADC1,ADC2|exti
+SH33F2063|SinoWealth|ARMV8MML|catalog-sinowealth|SinoWealth catalogue|240|252|32||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1|ADC0,ADC1,ADC2|exti
+W30F104|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|84|124|8||UART0,UART1||SPI0|TIM7,TIM8|ADC|pwm,exti
+W30F114|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|84|124|8||UART0,UART1||SPI0|TIM7,TIM8|ADC|pwm,exti
+SH30F9871|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|48|128|16||UART0,UART1,UART2,UART3|TWI0|SPI0,SPI1|TIM0,TIM1,TIM2,TIM3|ADC|pwm,exti
+SH30F9014|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|48|256|16||UART0,UART1,UART2,UART3,UART4,UART5|TWI0,TWI1|SPI0,SPI1|TIM0,TIM1,TIM2,TIM3|ADC|pwm,exti
+SH30F9822|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|24|128|8||UART0,UART1,UART2,UART3,UART4|TWI0|SPI0|TIM0,TIM1,TIM2|ADC|pwm,exti
+SH30F9823|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|24|128|8||UART0,UART1,UART2,UART3,UART4|TWI0|SPI0|TIM0,TIM1,TIM2|ADC|pwm,exti
+SH30F9872|SinoWealth|Cortex-M0+|catalog-sinowealth|SinoWealth catalogue|48|128|16||UART0,UART1,UART2,UART3,UART4,UART5|TWI0|SPI0|TIM0,TIM1,TIM2|ADC|pwm,exti
+SH32F9861|SinoWealth|Cortex-M3|catalog-sinowealth|SinoWealth catalogue|0|128|32||UART0,UART1,UART2,UART3,UART4,UART5|TWI0,TWI1|SPI0,SPI1|TIM5,TIM6,TIM7,TIM8|ADC|pwm,exti
+SH32F9B00|SinoWealth|Cortex-M3|catalog-sinowealth|SinoWealth catalogue|0|511|64||UART0,UART1,UART2,UART3,UART4,UART5|TWI0,TWI1|SPI0,SPI1|TIM5,TIM6,TIM7,TIM8|ADC0,ADC1|exti
+TMPM344F10XBG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|55|1024|64||UART||TSPI0,TSPI1,TSPI2,TSPI3,TSPI4||ADC|exti
+TMPM344FDXBG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|55|512|48||UART||TSPI0,TSPI1,TSPI2,TSPI3,TSPI4||ADC|exti
+TMPM3U0FSDMG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|64|4|||||||pwm,exti
+TMPM3U6FWFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|12|||||||pwm,exti
+TMPM3U6FWDFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|12|||||||pwm,exti
+TMPM3V6FWFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|10||UART0|||||pwm,exti
+TMPM3V6FWDFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|10||UART0|||||pwm,exti
+TMPM3V4FWUG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|10||UART0|||||pwm,exti
+TMPM3V4FWEFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|128|10||UART0|||||pwm,exti
+TMPM3V4FSUG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|64|8||UART0|||||pwm,exti
+TMPM3V4FSEFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|40|64|8||UART0|||||pwm,exti
+TMPM3HQFDAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|512|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HQFZAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HQFYAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|256|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFDAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|512|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFZAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFYAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|256|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFDADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|512|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFZADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPFYADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|256|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFDAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|512|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFZAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFYAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|256|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFDADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|512|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFZADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HNFYADFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|256|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HMFZAFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|384|64||UART0,UART1,UART2,UART3,UART4,UART5,UART6|I2C0,I2C1,I2C2|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM4G9F15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1536|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9F15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1536|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9F10FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9F10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9FEFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|768|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9FEXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|768|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9FDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G9FDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8F15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1536|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8F15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1536|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8F10FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8F10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8FEFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|768|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8FEXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|768|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8FDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G8FDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|128||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4G7FEFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|768|128||UART0,UART1,UART2,UART3|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13||exti
+TMPM4K4FYAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|256|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FWAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|128|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FUAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|96|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FSAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|64|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|256|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FWAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|128|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FUAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|96|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K4FSAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|64|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K2FYADUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|256|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K2FWADUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|128|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K2FUADUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|96|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4K2FSADUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|64|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4KQFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KQFYFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KQFWFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KPFDDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KPFYDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KPFWDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFDDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFYDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFWDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFYFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFWFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFDDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFYDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFWDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFYFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFWFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KLFYUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4GRF20FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRF20XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRF15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRF15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRF10FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRF10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GRFDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQF20FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQF20XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQF15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQF15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQF10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4GQFDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4K4FYBUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|120|256|18||UART0,UART1,UART2,UART3|I2C0|TSPI0,TSPI1,TSPI2,TSPI3|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4KHFYBUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|120|256|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4KHFWCUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|120|128|18||UART0,UART1,UART2|I2C0|TSPI0,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5||exti
+TMPM4KNFYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFWAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFYADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFWADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KMFWAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KLFYAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KLFWAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KLFYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNF10ADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|64||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFDADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|64||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNF10AFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|1024|64||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4KNFDAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|512|64||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4MNFYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4MNFWAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4MNFYADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4MNFWADFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|128|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4MMFYAFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|160|256|24||UART0,UART1,UART2,UART3|I2C0,I2C1|TSPI0,TSPI1|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5|ADC|exti
+TMPM4NRF20FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRF20XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRF15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRF15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRF10FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRF10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NRFDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4,UART5|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7,TSPI8|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQF20FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQF20XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|2048|256||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQF15FG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQF15XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1536|256||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQF10XBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|1024|256||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQFDFG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM4NQFDXBG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|200|512|192||UART0,UART1,UART2,UART3,UART4|I2C0,I2C1,I2C2,I2C3,I2C4|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4,TSPI5,TSPI6,TSPI7|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7,T32A8,T32A9,T32A10,T32A11,T32A12,T32A13,T32A14,T32A15||exti
+TMPM3HQF10BFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|1024|128||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPF10BFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|1024|128||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM3HPF10BDFG|Toshiba|Cortex-M3|catalog-toshiba|Toshiba catalogue|120|1024|128||UART0,UART1,UART2,UART3,UART4,UART5,UART6,UART7|I2C0,I2C1,I2C2,I2C3|TSPI0,TSPI1,TSPI2,TSPI3,TSPI4|T32A0,T32A1,T32A2,T32A3,T32A4,T32A5,T32A6,T32A7||exti
+TMPM4L4FYAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|256|32||UART0,UART1,UART2,UART3,UART4,UART5||TSPI0,TSPI1,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4||exti
+TMPM4L4FWAUG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|192|32||UART0,UART1,UART2,UART3,UART4,UART5||TSPI0,TSPI1,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4||exti
+TMPM4L2FYAQG|Toshiba|Cortex-M4|catalog-toshiba|Toshiba catalogue|80|256|32||UART0,UART1,UART2,UART3,UART5||TSPI1,TSPI2|T32A0,T32A1,T32A2,T32A3,T32A4||exti
