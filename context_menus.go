@@ -18,12 +18,11 @@ import (
 
 func (a *App) copyTextValue(label, value string) {
 	if strings.TrimSpace(value) == "" {
-		a.status = "没有可复制的内容：" + label
+		a.status = T("没有可复制的内容：") + T(label)
 		return
 	}
 	mygo.Clipboard.WriteText(value)
-	a.status = "已复制" + label
-	a.toast("已复制" + label)
+	a.status = T("已复制") + T(label)
 }
 
 func (a *App) menuCopy(m *ui.Menu, label, value, iconName string) {
@@ -84,12 +83,14 @@ func (a *App) cancelRenameDialog() {
 
 func (a *App) renameTitle() (title, hint, iconName string) {
 	switch a.renameKind {
+	case "project":
+		return "重命名工程", "仅修改工程显示名称，不影响代码与导出文件。", "edit-line"
 	case "routine":
-		return "重命名子程序画布", "只修改画布名称，不会改动已生成的 C 函数名或调用关系。", "function-line"
+		return "重命名子程序画布", "仅修改画布显示名称，不改函数名。", "function-line"
 	case "source":
-		return "重命名新增源码文件", "仅修改工程内 extra/ 下的文件名，不会写入或修改磁盘上的原文件。", "edit-line"
+		return "重命名新增源码文件", "仅修改 extra/ 下的名称，不改磁盘原文件。", "edit-line"
 	case "block":
-		return "重命名积木显示名称", "只修改画布上显示的名称，留空会恢复自动标题；不会改变积木类型与实际生成代码。", "edit-line"
+		return "重命名积木显示名称", "仅修改显示名称，留空恢复默认；不改生成的代码。", "edit-line"
 	}
 	return "重命名", "", "edit-line"
 }
@@ -101,6 +102,17 @@ func (a *App) applyRenameDialog() {
 		return
 	}
 	switch a.renameKind {
+	case "project":
+		if val == a.proj.Name {
+			a.cancelRenameDialog()
+			return
+		}
+		a.pushUndo()
+		a.proj.Name = val
+		a.projectNameEdit = val
+		a.syncEditors()
+		a.editSessionActive = false
+		a.status = "已重命名工程：" + val
 	case "routine":
 		r := a.proj.RoutineByID(a.renameTarget)
 		if r == nil {
@@ -196,23 +208,23 @@ func (a *App) renameDialog(c *ui.Context, p palette) {
 	title, hint, iconName := a.renameTitle()
 	ui.DialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 520, 255)
+		modalCard(c, panel, p, 520, 255)
 		panel.Children(func() {
 			dialogHeader(c, p, iconName, title, hint, a.cancelRenameDialog)
 			ui.Column(c).Grow(1).FillWidth().Padding(8, 20, 8, 20).Gap(8).Children(func() {
-				in := ui.TextInput(c, &a.renameValue).FillWidth().FontSize(13).Label("名称").Placeholder("输入新的名称")
+				in := ui.TextInput(c, &a.renameValue).FillWidth().FontSize(13).Label(T("名称")).Placeholder(T("输入新的名称"))
 				in.OnChange(func() {
 					a.renameError = ""
 				})
 				if a.renameError != "" {
 					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, remixIcon("error-warning-line")).FontSize(13).TextColor(p.Danger).Shrink(0)
-						ui.Text(c, a.renameError).FontSize(11).TextColor(p.Danger).Wrap().Grow(1)
+						textT(c, a.renameError).FontSize(11).TextColor(p.Danger).Wrap().Grow(1)
 					})
 				}
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "按 Esc 取消，点击确定应用修改").FontSize(10.5).TextColor(p.Text3).Grow(1).SingleLine()
+				ui.Box(c).Grow(1)
 				cancel := iconButton(c, "close-line", "取消", "放弃修改")
 				if cancel.Clicked() {
 					a.cancelRenameDialog()
@@ -284,7 +296,7 @@ func (a *App) removeSourceReferenceAction(path string) {
 	}
 	a.symDirty = true
 	a.editSessionActive = false
-	a.status = "已从工程移除源码引用（不删除磁盘文件，可撤销）：" + path
+	a.status = "已移除源码引用（不删磁盘文件，可撤销）：" + path
 }
 
 func widgetBlockText(d CompileDiagnostic) string {
@@ -352,6 +364,13 @@ func (a *App) paletteItemMenu(m *ui.Menu, kind, presetModule, label, sub, catego
 	if menuItem(m, "add-line", "添加到当前画布中心").Chosen() {
 		a.addPaletteBlock(kind, presetModule, label, category, 0, 0, true)
 	}
+	favLabel := "收藏到常用积木"
+	if a.isPaletteFavorite(kind, presetModule) {
+		favLabel = "取消收藏常用积木"
+	}
+	if menuItem(m, "star-line", favLabel).Chosen() {
+		a.togglePaletteFavorite(kind, presetModule, label)
+	}
 	if menuItem(m, "layout-grid-line", "打开可视化画布查看").Chosen() {
 		a.centerTab = 0
 	}
@@ -387,19 +406,19 @@ func (a *App) selectCanvasAtLocal(lx, ly float32) {
 	}
 	wx, wy := a.screenToWorld(lx, ly)
 	if b := a.hitBlockAt(route, wx, wy); b != nil {
-		if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 || a.selectedEdgeID != "" {
+		if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 || len(a.selectedEdgeSet()) > 0 {
 			a.selectBlock(b.ID)
 		}
 		return
 	}
 	if eid := a.hitEdgeAt(route, wx, wy); eid != "" {
-		if a.selectedEdgeID != eid || len(a.selectedBlockSet()) > 0 {
+		if !a.isEdgeSelected(eid) {
 			a.selectEdge(eid)
 			a.refreshBlockBuffers()
 		}
 		return
 	}
-	if len(a.selectedBlockSet()) > 0 || a.selectedEdgeID != "" {
+	if len(a.selectedBlockSet()) > 0 || len(a.selectedEdgeSet()) > 0 {
 		a.clearSelection()
 		a.refreshBlockBuffers()
 	}
@@ -421,6 +440,7 @@ func (a *App) selectAllCanvasBlocks() {
 	a.selectedBlockIDs = set
 	a.selectedBlockID = ids[len(ids)-1]
 	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
 	a.editSessionActive = false
 	a.refreshBlockBuffers()
 	a.status = fmt.Sprintf("已全选当前画布的 %d 个代码块", len(ids))
@@ -430,13 +450,48 @@ func (a *App) selectAllCanvasBlocks() {
 func (a *App) canvasSelectionMenu(m *ui.Menu) {
 	selCount := len(a.selectedBlockSet())
 	dupTitle := "复制所选代码块"
-	delTitle := "删除所选"
+	delTitle := "删除所选代码块"
 	if selCount > 1 {
 		dupTitle = fmt.Sprintf("复制所选 %d 个代码块", selCount)
 		delTitle = fmt.Sprintf("删除所选 %d 个代码块", selCount)
 	}
 	if menuItem(m, "clockwise-line", "旋转所选 90°（空格）").Disabled(selCount == 0).Chosen() {
 		a.rotateSelectedBlocks()
+	}
+	if selCount >= 2 {
+		m.Submenu("对齐与分布", func(sm *ui.Menu) {
+			alignItems := []struct {
+				mode string
+				text string
+			}{
+				{"left", "左对齐"}, {"hcenter", "水平居中"}, {"right", "右对齐"},
+				{"top", "顶部对齐"}, {"vcenter", "垂直居中"}, {"bottom", "底部对齐"},
+			}
+			for _, it := range alignItems {
+				mode := it.mode
+				if menuItem(sm, "layout-grid-line", it.text).Chosen() {
+					a.alignSelectedBlocks(mode)
+				}
+			}
+			sm.Separator()
+			if menuItem(sm, "flow-chart", "水平等距分布").Disabled(selCount < 3).Chosen() {
+				a.distributeSelectedBlocks(true)
+			}
+			if menuItem(sm, "flow-chart", "垂直等距分布").Disabled(selCount < 3).Chosen() {
+				a.distributeSelectedBlocks(false)
+			}
+		})
+		if menuItem(m, "settings-3-line", "批量设置公共参数…").Chosen() {
+			a.openBatchParamDialog()
+		}
+		if menuItem(m, "map-pin-line", "批量分配空闲引脚…").Chosen() {
+			a.openBatchPinDialog()
+		}
+	}
+	if selCount > 0 {
+		if menuItem(m, "shape-line", "选择同类积木（Ctrl+Shift+K）").Chosen() {
+			a.selectSimilarBlocksAction()
+		}
 	}
 	if selCount == 1 {
 		if menuItem(m, "edit-line", "重命名显示名称…").Chosen() {
@@ -448,6 +503,15 @@ func (a *App) canvasSelectionMenu(m *ui.Menu) {
 					}
 				}
 			}
+		}
+	}
+	if selCount > 0 {
+		toggleLabel, toggleIcon := "禁用所选积木（跳过生成）", "close-circle-line"
+		if a.selectionAllBlocksDisabled() {
+			toggleLabel, toggleIcon = "启用所选积木", "play-circle-line"
+		}
+		if menuItem(m, toggleIcon, toggleLabel).Chosen() {
+			a.toggleSelectedBlocksDisabled()
 		}
 	}
 	if menuItem(m, "file-copy-line", "复制到块剪贴板（Ctrl+C）").Disabled(selCount == 0).Chosen() {
@@ -467,14 +531,52 @@ func (a *App) canvasSelectionMenu(m *ui.Menu) {
 	if menuItem(m, "file-copy-line", dupTitle+"（副本）").Disabled(selCount == 0).Chosen() {
 		a.duplicateSelectedBlock()
 	}
+	if menuItem(m, "stack-line", "保存为代码片段…").Disabled(selCount == 0).Chosen() {
+		a.openSnippetSaveDialog()
+	}
+	if menuItem(m, "link", "串联所选代码块（Ctrl+Shift+L）").Disabled(selCount < 2).Chosen() {
+		a.connectSelectedBlocks()
+	}
+	if selCount == 1 {
+		if r := a.currentRoutine(); r != nil {
+			if ids := a.selectedBlockIDsInOrder(); len(ids) == 1 {
+				if b := r.BlockByID(ids[0]); b != nil {
+					if blockIsWireable(b) {
+						if menuItem(m, "flow-chart", "在所选后接一个积木…（自动接线）").Chosen() {
+							a.openQuickInsertPaletteAfterBlock(b.ID)
+						}
+					}
+					if blockIsBridgeable(r, b.ID) {
+						if menuItem(m, "git-commit-line", "删除所选并自动接回连线").Chosen() {
+							a.deleteSelectedWithBridge()
+						}
+					}
+				}
+			}
+		}
+	}
 	if menuItem(m, "function-line", "封装所选为子程序（C 函数）").Disabled(selCount == 0).Chosen() {
 		a.encapsulateSelected()
 	}
-	if menuItem(m, "delete-bin-line", delTitle).Danger().Disabled(selCount == 0 && a.selectedEdgeID == "").Chosen() {
+	if menuItem(m, "delete-bin-line", delTitle).Danger().Disabled(selCount == 0).Chosen() {
 		if selCount > 0 {
 			a.deleteSelectedBlock()
-		} else if a.selectedEdgeID != "" {
-			a.deleteSelectedEdge()
+		}
+	}
+	if edgeCount := len(a.selectedEdgeSet()); edgeCount > 0 {
+		if edgeCount == 1 && selCount == 0 {
+			if edgeID := a.selectedEdgeIDsInOrder()[0]; edgeID != "" {
+				if menuItem(m, "add-line", "在连线中插入积木…（自动接线）").Chosen() {
+					a.openQuickInsertPaletteForEdge(edgeID)
+				}
+			}
+		}
+		edgeTitle := "删除所选连线（保留代码块）"
+		if edgeCount > 1 {
+			edgeTitle = fmt.Sprintf("仅删除所选 %d 条连线（保留代码块）", edgeCount)
+		}
+		if menuItem(m, "delete-bin-line", edgeTitle).Danger().Chosen() {
+			a.deleteSelectedEdges()
 		}
 	}
 }
