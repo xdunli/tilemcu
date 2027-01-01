@@ -611,6 +611,7 @@ func (a *App) fillSettingsFields() {
 	a.settingsIncludes = joinListField(a.settingsDraft.IncludePaths)
 	a.settingsLibraries = joinListField(a.settingsDraft.Libraries)
 	a.settingsLinker = a.settingsDraft.LinkerScript
+	a.settingsFlashBase = a.settingsDraft.FlashBase
 	a.settingsStartup = a.settingsDraft.StartupFile
 }
 
@@ -642,6 +643,7 @@ func (a *App) applySettingsDraft() {
 	a.settingsDraft.IncludePaths = splitListField(a.settingsIncludes)
 	a.settingsDraft.Libraries = splitListField(a.settingsLibraries)
 	a.settingsDraft.LinkerScript = strings.TrimSpace(a.settingsLinker)
+	a.settingsDraft.FlashBase = strings.TrimSpace(a.settingsFlashBase)
 	a.settingsDraft.StartupFile = strings.TrimSpace(a.settingsStartup)
 	s := cloneProjectSettings(a.settingsDraft)
 	p := a.proj

@@ -180,6 +180,18 @@ func (a *App) settingsProjectPane(c *ui.Context, p palette, narrow bool) {
 				ui.TextInput(c, &a.settingsLinker).FillWidth().FontSize(12).Label(T("链接脚本")).Placeholder(T("Core/Linker/generated_flash.ld"))
 			})
 		}, func() {
+			flashCol := ui.Column(c).Gap(3)
+			if narrow {
+				flashCol = flashCol.FillWidth()
+			} else {
+				flashCol = flashCol.Grow(1)
+			}
+			flashCol.Children(func() {
+				textT(c, "Flash 起始地址（可留空）").FontSize(11).TextColor(p.Text3).SingleLine()
+				ui.TextInput(c, &a.settingsFlashBase).FillWidth().FontSize(12).Label(T("Flash 起始地址")).Placeholder(T("留空自动：CH32V 0x00000000 / ARM 0x08000000"))
+			})
+		})
+		pair(func() {
 			startupCol := ui.Column(c).Gap(3)
 			if narrow {
 				startupCol = startupCol.FillWidth()
@@ -190,9 +202,18 @@ func (a *App) settingsProjectPane(c *ui.Context, p palette, narrow bool) {
 				textT(c, "启动文件（可留空）").FontSize(11).TextColor(p.Text3).SingleLine()
 				ui.TextInput(c, &a.settingsStartup).FillWidth().FontSize(12).Label(T("启动文件")).Placeholder(T("Core/Startup/startup_armasm.s"))
 			})
+		}, func() {
+			libsCol := ui.Column(c).Gap(3)
+			if narrow {
+				libsCol = libsCol.FillWidth()
+			} else {
+				libsCol = libsCol.Grow(1)
+			}
+			libsCol.Children(func() {
+				textT(c, "依赖库").FontSize(11).TextColor(p.Text3).SingleLine()
+				ui.TextInput(c, &a.settingsLibraries).FillWidth().FontSize(12).Label(T("依赖库")).Placeholder(T("cmsis"))
+			})
 		})
-		textT(c, "依赖库").FontSize(11).TextColor(p.Text3).SingleLine()
-		ui.TextInput(c, &a.settingsLibraries).FillWidth().FontSize(12).Label(T("依赖库")).Placeholder(T("cmsis"))
 	})
 }
 

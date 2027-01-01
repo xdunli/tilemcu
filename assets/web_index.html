@@ -826,6 +826,10 @@
       const WASM_TOTAL_BYTES = Number("__TILEMCU_WASM_BYTES__") || 0;
       const WASM_GZ_TOTAL_BYTES = Number("__TILEMCU_GZ_BYTES__") || 0;
       const WASM_BUILD_ID = "__TILEMCU_BUILD_ID__";
+      // Data chunks (templates, component/module catalogs, fonts, drivers) are
+      // versioned independently from the WASM shell so updating sensors,
+      // components or templates never invalidates the cached WASM module.
+      const DATA_VERSION = "__TILEMCU_DATA_VERSION__";
       const DOWNLOAD_DB = 'tilemcu-download-cache-v1';
       const CHUNK_STORE = 'chunks';
       const META_STORE = 'meta';
@@ -1196,6 +1200,8 @@
         project_templates: 'chunks/project_templates.json.gz',
         drivers: 'chunks/drivers.json.gz',
         core_catalog: 'chunks/core_catalog.json.gz',
+        gap_parts: 'chunks/gap_parts.json.gz',
+      gap_parts_v2: 'chunks/gap_parts_v2.json.gz',
       };
       async function fetchAndDecodeAssetChunk(kind) {
         if (kind === 'sdk_index') {
@@ -1207,7 +1213,8 @@
         }
         const rel = ASSET_CHUNK_FILES[kind];
         if (!rel) throw new Error('未知资源分块：' + kind);
-        const url = rel + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : '');
+        const assetVersion = DATA_VERSION || WASM_BUILD_ID;
+        const url = rel + (assetVersion ? ('?v=' + encodeURIComponent(assetVersion)) : '');
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
         let res;
@@ -1360,7 +1367,8 @@
             type: 'init',
             wasmURL: 'chunks/codegen_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
             wasmExecURL: 'wasm_exec.js',
-            buildId: WASM_BUILD_ID
+            buildId: WASM_BUILD_ID,
+            dataVersion: DATA_VERSION
           });
         });
         return codegenWorkerReady;
@@ -1370,6 +1378,71 @@
           const id = ++codegenWorkerSeq;
           codegenWorkerPending.set(id, { resolve, reject });
           codegenWorker.postMessage({ type: 'run', id, req: reqJSON });
+        }));
+      };
+
+      // Lazy AI chat worker: spawned only when the user sends a message or
+      // asks AI to generate a layout, keeping prompt building and AI project
+      // recovery logic out of the main WASM module.
+      let aiWorker = null;
+      let aiWorkerReady = null;
+      let aiWorkerSeq = 0;
+      const aiWorkerPending = new Map();
+      function ensureAIWorker() {
+        if (aiWorker) return aiWorkerReady;
+        const worker = new Worker('ai_worker.js' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''));
+        aiWorker = worker;
+        aiWorkerReady = new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              try { worker.terminate(); } catch (_) {}
+              if (aiWorker === worker) { aiWorker = null; aiWorkerReady = null; }
+              for (const p of aiWorkerPending.values()) p.reject(err);
+              aiWorkerPending.clear();
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.onmessage = (ev) => {
+            const d = ev.data || {};
+            if (d.type === 'ready') {
+              finish(null);
+              return;
+            }
+            if (d.type === 'init-error') {
+              finish(new Error(d.error || 'AI 对话模块加载失败'));
+              return;
+            }
+            if (d.id && aiWorkerPending.has(d.id)) {
+              const p = aiWorkerPending.get(d.id);
+              aiWorkerPending.delete(d.id);
+              if (d.error) p.reject(new Error(d.error));
+              else p.resolve(d.result);
+            }
+          };
+          worker.onerror = (e) => {
+            finish(new Error((e && e.message) || 'AI 对话模块加载失败'));
+          };
+          worker.postMessage({
+            type: 'init',
+            wasmURL: 'chunks/ai_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
+            wasmExecURL: 'wasm_exec.js',
+            buildId: WASM_BUILD_ID,
+            dataVersion: DATA_VERSION,
+            pageURL: location.href
+          });
+        });
+        return aiWorkerReady;
+      }
+      window.tilemcuRunAIWorker = function (reqJSON) {
+        return ensureAIWorker().then(() => new Promise((resolve, reject) => {
+          const id = ++aiWorkerSeq;
+          aiWorkerPending.set(id, { resolve, reject });
+          aiWorker.postMessage({ type: 'run', id, req: reqJSON });
         }));
       };
 
@@ -1423,7 +1496,8 @@
             type: 'init',
             wasmURL: 'chunks/import_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
             wasmExecURL: 'wasm_exec.js',
-            buildId: WASM_BUILD_ID
+            buildId: WASM_BUILD_ID,
+            dataVersion: DATA_VERSION
           });
         });
         return importWorkerReady;
