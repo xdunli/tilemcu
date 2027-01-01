@@ -1,9 +1,9 @@
+//go:build !js || codegen_worker
+
 package main
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -13,7 +13,6 @@ import (
 
 var sdkEntryBranchRe = regexp.MustCompile(`bl\s+entry\b`)
 
-var reSTM32Family = regexp.MustCompile(`stm32([a-z])([0-9])`)
 var reSTM32FileFamily = regexp.MustCompile(`^stm32([a-z])([0-9])xx_`)
 var reSTM32F1Density = regexp.MustCompile(`STM32F1[0-9]{2}[A-Z]([0-9A-Z])`)
 
@@ -41,23 +40,81 @@ func legacySPLDensityDefine(chip string) string {
 	return ""
 }
 
-// GenerateProjectForTarget returns a real vendor-SDK project when an external
-// SDK pack (sdks/<pack>/manifest.json) matches the selected chip. For systems
-// without an installed vendor pack it keeps the portable generator and adds an
-// explicit warning so the UI/export never pretends a fake SDK is real HAL.
+// GenerateProjectForTarget returns a concrete vendor-SDK / architecture
+// device-support project matched to the selected chip. Export never emits the
+// legacy fake platform layer.
 func GenerateProjectForTarget(p *Project) *GeneratedProject {
+	return generateProjectForTarget(p, true)
+}
+
+// GenerateProjectForTargetPreview is used by the code preview UI on the main
+// browser event loop. It never starts a network download; if the chip's SDK
+// pack is not in memory yet the preview is generated from the available core
+// files and refreshed after the background pack download finishes.
+func GenerateProjectForTargetPreview(p *Project) *GeneratedProject {
+	return generateProjectForTarget(p, false)
+}
+
+func generateProjectForTarget(p *Project, allowPackFetch bool) *GeneratedProject {
+	gp := generateProjectForTargetBase(p, allowPackFetch)
+	if gp != nil {
+		applyExtraIDEProject(p, gp)
+	}
+	return gp
+}
+
+func generateProjectForTargetBase(p *Project, allowPackFetch bool) *GeneratedProject {
 	chip := ChipByName(p.Chip)
 	pack, targetKey, target, ok := ResolveSDKPackForChip(chip)
-	if !ok || pack == nil {
-		gp := GenerateProject(p)
-		if !p.PreserveSourceTree {
-			msg := "当前芯片 " + p.Chip + " 未找到已安装的厂商 SDK 插件（sdks/ 目录）；仅生成通用可移植骨架，未包含厂商 HAL"
-			gp.Warnings = append([]string{msg}, gp.Warnings...)
+	if (!ok || pack == nil) && !isBrowserRuntime() && chip != nil {
+		if err := ensureDesktopRemoteSDKIndexCached(); err == nil {
+			pack, targetKey, target, ok = ResolveSDKPackForChip(chip)
 		}
-		return gp
+	}
+	if !ok || pack == nil {
+		base := GenerateProject(p)
+		chip := ChipByName(p.Chip)
+		if chip != nil && strings.Contains(strings.ToLower(chip.Core), "cortex-m") {
+			return applyCMSISFallbackProjectOpts(p, base, chip, allowPackFetch)
+		}
+		if chip != nil && (chipIs8051(chip.Core) || strings.Contains(strings.ToUpper(chip.Name), "STC") || strings.Contains(strings.ToUpper(chip.Name), "8051")) {
+			base.RealSDK = true
+			base.SDKID = "keil-c51-sfr"
+			base.SDKName = "Keil C51 设备支持"
+			base.HALHeader = c51DeviceHeader(chip.Name)
+			return base
+		}
+		if !p.PreserveSourceTree {
+			base.RealSDK = true
+			base.SDKID = "device-support"
+			base.SDKName = "MCU 设备支持"
+			base.HALHeader = "device.h"
+		}
+		return base
 	}
 	base := GenerateProject(p)
-	return applyRealSDKProject(p, base, pack, targetKey, target)
+	switch strings.ToLower(strings.TrimSpace(pack.Arch)) {
+	case "cmsis-dfp":
+		return applyDFPSDKProjectOpts(p, base, pack, targetKey, target, allowPackFetch)
+	case "c51-sfr":
+		return applyC51SDKProject(p, base, pack, targetKey, target)
+	case "xtensa-gcc":
+		if isESPIDFChip(p.Chip) {
+			return applyESPIDFProject(p, base, pack, targetKey, target)
+		}
+		return applyVendorArchProject(p, base, pack, targetKey, target)
+	case "riscv-gcc":
+		if isESPIDFChip(p.Chip) {
+			return applyESPIDFProject(p, base, pack, targetKey, target)
+		}
+		return applyRiscVGCCProject(p, base, pack, targetKey, target)
+	case "arm-a-gcc":
+		return applyArmAGCCProject(p, base, pack, targetKey, target)
+	}
+	if strings.TrimSpace(pack.Arch) != "" {
+		return applyVendorArchProject(p, base, pack, targetKey, target)
+	}
+	return applyRealSDKProjectOpts(p, base, pack, targetKey, target, allowPackFetch)
 }
 
 func renamePortableSymbols(s string) string {
@@ -68,14 +125,9 @@ func renamePortableSymbols(s string) string {
 }
 
 func fixRealBSPHeader(s string) string {
-	old := "/* TileMCU 平台抽象层（Portable HAL）\n * 主机仿真实现见 bsp_stm32.c；移植到真实 MCU 时替换同名函数即可。\n */"
-	neu := "/* bsp_hal.h - TileMCU STM32 HAL 板级支持层接口\n * 真实实现位于 Core/Src/bsp_stm32.c，直接调用 ST 官方 STM32 HAL 驱动。\n */"
-	if strings.Contains(s, old) {
-		return strings.Replace(s, old, neu, 1)
-	}
-	// Fallback for slightly different wording.
+	neu := "/* bsp_hal.h - STM32 HAL 板级支持层接口 */"
 	if i := strings.Index(s, "*/"); i > 0 && strings.HasPrefix(s, "/*") {
-		return "/* bsp_hal.h - TileMCU STM32 HAL 板级支持层接口\n * 真实实现位于 Core/Src/bsp_stm32.c，直接调用 ST 官方 STM32 HAL 驱动。\n */" + s[i+2:]
+		return neu + s[i+2:]
 	}
 	return s
 }
@@ -306,86 +358,83 @@ func stripPutcharFunctionDef(src string) string {
 	return strings.Join(out, "\n")
 }
 
-func sdkCopyFiles(pack *SDKPack, target SDKTarget, deviceMacro string, layout platformLayout, gp *GeneratedProject) ([]GeneratedFile, error) {
+func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layout platformLayout, gp *GeneratedProject, allowPackFetch bool) ([]GeneratedFile, error) {
 	out := []GeneratedFile{}
+	if sdkPackUsesSynthesizedSupport(pack) {
+		return out, nil
+	}
+	if sdkPackIsVirtual(pack) && !allowPackFetch && !virtualSDKPackLoaded(pack.ID) {
+		return out, nil
+	}
+	entries, err := sdkPackListFilesOpts(pack, allowPackFetch)
+	if err != nil {
+		return nil, err
+	}
 	// Vendor Drivers/ directory: real ST HAL and CMSIS headers/sources.
-	driversDir := filepath.Join(pack.Dir, "Drivers")
-	if _, err := os.Stat(driversDir); err == nil {
-		err = filepath.WalkDir(driversDir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				return nil
-			}
-			rel, err := filepath.Rel(pack.Dir, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			low := strings.ToLower(d.Name())
-			if !(strings.HasSuffix(low, ".h") || strings.HasSuffix(low, ".c") || strings.HasPrefix(low, "license")) {
-				return nil
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			out = append(out, GeneratedFile{Path: rel, Content: string(data)})
-			return nil
-		})
-		if err != nil {
-			return nil, err
+	for _, e := range entries {
+		rel := e.Rel
+		if !strings.HasPrefix(rel, "Drivers/") {
+			continue
 		}
+		low := strings.ToLower(path.Base(rel))
+		if !(strings.HasSuffix(low, ".h") || strings.HasSuffix(low, ".c") || strings.HasPrefix(low, "license")) {
+			continue
+		}
+		data, rerr := sdkPackReadFileOpts(pack, rel, allowPackFetch)
+		if rerr != nil {
+			return nil, rerr
+		}
+		out = append(out, GeneratedFile{Path: rel, Content: string(data)})
 	}
 	// Device system source (system_stm32f1xx.c / system_stm32f4xx.c).
 	if strings.TrimSpace(pack.SystemSrc) != "" {
-		srcPath := filepath.Join(pack.Dir, filepath.FromSlash(pack.SystemSrc))
-		if data, err := os.ReadFile(srcPath); err == nil {
-			out = append(out, GeneratedFile{Path: "Core/Src/" + filepath.Base(pack.SystemSrc), Content: string(data)})
-		} else {
-			return nil, fmt.Errorf("SDK %s 缺少系统文件 %s: %w", pack.Name, pack.SystemSrc, err)
+		data, rerr := sdkPackReadFileOpts(pack, pack.SystemSrc, allowPackFetch)
+		if rerr != nil {
+			return nil, fmt.Errorf("SDK %s 缺少系统文件 %s: %w", pack.Name, pack.SystemSrc, rerr)
 		}
+		out = append(out, GeneratedFile{Path: "Core/Src/" + path.Base(pack.SystemSrc), Content: string(data)})
 	}
 	// HAL configuration template copied as the project's real config header.
 	confBase := "stm32" + strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(pack.HalFamily), "stm32"), "xx") + "xx_hal_conf.h"
-	confTemplate := filepath.Join(pack.Dir, filepath.FromSlash(pack.HalInc), strings.TrimSuffix(confBase, ".h")+"_template.h")
-	if data, err := os.ReadFile(confTemplate); err == nil {
-		out = append(out, GeneratedFile{Path: "Core/Inc/" + confBase, Content: string(data)})
-	} else {
-		return nil, fmt.Errorf("SDK %s 缺少 HAL 配置模板: %w", pack.Name, err)
+	confRel := path.Join(pack.HalInc, strings.TrimSuffix(confBase, ".h")+"_template.h")
+	data, rerr := sdkPackReadFileOpts(pack, confRel, allowPackFetch)
+	if rerr != nil {
+		return nil, fmt.Errorf("SDK %s 缺少 HAL 配置模板: %w", pack.Name, rerr)
 	}
+	out = append(out, GeneratedFile{Path: "Core/Inc/" + confBase, Content: string(data)})
 	// Startup + linker from the SDK pack.
 	if strings.TrimSpace(target.GCCStartup) != "" {
-		path := filepath.Join(pack.Dir, filepath.FromSlash(target.GCCStartup))
-		if data, err := os.ReadFile(path); err == nil {
-			// ST's GNU startup templates branch to a CRC-provided `entry`
-			// alias; in a standalone project the C entry point is `main`.
-			content := string(data)
-			content = sdkEntryBranchRe.ReplaceAllString(content, "bl main")
-			out = append(out, GeneratedFile{Path: "Core/Startup/gcc/" + filepath.Base(target.GCCStartup), Content: content})
-		} else {
-			return nil, fmt.Errorf("SDK %s 缺少 GCC 启动文件 %s: %w", pack.Name, target.GCCStartup, err)
+		data, rerr := sdkPackReadFileOpts(pack, target.GCCStartup, allowPackFetch)
+		if rerr != nil {
+			return nil, fmt.Errorf("SDK %s 缺少 GCC 启动文件 %s: %w", pack.Name, target.GCCStartup, rerr)
 		}
+		// ST's GNU startup templates branch to a CRC-provided `entry`
+		// alias; in a standalone project the C entry point is `main`.
+		content := sdkEntryBranchRe.ReplaceAllString(string(data), "bl main")
+		out = append(out, GeneratedFile{Path: "Core/Startup/gcc/" + path.Base(target.GCCStartup), Content: content})
 	}
 	if strings.TrimSpace(target.ARMStartup) != "" {
-		path := filepath.Join(pack.Dir, filepath.FromSlash(target.ARMStartup))
-		if data, err := os.ReadFile(path); err == nil {
-			out = append(out, GeneratedFile{Path: "Core/Startup/arm/" + filepath.Base(target.ARMStartup), Content: string(data)})
-		} else {
-			return nil, fmt.Errorf("SDK %s 缺少 ARM 启动文件 %s: %w", pack.Name, target.ARMStartup, err)
+		data, rerr := sdkPackReadFileOpts(pack, target.ARMStartup, allowPackFetch)
+		if rerr != nil {
+			return nil, fmt.Errorf("SDK %s 缺少 ARM 启动文件 %s: %w", pack.Name, target.ARMStartup, rerr)
 		}
+		out = append(out, GeneratedFile{
+			Path:    "Core/Startup/arm/" + path.Base(target.ARMStartup),
+			Content: tuneCortexMStartupStack(string(data), layout.RAMKB),
+		})
 	}
 	linkerPath := "Core/Linker/generated_flash.ld"
 	linkerContent := gnuLinkerScript(layout)
 	if strings.TrimSpace(target.Linker) != "" {
-		path := filepath.Join(pack.Dir, filepath.FromSlash(target.Linker))
-		if data, err := os.ReadFile(path); err == nil {
-			out = append(out, GeneratedFile{Path: "Core/Linker/" + filepath.Base(target.Linker), Content: string(data)})
-			linkerPath = "Core/Linker/" + filepath.Base(target.Linker)
-		} else {
-			return nil, fmt.Errorf("SDK %s 缺少链接脚本 %s: %w", pack.Name, target.Linker, err)
+		data, rerr := sdkPackReadFileOpts(pack, target.Linker, allowPackFetch)
+		if rerr != nil {
+			return nil, fmt.Errorf("SDK %s 缺少链接脚本 %s: %w", pack.Name, target.Linker, rerr)
 		}
+		out = append(out, GeneratedFile{
+			Path:    "Core/Linker/" + path.Base(target.Linker),
+			Content: tuneGNULinkerStack(string(data), layout.RAMKB),
+		})
+		linkerPath = "Core/Linker/" + path.Base(target.Linker)
 	}
 	_ = linkerPath
 	_ = linkerContent
@@ -393,6 +442,10 @@ func sdkCopyFiles(pack *SDKPack, target SDKTarget, deviceMacro string, layout pl
 }
 
 func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targetKey string, target SDKTarget) *GeneratedProject {
+	return applyRealSDKProjectOpts(p, base, pack, targetKey, target, true)
+}
+
+func applyRealSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, targetKey string, target SDKTarget, allowPackFetch bool) *GeneratedProject {
 	chip := ChipByName(p.Chip)
 	if chip == nil {
 		chip = ChipByName(DefaultChipName)
@@ -428,7 +481,7 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	if m := reSTM32Family.FindStringSubmatch(strings.ToLower(p.Chip)); len(m) > 1 {
 		chipFamily = m[1] + m[2]
 	}
-	useSPLF1Fallback := legacySPL && strings.HasPrefix(chipFamily, "f1")
+	useSPLF1Fallback := usesSPLF1Fallback(p)
 	if p.PreserveSourceTree {
 		for _, src := range layout.Sources {
 			if !strings.HasPrefix(src, "../") {
@@ -486,7 +539,8 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 			return true
 		case strings.HasPrefix(path, "Core/Startup/"), strings.HasPrefix(path, "Core/Linker/"),
 			strings.HasPrefix(path, "cmake/"), strings.HasPrefix(path, "MDK-ARM/"),
-			path == "Makefile", path == "CMakeLists.txt":
+			strings.HasPrefix(path, "EWARM/"), path == ".project", path == ".cproject",
+			strings.HasPrefix(path, ".settings/"), path == "Makefile", path == "CMakeLists.txt":
 			return true
 		}
 		return false
@@ -526,7 +580,7 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		add("Core/Src/main.c", "#include \""+halHeader+"\"\n#include \"bsp_hal.h\"\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    bsp_platform_init();\n    while (1) { }\n}\n")
 	}
 	// BSP source and regenerated portable headers.
-	add("Core/Inc/bsp_hal.h", fixRealBSPHeader(renamePortableSymbols(tileHalHeader)))
+	add("Core/Inc/bsp_hal.h", fixRealBSPHeader(renamePortableSymbols(lazyChunkString(lazyAssetKindCodegenTemplates, "tileHalHeader"))))
 	add("Core/Inc/bsp_model_ids.h", renamePortableSymbols(mustBaseFile(base, "Core/Inc/tile_model_ids.h")))
 	appConfig := renamePortableSymbols(mustBaseFile(base, "Core/Inc/tile_app_config.h"))
 	if p.PreserveSourceTree {
@@ -539,15 +593,15 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		// HAL symbol. Keep the shim and add only a tiny BSP entry stub.
 		add("Core/Src/tilemcu_bsp_compat.c", realGCCCompatBSPStub)
 	} else {
-		add("Core/Src/bsp_stm32.c", bspSTM32Source)
-		add("Core/Src/syscalls_gcc.c", realGCCSyscallsSource)
+		add("Core/Src/bsp_stm32.c", bspSTM32SourceForProject(p))
+		add("Core/Src/syscalls_gcc.c", lazyChunkString(lazyAssetKindCodegenTemplates, "realGCCSyscallsSource"))
 	}
 	if legacySPL || halCompat {
-		add("Core/Inc/tilemcu_legacy_compat.h", realGCCLegacyCompatHeader)
+		add("Core/Inc/tilemcu_legacy_compat.h", lazyChunkString(lazyAssetKindCodegenTemplates, "realGCCLegacyCompatHeader"))
 	}
-	add("Core/Src/tilemcu_cmsis_gcc.c", realGCCCMSISIntrinsics)
+	add("Core/Src/tilemcu_cmsis_gcc.c", lazyChunkString(lazyAssetKindCodegenTemplates, "realGCCCMSISIntrinsics"))
 	if len(prebuiltLibs) > 0 {
-		add("Core/Src/tilemcu_armcc_libio.c", realGCCARMCCLibCompat)
+		add("Core/Src/tilemcu_armcc_libio.c", lazyChunkString(lazyAssetKindCodegenTemplates, "realGCCARMCCLibCompat"))
 	}
 	if useGCCFreeRTOSPort {
 		// ARMCC/Keil FreeRTOS ports use __asm void { ... } blocks that GCC
@@ -574,8 +628,13 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		}
 	}
 	// SDK files.
-	sdkFiles, err := sdkCopyFiles(pack, target, targetKey, layout, base)
+	sdkFiles, err := sdkCopyFilesOpts(pack, target, targetKey, layout, base, allowPackFetch)
 	if err != nil {
+		if isBrowserRuntime() || sdkPackIsVirtual(pack) {
+			fallback := applyCMSISFallbackProjectOpts(p, base, chip, allowPackFetch)
+			fallback.Warnings = []string{"芯片支持包加载失败，已回退到 ARM CMSIS 标准工程：" + err.Error()}
+			return fallback
+		}
 		base.Warnings = append([]string{"SDK 导出失败：" + err.Error()}, base.Warnings...)
 		return base
 	}
@@ -683,7 +742,7 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		addDef(d)
 	}
 	includes := []string{
-		"Core/Inc", "drivers",
+		"Core/Inc", "Drivers",
 		pack.HalInc, pack.HalInc + "/Legacy", pack.DeviceInc, pack.CMSISInc,
 	}
 	if p.PreserveSourceTree {
@@ -722,15 +781,22 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	add("cmake/armclang.cmake", toolchainArmclang)
 	uv := keilUVProjX(work, layout, armStartup, scatterPath)
 	add("MDK-ARM/"+layout.ProjectName+".uvprojx", uv)
+	add("MDK-ARM/"+layout.ProjectName+".uvoptx", keilUVOptX(work, layout, armStartup))
+	iarSources := []string{}
+	for _, src := range allSources {
+		if !isGCCOnlySource(src) {
+			iarSources = append(iarSources, src)
+		}
+	}
+	for _, f := range iarProjectFiles(work, layout, iarSources) {
+		add(f.Path, f.Content)
+	}
+	for _, f := range cubeIDEProjectFiles(work, layout, linkerPath) {
+		add(f.Path, f.Content)
+	}
 	add("README.md", realSDKReadme(p, layout, pack, targetKey, target, gccStartup, linkerPath, scatterPath))
 
-	targetPlatform := "keil"
-	switch strings.ToLower(strings.TrimSpace(p.Settings.TargetPlatform)) {
-	case "cmake":
-		targetPlatform = "cmake"
-	case "makefile":
-		targetPlatform = "makefile"
-	}
+	targetPlatform := effectiveExportTargetKey(p)
 	res := &GeneratedProject{
 		Files:        filterRealTargetFiles(out, targetPlatform),
 		Warnings:     append([]string{}, base.Warnings...),
@@ -750,23 +816,88 @@ func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 }
 
 func filterRealTargetFiles(files []GeneratedFile, target string) []GeneratedFile {
+	target = canonicalExportTarget(target)
+	if target == "" {
+		target = "keil"
+	}
+	isIARPath := func(p string) bool { return strings.HasPrefix(p, "EWARM/") }
+	isCubeIDEFile := func(p string) bool {
+		return p == ".project" || p == ".cproject" || strings.HasPrefix(p, ".settings/")
+	}
+	isMRSFile := func(p string) bool {
+		return p == ".template" || strings.HasSuffix(strings.ToLower(p), ".wvproj")
+	}
+	isGNUOnly := func(p string) bool {
+		return strings.HasPrefix(p, "Core/Startup/gcc/") ||
+			(strings.HasPrefix(p, "Core/Linker/") && strings.HasSuffix(strings.ToLower(p), ".ld"))
+	}
+	isKeilOnly := func(p string) bool {
+		return strings.HasPrefix(p, "MDK-ARM/") ||
+			strings.HasPrefix(p, "Core/Startup/arm/") ||
+			(strings.HasPrefix(p, "Core/Linker/") && strings.HasSuffix(strings.ToLower(p), ".sct"))
+	}
 	out := make([]GeneratedFile, 0, len(files))
 	for _, f := range files {
 		p := f.Path
+		if isMRSFile(p) && target != "mounriver" {
+			continue
+		}
 		switch target {
 		case "keil":
 			if p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") ||
-				strings.HasPrefix(p, "Core/Startup/gcc/") || (strings.HasPrefix(p, "Core/Linker/") && strings.HasSuffix(p, ".ld")) {
+				isGNUOnly(p) || isIARPath(p) || isCubeIDEFile(p) {
 				continue
 			}
 		case "cmake":
-			if strings.HasPrefix(p, "MDK-ARM/") || p == "Makefile" || strings.HasPrefix(p, "Core/Startup/arm/") ||
-				p == "Core/Linker/generated_flash.sct" {
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) || p == "Makefile" {
 				continue
 			}
 		case "makefile":
-			if strings.HasPrefix(p, "MDK-ARM/") || p == "CMakeLists.txt" || strings.HasPrefix(p, "cmake/") ||
-				strings.HasPrefix(p, "Core/Startup/arm/") || p == "Core/Linker/generated_flash.sct" {
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || strings.HasPrefix(p, "cmake/") {
+				continue
+			}
+		case "iar":
+			if isKeilOnly(p) || isCubeIDEFile(p) || isGNUOnly(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") ||
+				isGCCOnlySource(p) {
+				continue
+			}
+		case "stm32cubeide":
+			if isKeilOnly(p) || isIARPath(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") {
+				continue
+			}
+		case "mounriver":
+			if isKeilOnly(p) || isIARPath(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") ||
+				strings.HasPrefix(p, ".settings/") {
+				continue
+			}
+		case "platformio":
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") || isGNUOnly(p) {
+				continue
+			}
+		case "vscode", "eclipse-cdt":
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || strings.HasPrefix(p, "cmake/") {
+				continue
+			}
+		case "ses", "microchipstudio":
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") || isGNUOnly(p) {
+				continue
+			}
+		case "arduino":
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") ||
+				strings.HasPrefix(p, ".vscode/") || strings.HasPrefix(p, ".settings/") || strings.HasPrefix(p, "Setup/") {
+				continue
+			}
+		case "source":
+			if isKeilOnly(p) || isIARPath(p) || isCubeIDEFile(p) ||
+				p == "CMakeLists.txt" || p == "Makefile" || strings.HasPrefix(p, "cmake/") {
 				continue
 			}
 		}
@@ -802,22 +933,6 @@ func projectPrebuiltLibs(p *Project) []string {
 	return out
 }
 
-// importedHasCompatHALHeader detects projects that ship their own HAL
-// compatibility layer (e.g. FreeRTOS ports on Ai-Thinker RF433 demos), where
-// HAL_Init is already declared with HAL_StatusTypeDef return type.
-func importedHasCompatHALHeader(p *Project) bool {
-	if p == nil {
-		return false
-	}
-	for rel, text := range p.ImportedFiles {
-		if strings.EqualFold(path.Base(filepath.ToSlash(rel)), "hal_compat.h") &&
-			strings.Contains(text, "HAL_Init") {
-			return true
-		}
-	}
-	return false
-}
-
 // importedUsesARMCCFreeRTOSPort reports whether an imported FreeRTOS project
 // uses the Keil/ARMCC assembly port (which arm-none-eabi-gcc cannot compile).
 func importedUsesARMCCFreeRTOSPort(p *Project) bool {
@@ -831,34 +946,6 @@ func importedUsesARMCCFreeRTOSPort(p *Project) bool {
 		}
 		if strings.Contains(text, "__asm") && !strings.Contains(text, "__GNUC__") &&
 			(strings.Contains(text, "__forceinline") || strings.Contains(text, "__asm void") || strings.Contains(text, "__CC_ARM")) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasLegacyStdPeriphTree reports whether an imported project ships its own
-// legacy StdPeriph/CMSIS headers (stm32f10x.h + core_cm3.h), which conflict
-// with the ST HAL device header if both are included in the same translation
-// unit.
-func hasLegacyStdPeriphTree(p *Project) bool {
-	if p == nil || !p.PreserveSourceTree {
-		return false
-	}
-	legacyHeaders := map[string]bool{
-		"stm32f10x.h": true, "stm32f4xx.h": true, "stm32f0xx.h": true,
-		"stm32f2xx.h": true, "stm32f30x.h": true, "stm32f37x.h": true,
-		"stm32l1xx.h": true,
-	}
-	for _, d := range p.Settings.Defines {
-		up := strings.ToUpper(strings.TrimSpace(d))
-		if up == "USE_STDPERIPH_DRIVER" || up == "USE_STD_PERIPH_DRIVER" || strings.HasPrefix(up, "STM32F10X_") {
-			return true
-		}
-	}
-	for rel := range p.ImportedFiles {
-		low := strings.ToLower(filepath.ToSlash(rel))
-		if legacyHeaders[path.Base(low)] || strings.Contains(low, "_fwlib/") {
 			return true
 		}
 	}
@@ -1561,14 +1648,15 @@ func realCMakeLists(p *Project, l platformLayout, startup, linker string, coreSo
 func realSDKReadme(p *Project, l platformLayout, pack *SDKPack, deviceMacro string, target SDKTarget, gccStartup, linkerPath, scatterPath string) string {
 	var b strings.Builder
 	b.WriteString("# " + p.Name + "\n\n")
-	b.WriteString("由 TileMCU 导出的 **真实厂商 SDK 工程**（不是主机仿真/替代层）。\n\n")
+	b.WriteString("目标平台：**厂商 SDK 工程**。\n\n")
 	b.WriteString("- 芯片：" + p.Chip + "（CMSIS 宏 `" + deviceMacro + "`，内核 " + l.Core + "）\n")
 	b.WriteString("- SDK 插件：" + pack.Name + "（" + pack.ID + "）\n")
 	b.WriteString("- SDK 来源：" + pack.Source + "\n")
 	b.WriteString("- SDK 许可：" + pack.License + "\n")
 	b.WriteString("- 板级支持：" + "Core/Src/bsp_stm32.c，直接调用 ST 官方 HAL（HAL_GPIO/HAL_UART/HAL_I2C/HAL_SPI/HAL_ADC/HAL_TIM 等）\n")
-	b.WriteString("- 启动文件：" + gccStartup + "（GNU） / Core/Startup/arm/（Keil ARMCLANG）\n")
-	b.WriteString("- 链接脚本：" + linkerPath + "\n\n")
+	b.WriteString("- 启动文件：" + gccStartup + "（GNU） / Core/Startup/arm/（Keil ARMCLANG） / EWARM/startup_*.s（IAR）\n")
+	b.WriteString("- 链接脚本：" + linkerPath + "（GNU） / Core/Linker/*.sct（Keil） / EWARM/" + l.ProjectName + ".icf（IAR）\n")
+	b.WriteString("- 当前导出目标：" + ExportTargetLabel(effectiveExportTargetKey(p)) + "\n\n")
 	b.WriteString("## 目录\n\n")
 	b.WriteString("- `Core/Src/main.c`：初始化 HAL、SystemClock_Config()、BSP 与外设逻辑；主循环不会返回。\n")
 	b.WriteString("- `Core/Src/blocks.c`：积木生成的业务代码，调用 `bsp_hal.h` 接口。\n")
@@ -1578,171 +1666,23 @@ func realSDKReadme(p *Project, l platformLayout, pack *SDKPack, deviceMacro stri
 	b.WriteString("- `Drivers/CMSIS/`：ARM CMSIS Core 与 ST 设备头文件。\n")
 	b.WriteString("- `MDK-ARM/" + l.ProjectName + ".uvprojx`：Keil MDK ARMCLANG（AC6）工程，显式指定 scatter 文件并写入 IROM/IRAM 内存布局。\n")
 	b.WriteString("- `CMakeLists.txt` + `cmake/arm-none-eabi-gcc.cmake`：GNU Arm GCC CMake 工程。\n")
-	b.WriteString("- `Makefile`：GNU Arm GCC 命令行构建。\n\n")
+	b.WriteString("- `Makefile`：GNU Arm GCC 命令行构建（也可自行修改 Make，独立于任何 IDE）。\n")
+	b.WriteString("- `EWARM/" + l.ProjectName + ".eww` + `.ewp` + `EWARM/" + l.ProjectName + ".icf`：IAR Embedded Workbench 工程，含芯片选择、宏、IncludePath、启动文件和链接配置。\n")
+	b.WriteString("- `.project` + `.cproject` + `.settings/`：STM32CubeIDE（Eclipse 结构）托管构建工程，使用 ST 的 MCU ARM GCC 工具链。\n")
+	b.WriteString("- `.project` + `.cproject` + `.template` + `" + l.ProjectName + ".wvproj`：MounRiver Studio 2/3 面向 RISC-V 的 Eclipse CDT 工程（仅当导出目标为 MounRiver Studio 时生成）。\n")
+	b.WriteString("- 若导出目标为「仅源码」，只保留 `Core/`、`Drivers/`、`Core/Startup/gcc/` 与 `Core/Linker/*.ld`，不包含任何 IDE 或构建工程文件，可直接导入 VSCode + STM32VSCode 等环境。\n\n")
 	b.WriteString("## 编译\n\n")
 	b.WriteString("GNU Arm GCC：`make`（生成工程根目录下的 `" + l.ProjectName + ".elf` 与 `.bin`）。\n\n")
 	b.WriteString("CMake：`cmake -S . -B build -G \"Unix Makefiles\" && cmake --build build`。\n\n")
 	b.WriteString("Keil MDK：打开 `MDK-ARM/" + l.ProjectName + ".uvprojx`，编译器选 ARM Compiler 6（armclang），直接 Build。\n\n")
+	b.WriteString("IAR EWARM：打开 `EWARM/" + l.ProjectName + ".eww`，选择 Debug 或 Release 配置，直接 Make。\n\n")
+	b.WriteString("STM32CubeIDE：通过 File → Open Projects from File System 打开本工程目录（`.project` + `.cproject`），选择 Debug/Release 直接 Build。\n\n")
+	b.WriteString("MounRiver Studio（RISC-V）：在 MRS2 / MRS3 中直接打开 `" + l.ProjectName + ".wvproj`，选择 Release 直接 Build，生成 `obj/" + l.ProjectName + ".hex` 后用 WCH-Link 下载。\n\n")
 	b.WriteString("> 若在导出目录之外新增了 SDK 插件，可放在可执行文件同级的 `sdks/` 目录，或在环境变量 `TILEMCU_SDK_DIR` 指定目录；导出时 TileMCU 会自动拷贝真实 HAL/CMSIS 到工程内。\n")
 	return b.String()
 }
 
-const realGCCLegacyCompatHeader = `/* GCC compatibility shims for legacy Keil/ARMCC StdPeriph sources. */
-#ifndef TILEMCU_LEGACY_COMPAT_H
-#define TILEMCU_LEGACY_COMPAT_H
-#if !defined(__ASSEMBLER__) && !defined(__ASSEMBLY__)
-#if defined(__GNUC__) && !defined(__ARMCC_VERSION)
-/* Legacy Keil/ARMCC code defines uint32 as unsigned int; newlib's stdint uses
-   unsigned long for uint32_t, making otherwise identical prototypes and
-   pointers look incompatible to GCC. Match the ARMCC typedefs. */
-#undef __INT32_TYPE__
-#define __INT32_TYPE__ int
-#undef __UINT32_TYPE__
-#define __UINT32_TYPE__ unsigned int
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#ifndef __packed
-#define __packed __attribute__((packed))
-#endif
-#ifndef __align
-#define __align(x) __attribute__((aligned(x)))
-#endif
-#ifndef __weak
-#define __weak __attribute__((weak))
-#endif
-#ifdef NULL
-#undef NULL
-#endif
-#define NULL 0
-#endif
-#endif
-#endif
-`
-
-const realGCCARMCCLibCompat = `/* Runtime shims for vendor prebuilt ARMCC static libraries linked by GCC. */
-#include <stdarg.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <math.h>
-
-int __2sprintf(char *buf, const char *fmt, ...)
-{
-    va_list ap;
-    int r;
-    va_start(ap, fmt);
-    r = vsprintf(buf, fmt, ap);
-    va_end(ap);
-    return r;
-}
-
-int __2snprintf(char *buf, size_t n, const char *fmt, ...)
-{
-    va_list ap;
-    int r;
-    va_start(ap, fmt);
-    r = vsnprintf(buf, n, fmt, ap);
-    va_end(ap);
-    return r;
-}
-
-double __ARM_scalbn(double x, int n) { return scalbn(x, n); }
-float __ARM_scalbnf(float x, int n) { return scalbnf(x, n); }
-
-/* ARM microlib printf engine hooks. Vendor libraries call these for their
-   internal debug formatting; provide link-compatible entry points whose
-   variadic/no-op behavior keeps the rest of the library operational. */
-#define TILEMCU_MICROLIB_PRINTF_STUB(name) int name(void) { return 0; }
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_percent)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_d)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_f)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_flags)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_fp_dec)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_fp_hex)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_fp_infnan)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_int_dec)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_longlong_hex)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_pre_padding)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_post_padding)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_return_value)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_sizespec)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_widthprec)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_x)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_c)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_s)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_u)
-TILEMCU_MICROLIB_PRINTF_STUB(_printf_o)
-`
-
 const realGCCCompatBSPStub = `/* Minimal platform entry for projects that ship their own HAL compatibility shim. */
 #include "bsp_hal.h"
 void bsp_platform_init(void) { }
-`
-
-const realGCCCMSISIntrinsics = `/* GCC implementations for legacy CMSIS core_cm3.h extern intrinsics. */
-#if defined(__GNUC__) && (defined(__arm__) || defined(__thumb__))
-#include <stdint.h>
-
-uint32_t __get_PSP(void) { uint32_t r; __asm volatile ("mrs %0, psp" : "=r" (r)); return r; }
-void __set_PSP(uint32_t v) { __asm volatile ("msr psp, %0" : : "r" (v) : "memory"); }
-uint32_t __get_MSP(void) { uint32_t r; __asm volatile ("mrs %0, msp" : "=r" (r)); return r; }
-void __set_MSP(uint32_t v) { __asm volatile ("msr msp, %0" : : "r" (v) : "memory"); }
-uint32_t __get_BASEPRI(void) { uint32_t r; __asm volatile ("mrs %0, basepri" : "=r" (r)); return r; }
-void __set_BASEPRI(uint32_t v) { __asm volatile ("msr basepri, %0" : : "r" (v) : "memory"); }
-uint32_t __get_PRIMASK(void) { uint32_t r; __asm volatile ("mrs %0, primask" : "=r" (r)); return r; }
-void __set_PRIMASK(uint32_t v) { __asm volatile ("msr primask, %0" : : "r" (v) : "memory"); }
-uint32_t __get_FAULTMASK(void) { uint32_t r; __asm volatile ("mrs %0, faultmask" : "=r" (r)); return r; }
-void __set_FAULTMASK(uint32_t v) { __asm volatile ("msr faultmask, %0" : : "r" (v) : "memory"); }
-uint32_t __get_CONTROL(void) { uint32_t r; __asm volatile ("mrs %0, control" : "=r" (r)); return r; }
-void __set_CONTROL(uint32_t v) { __asm volatile ("msr control, %0" : : "r" (v) : "memory"); }
-uint32_t __REV(uint32_t v) { uint32_t r; __asm volatile ("rev %0, %1" : "=r" (r) : "r" (v)); return r; }
-uint32_t __REV16(uint16_t v) { uint32_t r; __asm volatile ("rev16 %0, %1" : "=r" (r) : "r" ((uint32_t)v)); return r; }
-int32_t __REVSH(int16_t v) { int32_t r; __asm volatile ("revsh %0, %1" : "=r" (r) : "r" (v)); return r; }
-uint32_t __RBIT(uint32_t v) { uint32_t r; __asm volatile ("rbit %0, %1" : "=r" (r) : "r" (v)); return r; }
-uint8_t __LDREXB(uint8_t *p) { uint32_t r; __asm volatile ("ldrexb %0, [%1]" : "=r" (r) : "r" (p) : "memory"); return (uint8_t)r; }
-uint16_t __LDREXH(uint16_t *p) { uint32_t r; __asm volatile ("ldrexh %0, [%1]" : "=r" (r) : "r" (p) : "memory"); return (uint16_t)r; }
-uint32_t __LDREXW(uint32_t *p) { uint32_t r; __asm volatile ("ldrex %0, [%1]" : "=r" (r) : "r" (p) : "memory"); return r; }
-uint32_t __STREXB(uint8_t v, uint8_t *p) { uint32_t r; __asm volatile ("strexb %0, %1, [%2]" : "=&r" (r) : "r" ((uint32_t)v), "r" (p) : "memory"); return r; }
-uint32_t __STREXH(uint16_t v, uint16_t *p) { uint32_t r; __asm volatile ("strexh %0, %1, [%2]" : "=&r" (r) : "r" ((uint32_t)v), "r" (p) : "memory"); return r; }
-uint32_t __STREXW(uint32_t v, uint32_t *p) { uint32_t r; __asm volatile ("strex %0, %1, [%2]" : "=&r" (r) : "r" (v), "r" (p) : "memory"); return r; }
-#endif
-`
-
-const realGCCSyscallsSource = `/* Minimal newlib syscall retarget for GNU Arm GCC (bare-metal STM32). */
-#include <sys/stat.h>
-#include <errno.h>
-#include <stddef.h>
-#include <stdio.h>
-
-/* ARMCC prebuilt libraries reference the ARM stdio stream object __stdout. */
-FILE __stdout;
-
-extern char end;
-extern char _estack;
-static char *g_heap_end;
-
-void *_sbrk(int incr)
-{
-    char *prev;
-    if (!g_heap_end) g_heap_end = &end;
-    if (g_heap_end + incr > &_estack - 0x400) {
-        errno = ENOMEM;
-        return (void *)-1;
-    }
-    prev = g_heap_end;
-    g_heap_end += incr;
-    return prev;
-}
-
-int _close(int fd) { (void)fd; return -1; }
-int _fstat(int fd, struct stat *st) { (void)fd; if (st) st->st_mode = S_IFCHR; return 0; }
-int _isatty(int fd) { (void)fd; return 1; }
-int _lseek(int fd, int ptr, int dir) { (void)fd; (void)ptr; (void)dir; return 0; }
-int _read(int fd, char *ptr, int len) { (void)fd; (void)ptr; (void)len; return 0; }
-int _write(int fd, char *ptr, int len) { (void)fd; (void)ptr; return len; }
-int _kill(int pid, int sig) { (void)pid; (void)sig; errno = EINVAL; return -1; }
-int _getpid(void) { return 1; }
-void _exit(int status) { (void)status; while (1) { } }
 `

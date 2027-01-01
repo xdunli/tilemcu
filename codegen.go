@@ -1,3 +1,5 @@
+//go:build !js || codegen_worker
+
 package main
 
 import (
@@ -6,128 +8,147 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
-
-// GeneratedFile is one output file of the C code generator.
-type GeneratedFile struct {
-	Path    string
-	Content string
-}
-
-// BlockSpan maps generated source lines back to the routine/block that produced
-// them. Compile diagnostics use these spans to point back at Tile blocks.
-type BlockSpan struct {
-	File      string
-	RoutineID string
-	BlockID   string
-	StartLine int
-	EndLine   int
-}
-
-// GeneratedProject is the complete set of files produced from a Project.
-type GeneratedProject struct {
-	Files        []GeneratedFile
-	Warnings     []string
-	Routines     int
-	Blocks       int
-	Variables    []string
-	UsedMods     []string
-	Spans        []BlockSpan
-	RealSDK      bool
-	SDKID        string
-	SDKName      string
-	DeviceMacro  string
-	FamilyDefine string
-	HALHeader    string
-}
-
-type funcDef struct {
-	ID        string
-	RoutineID string
-	BlockID   string
-	Signature string
-	Proto     string
-	Body      string
-	Source    string
-}
-
-type genCtx struct {
-	proj                 *Project
-	files                []GeneratedFile
-	warnings             []string
-	warnSet              map[string]bool
-	vars                 []string
-	varSet               map[string]bool
-	buffers              []string
-	bufferSet            map[string]bool
-	usedModules          map[string]bool
-	funcDefs             []funcDef
-	funcEmitted          map[string]bool
-	isrOrder             []string
-	isrBodies            map[string]string
-	isrSigs              map[string]string
-	reached              map[string]bool
-	routineNames         map[string]string
-	pendingRoutineProtos string
-	pendingFuncProtos    string
-	pendingISRProtos     string
-	pendingRoutineDefs   string
-	pendingFuncDefs      string
-	pendingISRDefs       string
-	// Project-config / native-code regions.
-	includeSet       map[string]bool
-	includeOrder     []string
-	macroMap         map[string]string
-	globalCode       []string
-	definedElsewhere map[string]bool
-	arrays           map[string][]string
-	arrayOrder       []string
-	usesOLED         bool
-}
 
 func GenerateProject(p *Project) *GeneratedProject {
 	proj := p.DeepCopy()
+	// Legacy full-peripheral projects add lorawan.* blocks with the newer Ra-08
+	// block default while initializing a different SPI LoRa module (e.g. Ra-01).
+	// Inherit that initialized module for lorawan.* blocks whose module param was
+	// never explicitly set by the user (empty string), matching the lora.* branch behaviour.
+	lorawanInitModule := ""
+	for _, r := range proj.Routines {
+		for _, b := range r.Blocks {
+			if blockBaseType(b.Type) == "module.init" {
+				if m := ModuleByName(b.Params["module"]); m != nil && m.Category == "lora" {
+					lorawanInitModule = m.Name
+					break
+				}
+			}
+		}
+		if lorawanInitModule != "" {
+			break
+		}
+	}
+	if lorawanInitModule != "" {
+		for _, r := range proj.Routines {
+			for _, b := range r.Blocks {
+				if strings.HasPrefix(blockBaseType(b.Type), "lorawan" + ".") {
+					if strings.TrimSpace(b.Params["module"]) == "" {
+						b.Params["module"] = lorawanInitModule
+					}
+				}
+			}
+		}
+	}
 	proj.NormalizeForChip()
 	proj.EnsureSettings()
 	g := &genCtx{
-		proj:             proj,
-		warnSet:          map[string]bool{},
-		varSet:           map[string]bool{},
-		arrays:           map[string][]string{},
-		bufferSet:        map[string]bool{},
-		usedModules:      map[string]bool{},
-		funcEmitted:      map[string]bool{},
-		isrBodies:        map[string]string{},
-		isrSigs:          map[string]string{},
-		reached:          map[string]bool{},
-		routineNames:     map[string]string{},
-		includeSet:       map[string]bool{},
-		macroMap:         map[string]string{},
-		definedElsewhere: map[string]bool{},
+		proj:                     proj,
+		warnSet:                  map[string]bool{},
+		varSet:                   map[string]bool{},
+		arrays:                   map[string][]string{},
+		bufferSet:                map[string]bool{},
+		bufferSizes:              map[string]int{},
+		usedModules:              map[string]bool{},
+		funcEmitted:              map[string]bool{},
+		isrBodies:                map[string]string{},
+		isrSigs:                  map[string]string{},
+		reached:                  map[string]bool{},
+		routineNames:             map[string]string{},
+		includeSet:               map[string]bool{},
+		macroMap:                 map[string]string{},
+		definedElsewhere:         map[string]bool{},
+		blockInstances:           map[string]string{},
+		modelDefaultInstance:     map[string]string{},
+		componentSlots:           map[string]int{},
+		componentDefaultInstance: map[string]string{},
+		componentModelDefault:    map[string]string{},
+		componentInitCount:       map[string]int{},
+		moduleInitCount:          map[string]int{},
+		varTypes:                 map[string]string{},
+		varInits:                 map[string]string{},
 	}
 	st := BuildSymbolTable(proj)
 	for name := range st.DefinedInBusiness {
 		g.definedElsewhere[name] = true
 	}
+	g.prepareLoRaInstances()
 	g.collect()
+	for _, r := range proj.Routines {
+		for _, b := range r.Blocks {
+			if b.Disabled {
+				continue
+			}
+			if msg := oled8x8ChineseWarning(b); msg != "" {
+				g.warn(fmt.Sprintf("OLED 字库提示（%s）：%s", BlockLabel(b, proj), msg))
+			}
+		}
+	}
+	g.collectOLEDImages(proj)
 	mainSrc := g.generate()
 	cleanMain, mainSpans := stripTileMarkers(mainSrc, "Core/Src/main.c")
 	cleanBlocks, blockSpans := stripTileMarkers(g.blocksSource(), "Core/Src/blocks.c")
 	files := g.files
 	files = append(files,
-		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: tileHalHeader},
+		GeneratedFile{Path: "Core/Inc/tile_hal.h", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileHalHeader")},
 		GeneratedFile{Path: "Core/Inc/tile_model_ids.h", Content: g.modelIDsHeader()},
 		GeneratedFile{Path: "Core/Inc/board_pins.h", Content: g.boardPinsHeader()},
 		GeneratedFile{Path: "Core/Inc/tile_app_config.h", Content: g.appConfigHeader()},
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
 		GeneratedFile{Path: "Core/Src/main.c", Content: cleanMain},
 		GeneratedFile{Path: "Core/Src/blocks.c", Content: cleanBlocks},
-		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: tilePlatformSource},
+		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource")},
 		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
 	)
+	if g.usesKey {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_key.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileKeyRuntimeSource")})
+	}
+	if g.usesBLDC {
+		files = append(files,
+			GeneratedFile{Path: "Core/Inc/tile_bldc.h", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "bldcHeaderSource")},
+			GeneratedFile{Path: "Core/Src/tile_bldc.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "bldcRuntimeSource")},
+		)
+	}
+	if g.usesLocker {
+		files = append(files,
+			GeneratedFile{Path: "Core/Inc/tile_locker.h", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileLockerHeader")},
+			GeneratedFile{Path: "Core/Src/tile_locker.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileLockerSource")},
+		)
+	}
+	if g.usesVision {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_vision.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileVisionRuntimeSource")})
+	}
+	if g.usesTDS {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_tds.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileTDSRuntimeSource")})
+	}
+	if g.usesTJC {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_tjc.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileTJCRuntimeSource")})
+	}
+	if g.usesRF24Link {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_rf24.c", Content: lazyChunkString(lazyAssetKindCodegenTemplates, "tileRF24LinkRuntimeSource")})
+	}
+	if g.usesESP8266Net {
+		files = append(files,
+			GeneratedFile{Path: "Core/Inc/tile_esp8266_port.h", Content: esp8266PortHeaderSource},
+		)
+		if !projectIsESP8266Chip(proj) {
+			// Only the Arduino ESP8266 export provides the real WiFi
+			// implementation; all other targets keep portable stubs.
+			files = append(files, GeneratedFile{Path: "Core/Src/tile_esp8266_port.c", Content: esp8266PortStubSource})
+		}
+	}
 	if g.usesOLED {
 		files = append(files, oledGeneratedFiles(proj)...)
+	}
+	if len(g.oledImages) > 0 {
+		files = append(files, g.oledImageGeneratedFiles()...)
+	}
+	if g.usesLoRaMulti {
+		files = append(files, GeneratedFile{Path: "Core/Inc/tilemcu_lora_multi.h", Content: loraMultiDriverHeaderSource()})
 	}
 	// Driver headers for every module used by any block.
 	for _, m := range ListModules() {
@@ -139,6 +160,9 @@ func GenerateProject(p *Project) *GeneratedProject {
 	// Platform adapters render the unified project model into build-system
 	// specific files (Keil MDK-ARM / CMake / bare-metal Makefile).
 	files = append(files, RenderPlatformFiles(proj, g, files)...)
+	if chip := ChipByName(proj.Chip); chip != nil && (chipIs8051(chip.Core) || strings.Contains(strings.ToUpper(chip.Name), "STC") || strings.Contains(strings.ToUpper(chip.Name), "8051")) {
+		files = adaptGeneratedForC51(proj, files)
+	}
 	GP := &GeneratedProject{
 		Files:     files,
 		Warnings:  g.warnings,
@@ -161,6 +185,19 @@ func (g *genCtx) warn(msg string) {
 	}
 	g.warnSet[msg] = true
 	g.warnings = append(g.warnings, msg)
+}
+
+// lorawanNeedsSinglePrefix guards SPI LoRa modules that only ship their
+// LoRaWAN API in the per-model driver header (drivers/<slug>_driver.h) and not
+// in the shared tilemcu_lora_multi.h runtime. When such a model is used more
+// than once, the LoRaWAN blocks still emit <prefix>_LoRaWAN* calls so the
+// generated C stays compilable and backwards compatible; multi-instance
+// tilemcu_lora_* dispatch remains active for modules that support it.
+func lorawanNeedsSinglePrefix(m *ModuleSpec) bool {
+	if m == nil || !isSPILoRaModule(m) {
+		return false
+	}
+	return m.Profile == "sx127x" || m.Profile == "sx126x"
 }
 
 // stripTileMarkers removes hidden line markers emitted by emitChain and records
@@ -198,11 +235,61 @@ func stripTileMarkers(src, file string) (string, []BlockSpan) {
 
 func (g *genCtx) addVar(raw string) string {
 	name := cVarName(raw)
-	if name != "" && !g.varSet[name] {
-		g.varSet[name] = true
-		g.vars = append(g.vars, name)
+	if name != "" {
+		if !g.varSet[name] {
+			g.varSet[name] = true
+			g.vars = append(g.vars, name)
+		}
+		if g.varTypes == nil {
+			g.varTypes = map[string]string{}
+		}
+		if g.varTypes[name] == "" {
+			g.varTypes[name] = "int"
+		}
 	}
 	return name
+}
+
+// addVarTyped declares a variable with an explicit C type and initializer.
+// Called for project-level user variables and var.define blocks; plain addVar
+// keeps the earlier declared type instead of overriding it.
+func (g *genCtx) addVarTyped(raw, typ, init string) string {
+	name := g.addVar(raw)
+	if name == "" {
+		return ""
+	}
+	typ = normalizeVarType(typ)
+	init = normalizeVarInit(typ, init)
+	if g.varTypes == nil {
+		g.varTypes = map[string]string{}
+	}
+	if g.varInits == nil {
+		g.varInits = map[string]string{}
+	}
+	g.varTypes[name] = typ
+	g.varInits[name] = init
+	return name
+}
+
+func (g *genCtx) varCType(name string) string {
+	if g.varTypes != nil {
+		if t := g.varTypes[name]; t != "" {
+			return t
+		}
+	}
+	return "int"
+}
+
+func (g *genCtx) varCInit(name string) string {
+	if g.varInits != nil {
+		if v, ok := g.varInits[name]; ok && strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	if g.varCType(name) == "bool" {
+		return "false"
+	}
+	return "0"
 }
 
 // addBuffer declares a named char buffer (e.g. AT response capture).
@@ -213,6 +300,30 @@ func (g *genCtx) addBuffer(raw string) string {
 		g.buffers = append(g.buffers, name)
 	}
 	return name
+}
+
+// addBufferSized declares a named char buffer with a custom capacity. Existing
+// callers keep the default 256-byte buffer; HTTP responses request more room.
+func (g *genCtx) addBufferSized(raw string, size int) string {
+	name := g.addBuffer(raw)
+	if name != "" && size > 0 {
+		if g.bufferSizes == nil {
+			g.bufferSizes = map[string]int{}
+		}
+		if size > g.bufferSizes[name] {
+			g.bufferSizes[name] = size
+		}
+	}
+	return name
+}
+
+func (g *genCtx) bufferSize(name string) int {
+	if g.bufferSizes != nil {
+		if n := g.bufferSizes[name]; n > 0 {
+			return n
+		}
+	}
+	return 256
 }
 
 var cKeywords = map[string]bool{
@@ -257,10 +368,20 @@ func (g *genCtx) collect() {
 	for _, m := range reCInclude.FindAllStringSubmatch(g.proj.BusinessCode, -1) {
 		g.addIncludeRaw(m[1])
 	}
+	// Project-level user variables are declared before any block variables so
+	// every block that references them by name shares the same typed storage.
+	for _, v := range g.proj.Variables {
+		g.addVarTyped(v.Name, v.Type, v.Init)
+	}
 	for _, r := range g.proj.Routines {
 		for _, rawBlock := range r.Blocks {
 			b := expandModelBlock(rawBlock)
-			switch b.Type {
+			switch blockBaseType(b.Type) {
+			case "var.define":
+				name := g.addVarTyped(b.Params["name"], b.Params["type"], b.Params["init"])
+				if name != "" {
+					g.userVarOrder = append(g.userVarOrder, name)
+				}
 			case "var.array":
 				name := cVarName(b.Params["name"])
 				if vals, ok := parseCArrayValues(b.Params["values"]); ok {
@@ -273,22 +394,47 @@ func (g *genCtx) collect() {
 				if strings.TrimSpace(b.Params["variable"]) != "" {
 					g.addVar(b.Params["variable"])
 				}
+			case "time.millis":
+				g.addVar(b.Params["variable"])
 			case "string.op":
 				if strings.HasPrefix(b.Params["op"], "strlen") {
 					g.addVar(b.Params["variable"])
 				}
+			case "vision.range_parse":
+				g.addVar(b.Params["distance_var"])
+				g.addVar(b.Params["width_var"])
+				g.addVar(b.Params["height_var"])
+				g.addVar(b.Params["valid_var"])
+			case "tds.dual_poll":
+				g.addVar(b.Params["tds1_var"])
+				g.addVar(b.Params["tds2_var"])
+				g.addVar(b.Params["temp1_var"])
+				g.addVar(b.Params["temp2_var"])
+				g.addVar(b.Params["valid_var"])
 			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
 				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
-				"at.mqtt_publish", "component.read":
+				"at.mqtt_publish", "component.read", "scope.metric", "power.metric", "key.read", "key.combo", "keypad.read":
 				g.addVar(b.Params["variable"])
+				if b.Type == "module.recv" && strings.TrimSpace(b.Params["data_var"]) != "" {
+					g.addBuffer(b.Params["data_var"])
+				}
 			case "lora.read_signal":
 				g.addVar(b.Params["rssi_var"])
 				g.addVar(b.Params["snr_var"])
+			case "lora.cad":
+				g.addVar(b.Params["result_var"])
 			case "at.command":
 				g.addVar(b.Params["variable"])
 				if strings.TrimSpace(b.Params["response"]) != "" {
 					g.addBuffer(b.Params["response"])
 				}
+			case "esp8266.wifi_connect", "esp8266.tcp_connect", "esp8266.tcp_send", "esp8266.udp_send", "esp8266.mqtt_publish":
+				g.addVar(b.Params["variable"])
+				g.usesESP8266Net = true
+			case "esp8266.http_request":
+				g.addVar(b.Params["variable"])
+				g.addBufferSized(firstNonEmpty(b.Params["save_to"], "http_resp"), 1024)
+				g.usesESP8266Net = true
 			case "cfg.include":
 				if h := strings.TrimSpace(b.Params["header"]); h != "" {
 					g.addIncludeRaw(h)
@@ -306,17 +452,57 @@ func (g *genCtx) collect() {
 					g.globalCode = append(g.globalCode, code)
 				}
 			}
-			if b.Type == "oled.init" || b.Type == "oled.clear" || b.Type == "oled.show" {
+			switch blockBaseType(b.Type) {
+			case "fuzzy_pid.step":
+				g.usesControlRuntime = true
+				g.addVar(fuzzyPIDOutputVar(b))
+			case "bldc.init", "bldc.hall_read", "bldc.encoder_init", "bldc.encoder_read",
+				"bldc.sixstep_hall", "bldc.sixstep_sensorless", "bldc.sixstep_openloop",
+				"bldc.sine_run", "bldc.esc_throttle", "bldc.align", "bldc.stop",
+				"bldc.foc_config", "bldc.foc_calibrate", "bldc.foc_pid", "bldc.foc_align",
+				"bldc.foc_sensorless_tune", "bldc.hfi_step", "bldc.foc_run":
+				g.usesBLDC = true
+				g.collectBLDCBlock(b)
+			case "relay.hysteresis", "stepper.move":
+				g.usesControlRuntime = true
+			case "key.init", "key.scan", "key.read", "key.combo", "keypad.init", "keypad.scan", "keypad.read":
+				g.usesKey = true
+			case "locker.step":
+				g.usesLocker = true
+				g.addVar(b.Params["state_var"])
+			case "vision.range_parse":
+				g.usesVision = true
+			case "tds.dual_poll":
+				g.usesTDS = true
+			case "tjc.text", "tjc.num", "tjc.pic", "tjc.command":
+				g.usesTJC = true
+			case "rf24.link_init", "rf24.link_send", "rf24.link_poll", "rf24.link_read":
+				g.usesRF24Link = true
+			}
+			g.collectWirelessMeshBlock(b)
+			if b.Type == "oled.init" || b.Type == "oled.clear" || b.Type == "oled.invert" || b.Type == "oled.power" || b.Type == "oled.contrast" || b.Type == "oled.show" || b.Type == "oled.image" ||
+				b.Type == "oled.font_ascii" || b.Type == "oled.font_chars" || b.Type == "oled.font_pixel" || b.Type == "scope.plot_oled" {
 				g.usesOLED = true
 			}
 			if strings.HasPrefix(b.Type, "component.") && ComponentIDFromChoice(b.Params["component"]) == "oled" {
 				g.usesOLED = true
 			}
-			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || b.Type == "uwb.range" {
+			if strings.HasPrefix(b.Type, "module.") || strings.HasPrefix(b.Type, "lora.") || strings.HasPrefix(b.Type, "lorawan.") || strings.HasPrefix(b.Type, "gateway.") || b.Type == "uwb.range" {
 				if m := ModuleByName(b.Params["module"]); m != nil {
 					g.usedModules[m.Name] = true
 				} else {
 					g.warn("无线模块参数无效：" + b.Params["module"])
+				}
+			}
+			// Native C blocks can call generated driver helpers directly. Detect
+			// the TileMCU_<slug>_ prefix so the matching driver header is emitted
+			// even without a dedicated wireless block in the routine.
+			if b.Type == "code.custom" || b.Type == "code.raw" || b.Type == "code.global" || b.Type == "code.function" {
+				native := b.Params["code"] + "\n" + b.Params["signature"] + "\n" + b.Params["source"]
+				for _, m := range ListModules() {
+					if strings.Contains(native, ModulePrefix(m)+"_") {
+						g.usedModules[m.Name] = true
+					}
 				}
 			}
 		}
@@ -325,7 +511,7 @@ func (g *genCtx) collect() {
 
 func (g *genCtx) modelIDsHeader() string {
 	var b strings.Builder
-	b.WriteString("/* 自动生成的器件族驱动 ID（与 tile_component_init_model 对应） */\n")
+	b.WriteString("/* 器件族驱动 ID */\n")
 	b.WriteString("#ifndef TILE_MODEL_IDS_H\n#define TILE_MODEL_IDS_H\n\n")
 	for i, c := range ListComponents() {
 		fmt.Fprintf(&b, "#define TILE_COMP_ID_%s %d\n", strings.ToUpper(c.ID), i+1)
@@ -351,7 +537,7 @@ func (g *genCtx) addIncludeRaw(raw string) {
 
 func (g *genCtx) appConfigHeader() string {
 	var b strings.Builder
-	b.WriteString("/* 自动生成的工程配置头：全局头文件引用与宏定义 - TileMCU */\n")
+	b.WriteString("/* 工程配置头 */\n")
 	b.WriteString("#ifndef TILE_APP_CONFIG_H\n#define TILE_APP_CONFIG_H\n\n")
 	for _, inc := range g.includeOrder {
 		b.WriteString("#include " + inc + "\n")
@@ -371,6 +557,15 @@ func (g *genCtx) appConfigHeader() string {
 			}
 		}
 	}
+	if g.usesWiFiMesh {
+		b.WriteString("\n/* 启用 ESP-WIFI-MESH 运行时 */\n#define TILE_USES_WIFI_MESH 1\n")
+	}
+	if g.usesBLEMesh {
+		b.WriteString("\n/* 启用 ESP-BLE-MESH 运行时 */\n#define TILE_USES_BLE_MESH 1\n")
+	}
+	if g.usesESP8266Net {
+		b.WriteString("\n/* 启用 ESP8266 原生网络运行时（Arduino WiFi / esp8266.* 块，非 AT 层） */\n#define TILE_USES_ESP8266_NET 1\n")
+	}
 	b.WriteString("\n#endif /* TILE_APP_CONFIG_H */\n")
 	return b.String()
 }
@@ -382,7 +577,7 @@ func (g *genCtx) boardPinsHeader() string {
 	}
 	led := chip.DefaultPinFor("led")
 	var b strings.Builder
-	b.WriteString("/* 板级引脚定义 - 由 TileMCU 根据芯片自动生成 */\n")
+	b.WriteString("/* 板级引脚定义 */\n")
 	b.WriteString("#ifndef TILE_BOARD_PINS_H\n#define TILE_BOARD_PINS_H\n\n")
 	b.WriteString(fmt.Sprintf("#define TILE_CHIP_NAME %s\n", strconv.Quote(chip.Name)))
 	b.WriteString(fmt.Sprintf("#define TILE_CHIP_PACKAGE %s\n", strconv.Quote(chip.Package)))
@@ -569,6 +764,106 @@ func trimStatementCode(code string) string {
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
+// fixExcessArrayInitializers corrects a C array dimension that is smaller than
+// its initializer list in user/global C code blocks. Some built-in templates
+// embed global C code with a hard-coded row count that does not match the
+// glyph table, which triggers GCC's "excess elements in array initializer"
+// warning. Only the declared dimension is widened; the original block content
+// is left untouched.
+// stripCCommentsAndStrings removes string/char literals and C comments so that
+// brace counting sees only real initializer syntax.
+func stripCCommentsAndStrings(s string) string {
+	var b strings.Builder
+	inLine, inBlock, inStr, inChar := false, false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		next := byte(0)
+		if i+1 < len(s) {
+			next = s[i+1]
+		}
+		switch {
+		case inLine:
+			if c == '\n' {
+				inLine = false
+				b.WriteByte(c)
+			}
+		case inBlock:
+			if c == '*' && next == '/' {
+				inBlock = false
+				b.WriteByte(' ')
+				i++
+			}
+		case inStr:
+			if c == '\\' && next != 0 {
+				i++
+			} else if c == '"' {
+				inStr = false
+			}
+		case inChar:
+			if c == '\\' && next != 0 {
+				i++
+			} else if c == '\'' {
+				inChar = false
+			}
+		case c == '/' && next == '/':
+			inLine = true
+			b.WriteByte(' ')
+			i++
+		case c == '/' && next == '*':
+			inBlock = true
+			b.WriteByte(' ')
+			i++
+		case c == '"':
+			inStr = true
+			b.WriteByte(' ')
+		case c == '\'':
+			inChar = true
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func fixExcessArrayInitializers(code string) string {
+	lines := strings.Split(code, "\n")
+	decl := regexp.MustCompile(`^([^;{}]*?)\[(\d+)\]((?:\[\d+\])*)\s*=\s*\{\s*$`)
+	for i, line := range lines {
+		m := decl.FindStringSubmatch(strings.TrimRight(line, "\r"))
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[2])
+		if err != nil || n <= 0 {
+			continue
+		}
+		depth := 1
+		count := 0
+		for j := i + 1; j < len(lines); j++ {
+			t := stripCCommentsAndStrings(lines[j])
+			for k := 0; k < len(t) && depth > 0; k++ {
+				switch t[k] {
+				case '{':
+					if depth == 1 {
+						count++
+					}
+					depth++
+				case '}':
+					depth--
+				}
+			}
+			if depth <= 0 {
+				break
+			}
+		}
+		if count > n {
+			lines[i] = m[1] + "[" + strconv.Itoa(count) + "]" + m[3] + " = {"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func cExpr(v string) string {
 	v = strings.TrimSpace(strings.ReplaceAll(v, "\r", ""))
 	for strings.HasSuffix(v, ";") {
@@ -586,6 +881,207 @@ func cStringLit(s string) string {
 	return strconv.Quote(s)
 }
 
+// uartStringLit returns a C string literal for UART transmission. Most Windows
+// serial assistants (SSCOM/XCOM/串口助手) decode received bytes as GBK, so Chinese
+// text sent as raw UTF-8 bytes turns into mojibake. Encode UART text as GBK by
+// default and emit non-ASCII bytes as 3-digit octal escapes so the C compiler
+// emits the exact GBK bytes while the generated source stays valid UTF-8.
+func uartStringLit(s, encoding string) string {
+	enc := strings.ToUpper(strings.TrimSpace(encoding))
+	if strings.Contains(enc, "UTF-8") || strings.Contains(enc, "UTF8") {
+		return cStringLit(s)
+	}
+	raw, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(s))
+	if err != nil {
+		raw = encodeGBKBestEffort(s)
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, c := range raw {
+		switch c {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if c >= 0x20 && c < 0x7f {
+				b.WriteByte(c)
+			} else {
+				// 三位八进制转义不会像 \x 那样吞掉后续十六进制字符。
+				fmt.Fprintf(&b, `\%03o`, c)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// decodeUARTEscapes interprets user-typed escape sequences such as \r, \n and
+// \t as real control characters. Without this, a user typing \r\n into the
+// send-content field would reach uartStringLit as a literal backslash and be
+// emitted as "\\r\\n" (printing backslashes instead of a newline).
+func decodeUARTEscapes(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			b.WriteByte(c)
+			continue
+		}
+		switch s[i+1] {
+		case 'r':
+			b.WriteByte('\r')
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case '\\':
+			b.WriteByte('\\')
+		case '"':
+			b.WriteByte('"')
+		case '\'':
+			b.WriteByte('\'')
+		default:
+			b.WriteByte(c)
+			continue
+		}
+		i++
+	}
+	return b.String()
+}
+
+// uartSendPayload builds the final text for a uart.send block: decoded text
+// plus the endings selected by the \r / \n checkboxes and the optional custom
+// tail. A trailing newline already embedded in the text is merged with the
+// checkbox choice so migrating legacy blocks or typing \r\n manually never
+// sends a doubled line break.
+func uartSendPayload(b *Block) string {
+	if b == nil {
+		return ""
+	}
+	data := decodeUARTEscapes(b.Params["data"])
+	tail := decodeUARTEscapes(b.Params["tail"])
+	_, hasCR := b.Params["cr"]
+	_, hasLF := b.Params["lf"]
+	if !hasCR && !hasLF {
+		return data + tail
+	}
+	cr := parseBoolParam(b.Params["cr"])
+	lf := parseBoolParam(b.Params["lf"])
+	data, dataCR, dataLF := splitTrailingLineEnding(data)
+	if cr || lf {
+		if cr {
+			data += "\r"
+		}
+		if lf {
+			data += "\n"
+		}
+	} else if dataCR || dataLF {
+		if dataCR {
+			data += "\r"
+		}
+		if dataLF {
+			data += "\n"
+		}
+	}
+	return data + tail
+}
+
+// uartFormatSpecPositions returns byte offsets of printf-style conversion
+// specifiers in s (%% is treated as a literal percent and skipped).
+func uartFormatSpecPositions(s string) []int {
+	var pos []int
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '%' {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(s) && strings.ContainsRune("-+#0", rune(s[j])) {
+			j++
+		}
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j < len(s) && s[j] == '.' {
+			j++
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+		}
+		for j < len(s) && strings.ContainsRune("hlLzjt", rune(s[j])) {
+			j++
+		}
+		if j < len(s) && strings.ContainsRune("diuoxXfFeEgGaAcspn", rune(s[j])) {
+			pos = append(pos, i)
+			i = j
+		}
+	}
+	return pos
+}
+
+func splitUARTFormatArgs(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// inferUARTFormatArgs finds the variable mentioned just before each format
+// specifier, e.g. "rx_len = %d" -> ["rx_len"]. This lets AI-authored blocks
+// that embed "%d" in the text still print the actual value.
+func (g *genCtx) inferUARTFormatArgs(data string, specs []int) []string {
+	re := regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	matches := re.FindAllStringIndex(data, -1)
+	used := map[string]bool{}
+	args := make([]string, 0, len(specs))
+	for _, sp := range specs {
+		pick := ""
+		for i := len(matches) - 1; i >= 0; i-- {
+			m := matches[i]
+			if m[1] > sp {
+				continue
+			}
+			name := data[m[0]:m[1]]
+			if name == "" || used[name] {
+				continue
+			}
+			if g.varSet[name] || g.arrays[name] != nil || g.bufferSet[name] || g.definedElsewhere[name] {
+				pick = name
+				break
+			}
+		}
+		if pick == "" {
+			return nil
+		}
+		used[pick] = true
+		args = append(args, pick)
+	}
+	return args
+}
+
 func cIntValue(s string, def int) int {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -595,6 +1091,23 @@ func cIntValue(s string, def int) int {
 		return n
 	}
 	return def
+}
+
+// cNodeExpr accepts either a numeric literal or a project variable/expression
+// (for example "node_id") so a copied A/B slave project only changes one
+// variable instead of editing every nRF24 block.
+func cNodeExpr(s string, def int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return strconv.Itoa(def)
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		if n < 0 {
+			n = 0
+		}
+		return strconv.Itoa(n)
+	}
+	return "(int)(" + cExpr(s) + ")"
 }
 
 func cHexValue(s string, def int) int {
@@ -660,6 +1173,65 @@ func componentDriverID(id string) int {
 	return 0
 }
 
+// componentPinSpec combines the component's configured pins into a single
+// comma-separated string understood by the runtime initializer:
+//
+//	I2C:  "SCL,SDA"
+//	UART: "TX,RX"
+//	multi-pin actuator: "PIN,PIN2,PIN3"
+//
+// Single-pin components keep the plain pin string so existing generated output
+// and tests stay unchanged.
+func componentPinSpec(b *Block, c *ComponentSpec) string {
+	if b == nil || c == nil {
+		return ""
+	}
+	p := func(k string) string {
+		v := strings.TrimSpace(b.Params[k])
+		if v == "-" {
+			return ""
+		}
+		return v
+	}
+	switch componentPrimaryInterface(*c) {
+	case "I2C":
+		scl, sda := p("scl"), p("sda")
+		if scl == "" {
+			scl = firstNonEmpty(c.DefaultPin, "PB6")
+		}
+		if sda == "" {
+			sda = firstNonEmpty(c.DefaultPin2, "PB7")
+		}
+		return scl + "," + sda
+	case "UART":
+		bus := p("bus")
+		if bus == "" {
+			bus = c.DefaultBus
+		}
+		tx, rx := p("tx"), p("rx")
+		dtx, drx := uartPinsForBus(bus)
+		if tx == "" {
+			tx = dtx
+		}
+		if rx == "" {
+			rx = drx
+		}
+		return tx + "," + rx
+	}
+	pin := p("pin")
+	if pin == "" {
+		pin = c.DefaultPin
+	}
+	parts := []string{pin}
+	if p2 := firstNonEmpty(p("pin2"), c.DefaultPin2); p2 != "" {
+		parts = append(parts, p2)
+	}
+	if p3 := firstNonEmpty(p("pin3"), c.DefaultPin3); p3 != "" {
+		parts = append(parts, p3)
+	}
+	return strings.Join(parts, ",")
+}
+
 func mapModeParam(v string) string {
 	switch v {
 	case "推挽输出":
@@ -722,9 +1294,80 @@ func (g *genCtx) nextBlock(r *Routine, from, port string) string {
 	return edges[0].To
 }
 
+func emitOLEDPins(out *strings.Builder, pad string, b *Block) {
+	if out == nil || b == nil {
+		return
+	}
+	scl := strings.TrimSpace(b.Params["scl"])
+	sda := strings.TrimSpace(b.Params["sda"])
+	sck := strings.TrimSpace(b.Params["sck"])
+	mosi := strings.TrimSpace(b.Params["mosi"])
+	miso := strings.TrimSpace(b.Params["miso"])
+	cs := strings.TrimSpace(b.Params["cs"])
+	if scl == "" && sda == "" && sck == "" && mosi == "" && miso == "" && cs == "" {
+		return
+	}
+	out.WriteString(fmt.Sprintf("%soled_set_pins(%s, %s, %s, %s, %s, %s);\n", pad,
+		cStringLit(scl), cStringLit(sda), cStringLit(sck), cStringLit(mosi), cStringLit(miso), cStringLit(cs)))
+}
+
+func i2cModeValue(s string) int {
+	switch strings.TrimSpace(s) {
+	case "硬件 I2C", "硬件I2C", "硬件", "hardware", "hw", "1":
+		return 1
+	case "软件 I2C", "软件I2C", "软件", "software", "sw", "2":
+		return 2
+	default:
+		return 0
+	}
+}
+
+func emitOLEDInitBlock(out *strings.Builder, pad string, g *genCtx, b *Block) {
+	if out == nil || g == nil {
+		return
+	}
+	ib := oledEffectiveInitBlock(b)
+	if ib == nil {
+		return
+	}
+	out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+	iface := strings.TrimSpace(ib.Params["interface"])
+	if iface == "" {
+		iface = "I2C"
+	}
+	bus := strings.TrimSpace(ib.Params["bus"])
+	if bus == "" {
+		if strings.EqualFold(iface, "SPI") {
+			bus = "SPI1"
+		} else {
+			bus = "I2C1"
+		}
+	}
+	addr := strings.TrimSpace(ib.Params["address"])
+	if addr == "" || addr == "-" {
+		addr = "0x3C"
+	}
+	width := cIntValue(ib.Params["width"], 128)
+	height := cIntValue(ib.Params["height"], 64)
+	driver := firstNonEmpty(ib.Params["driver"], oledDriverForModel(ib.Params["model"]))
+	emitOLEDPins(out, pad, ib)
+	if !strings.EqualFold(iface, "SPI") {
+		if mode := i2cModeValue(ib.Params["mode"]); mode > 0 {
+			out.WriteString(fmt.Sprintf("%soled_set_i2c_mode(%d);\n", pad, mode))
+		}
+		if speed := cIntValue(ib.Params["speed"], 0); speed > 0 && speed <= 4000000 {
+			out.WriteString(fmt.Sprintf("%soled_set_i2c_speed(%d);\n", pad, speed))
+		}
+	}
+	out.WriteString(fmt.Sprintf("%soled_init(%s, %s, %s, %d, %d, %s);\n", pad,
+		cStringLit(iface), cStringLit(bus), cStringLit(addr), width, height, cStringLit(driver)))
+}
+
 func (g *genCtx) emitOLEDShow(b *Block, pad string) string {
-	text := strings.TrimSpace(b.Params["text"])
+	rawText := b.Params["text"]
+	text := strings.TrimSpace(rawText)
 	mode := strings.TrimSpace(b.Params["mode"])
+	multiline := oledShowIsMultiline(b)
 	line := cIntValue(b.Params["line"], 1)
 	if line < 1 {
 		line = 1
@@ -733,23 +1376,60 @@ func (g *genCtx) emitOLEDShow(b *Block, pad string) string {
 	if col < 0 {
 		col = 0
 	}
+	center := strings.TrimSpace(b.Params["align"]) == "居中"
 	fontH := oledFontHeight(b.Params["font"])
-	colPad := ""
-	if col > 0 {
-		colPad = fmt.Sprintf("/* col=%d */ ", col)
+	textCall := func(indent, arg string) string {
+		if center {
+			return fmt.Sprintf("%soled_show_text_center(%d, %s, %d);\n", indent, line, arg, fontH)
+		}
+		if col > 0 {
+			return fmt.Sprintf("%soled_show_text_col(%d, %d, %s, %d);\n", indent, line, col, arg, fontH)
+		}
+		return fmt.Sprintf("%soled_show_text(%d, %s, %d);\n", indent, line, arg, fontH)
+	}
+	if argsStr := strings.TrimSpace(b.Params["args"]); argsStr != "" {
+		specs := uartFormatSpecPositions(text)
+		if len(specs) > 0 {
+			args := splitUARTFormatArgs(argsStr)
+			if len(args) == 0 {
+				args = g.inferUARTFormatArgs(text, specs)
+			}
+			if len(args) == len(specs) {
+				g.usesSnprintf = true
+				var sb strings.Builder
+				sb.WriteString(pad + "{\n")
+				sb.WriteString(pad + "    static char fmt_buf[128];\n")
+				sb.WriteString(fmt.Sprintf("%s    snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, cStringLit(text), strings.Join(args, ", ")))
+				sb.WriteString(textCall(pad+"    ", "fmt_buf"))
+				sb.WriteString(pad + "}\n")
+				return sb.String()
+			}
+			g.warn("OLED 格式化文本的占位符与参数数量不匹配，已按普通文本显示：" + truncateText(text, 40))
+		}
 	}
 	if mode == "动态文本" {
-		if len(text) >= 2 && ((text[0] == '"' && text[len(text)-1] == '"') || (text[0] == '\'' && text[len(text)-1] == '\'')) {
-			lit, _ := oledLiteralText(text)
-			return fmt.Sprintf("%s%soled_show_text(%d, %s, %d);\n", pad, colPad, line, cStringLit(lit), fontH)
+		if lit, isLiteral := oledDynamicTextLiteral(b); isLiteral {
+			return textCall(pad, cStringLit(lit))
 		}
-		return fmt.Sprintf("%s%soled_show_text(%d, (const char *)(%s), %d);\n", pad, colPad, line, cExpr(text), fontH)
+		return textCall(pad, fmt.Sprintf("(const char *)(%s)", cExpr(text)))
 	}
-	if oledValueIsExpression(text, mode) {
-		return fmt.Sprintf("%s%soled_show_number(%d, (int)(%s));\n", pad, colPad, line, cExpr(text))
+	isExpr := oledValueIsExpression(text, mode)
+	if multiline && mode != "数字" {
+		// 多行模式默认按文本原样渲染，保留换行/缩进，不让 % ( ) 等字符误触发表达式。
+		isExpr = false
+	}
+	if isExpr {
+		if fontH <= 8 {
+			return fmt.Sprintf("%soled_show_number_font(%d, (int)(%s), 8);\n", pad, line, cExpr(text))
+		}
+		return fmt.Sprintf("%soled_show_number(%d, (int)(%s));\n", pad, line, cExpr(text))
+	}
+	if multiline {
+		lit := oledMultilineLiteralText(rawText)
+		return textCall(pad, cStringLit(lit))
 	}
 	lit, _ := oledLiteralText(text)
-	return fmt.Sprintf("%s%soled_show_text(%d, %s, %d);\n", pad, colPad, line, cStringLit(lit), fontH)
+	return textCall(pad, cStringLit(lit))
 }
 
 func (g *genCtx) emitFromEdge(r *Routine, from, port string, indent int, path map[string]bool) string {
@@ -779,6 +1459,23 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 	out.WriteString(pad + "/*@tile:" + r.ID + ":" + b.ID + "@*/\n")
 	b = expandModelBlock(b)
 
+	// A disabled block is kept on the canvas for easy re-enabling, but its
+	// statement is skipped and the generated chain continues from its normal
+	// continuation port. Bodies/branches hanging off non-continuation ports
+	// (if true/false, loop body, ISR callback) are muted together with it.
+	if b.Disabled {
+		bypassPort, hasBypass := disabledBlockBypassPort(b)
+		if hasBypass {
+			g.markSkippedOutputs(r, blockID, bypassPort)
+		}
+		out.WriteString(disabledBlockCodeComment(b, g.proj, pad))
+		if hasBypass {
+			out.WriteString(g.emitFromEdge(r, blockID, bypassPort, indent, path))
+		}
+		return out.String()
+	}
+
+	matchedFirst := true
 	switch b.Type {
 	case "flow.loop":
 		cond := cExpr(b.Params["condition"])
@@ -876,6 +1573,16 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			ms = 0
 		}
 		out.WriteString(fmt.Sprintf("%stile_delay_ms(%dU);\n", pad, ms))
+	case "time.millis":
+		v := g.addVar(b.Params["variable"])
+		if g.varCType(v) == "uint32_t" {
+			out.WriteString(fmt.Sprintf("%s%s = tile_millis(); /* 非阻塞毫秒计时 */\n", pad, v))
+		} else {
+			out.WriteString(fmt.Sprintf("%s%s = (int)tile_millis(); /* 非阻塞毫秒计时 */\n", pad, v))
+		}
+	case "var.define":
+		name := g.addVarTyped(b.Params["name"], b.Params["type"], b.Params["init"])
+		out.WriteString(fmt.Sprintf("%s/* 全局变量 %s（%s = %s）已声明，后续积木可直接读写 */\n", pad, name, g.varCType(name), g.varCInit(name)))
 	case "var.array":
 		name := cVarName(b.Params["name"])
 		if vals, ok := parseCArrayValues(b.Params["values"]); ok {
@@ -912,6 +1619,58 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		out.WriteString(fmt.Sprintf("%stile_gpio_write(%s, %d);\n", pad, cStringLit(b.Params["pin"]), lv))
 	case "gpio.toggle":
 		out.WriteString(fmt.Sprintf("%stile_gpio_toggle(%s);\n", pad, cStringLit(b.Params["pin"])))
+	case "car.init":
+		val := func(k, def string) string {
+			v := strings.TrimSpace(b.Params[k])
+			if v == "" {
+				return def
+			}
+			return v
+		}
+		out.WriteString(fmt.Sprintf("%stile_car_init(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d);\n", pad,
+			cStringLit(val("pwm1", "PA6")), cStringLit(val("pwm2", "PA7")), cStringLit(val("pwm3", "PB0")), cStringLit(val("pwm4", "PB1")),
+			cStringLit(val("in1_1", "PE4")), cStringLit(val("in2_1", "PE5")),
+			cStringLit(val("in1_2", "PE3")), cStringLit(val("in2_2", "PE2")),
+			cStringLit(val("in1_3", "PD12")), cStringLit(val("in2_3", "PD13")),
+			cStringLit(val("in1_4", "PD14")), cStringLit(val("in2_4", "PD15")),
+			cStringLit(val("en", "PC4")), cIntValue(b.Params["hz"], 1000)))
+	case "car.motor":
+		motorIdx := 0
+		switch strings.TrimSpace(b.Params["motor"]) {
+		case "右后":
+			motorIdx = 1
+		case "左前":
+			motorIdx = 2
+		case "左后":
+			motorIdx = 3
+		}
+		out.WriteString(fmt.Sprintf("%stile_car_set_motor(%d, (int)(%s));\n", pad, motorIdx, cExpr(b.Params["speed"])))
+	case "car.move":
+		action := 0
+		switch strings.TrimSpace(b.Params["action"]) {
+		case "前进":
+			action = 1
+		case "后退":
+			action = 2
+		case "左转":
+			action = 3
+		case "右转":
+			action = 4
+		}
+		out.WriteString(fmt.Sprintf("%stile_car_move(%d, (int)(%s));\n", pad, action, cExpr(b.Params["speed"])))
+	case "car.led_flash":
+		pin := strings.TrimSpace(b.Params["pin"])
+		if pin == "" {
+			pin = "PB13"
+		}
+		out.WriteString(fmt.Sprintf("%stile_car_flash_led(%s, %d, %d);\n", pad, cStringLit(pin), cIntValue(b.Params["times"], 3), cIntValue(b.Params["ms"], 150)))
+	case "car.avoidance":
+		pin := strings.TrimSpace(b.Params["led_pin"])
+		if pin == "" {
+			pin = "PB13"
+		}
+		out.WriteString(fmt.Sprintf("%stile_car_avoidance((int)(%s), (int)(%s), (int)(%s), (int)(%s), %s);\n", pad,
+			cExpr(b.Params["distance"]), cExpr(b.Params["threshold"]), cExpr(b.Params["forward_speed"]), cExpr(b.Params["backward_speed"]), cStringLit(pin)))
 	case "gpio.read":
 		v := g.addVar(b.Params["variable"])
 		out.WriteString(fmt.Sprintf("%s%s = tile_gpio_read(%s);\n", pad, v, cStringLit(b.Params["pin"])))
@@ -924,6 +1683,74 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		duty := cIntValue(b.Params["duty"], 50)
 		out.WriteString(fmt.Sprintf("%stile_pwm_output(%s, %s, %s, %d, %d);\n", pad,
 			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"]), cStringLit(b.Params["pin"]), freq, duty))
+	case "pwm.update":
+		freq := cIntValue(b.Params["frequency"], 1000)
+		duty := cIntValue(b.Params["duty"], 50)
+		out.WriteString(fmt.Sprintf("%stile_pwm_update(%s, %s, %s, %d, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"]), cStringLit(b.Params["pin"]), freq, duty))
+	case "pwm.stop":
+		out.WriteString(fmt.Sprintf("%stile_pwm_stop(%s, %s);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"])))
+	case "fuzzy_pid.step", "pwm.dynamic", "relay.hysteresis", "stepper.move":
+		out.WriteString(g.emitFuzzyControlBlock(b, pad))
+	default:
+		matchedFirst = false
+	}
+	if strings.HasPrefix(b.Type, "bldc.") {
+		out.WriteString(g.emitBLDCControlBlock(b, pad))
+		matchedFirst = true
+	}
+	switch b.Type {
+	case "wave.start":
+		waveform := waveKindCode(b.Params["waveform"])
+		out.WriteString(fmt.Sprintf("%stile_wave_start(%s, %s, %s, %s, %d, %d, %d, %d, %d, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(b.Params["channel"]), cStringLit(b.Params["pin"]),
+			waveform, cIntValue(b.Params["freq_hz"], 100), cIntValue(b.Params["carrier_hz"], 20000),
+			cIntValue(b.Params["harmonics"], 5), cIntValue(b.Params["amp_pct"], 80),
+			cIntValue(b.Params["bias_pct"], 50), cIntValue(b.Params["phase_deg"], 0)))
+	case "wave.update":
+		out.WriteString(fmt.Sprintf("%stile_wave_update(%d, %d, %d, %d);\n", pad,
+			cIntValue(b.Params["freq_hz"], 100), cIntValue(b.Params["amp_pct"], 80),
+			cIntValue(b.Params["bias_pct"], 50), cIntValue(b.Params["phase_deg"], 0)))
+	case "wave.stop":
+		out.WriteString(pad + "tile_wave_stop();\n")
+	case "fourier.coeff":
+		out.WriteString(fmt.Sprintf("%stile_fourier_set_coeff(%d, %d, %d);\n", pad,
+			cIntValue(b.Params["harmonic"], 3), cIntValue(b.Params["cos_x1000"], 0), cIntValue(b.Params["sin_x1000"], 333)))
+	case "scope.capture":
+		out.WriteString(fmt.Sprintf("%stile_scope_capture(%s, %d, %d, %d, %s, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cIntValue(b.Params["channel"], 0),
+			cIntValue(b.Params["sample_count"], 128), cIntValue(b.Params["sample_rate_hz"], 10000),
+			scopeTriggerCode(b.Params["trigger"]), cIntValue(b.Params["trigger_level_pct"], 50)))
+	case "scope.measure":
+		out.WriteString(fmt.Sprintf("%stile_scope_measure(%d, %d);\n", pad,
+			cIntValue(b.Params["vref_mv"], 3300), cIntValue(b.Params["vdiv_x10"], 10)))
+	case "scope.metric":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_scope_metric(%d);\n", pad, v, scopeMetricCode(b.Params["metric"])))
+	case "scope.fft":
+		out.WriteString(fmt.Sprintf("%stile_scope_fft(%d);\n", pad, cIntValue(b.Params["sample_rate_hz"], 10000)))
+	case "scope.plot_oled":
+		buf := "scope_bmp_" + sanitizeCIdent(b.ID)
+		out.WriteString(fmt.Sprintf("%sstatic uint8_t %s[1024];\n", pad, buf))
+		out.WriteString(fmt.Sprintf("%stile_scope_render_bitmap(%s, 128, 64);\n", pad, buf))
+		out.WriteString(fmt.Sprintf("%soled_show_image(0, 0, 128, 64, %s);\n", pad, buf))
+	case "scope.uart_dump":
+		out.WriteString(fmt.Sprintf("%stile_scope_uart_dump(%s, %d);\n", pad,
+			cStringLit(b.Params["instance"]), cIntValue(b.Params["max_points"], 32)))
+	case "power.init":
+		out.WriteString(fmt.Sprintf("%stile_power_init(%d, %d, %d, %d, %d, %d, %d, %d);\n", pad,
+			cIntValue(b.Params["v_channel"], 0), cIntValue(b.Params["i_channel"], 1),
+			cIntValue(b.Params["vref_mv"], 3300), cIntValue(b.Params["vdiv_x10"], 10),
+			cIntValue(b.Params["i_mv_per_a"], 100), cIntValue(b.Params["i_zero_pct"], 0),
+			cIntValue(b.Params["sample_count"], 128), cIntValue(b.Params["sample_rate_hz"], 2000)))
+	case "power.measure":
+		out.WriteString(pad + "tile_power_measure();\n")
+	case "power.metric":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_power_metric(%d);\n", pad, v, powerMetricCode(b.Params["metric"])))
+	case "power.reset":
+		out.WriteString(pad + "tile_power_reset();\n")
 	case "exti.attach":
 		isrName := "isr_" + sanitizeCIdent(b.ID)
 		out.WriteString(fmt.Sprintf("%stile_exti_attach(%s, %s, %s);\n", pad,
@@ -936,20 +1763,156 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			g.isrOrder = append(g.isrOrder, isrName)
 		}
 		g.isrBodies[isrName] = isrBody
+	case "key.init":
+		idx := keyIndexParam(b.Params["index"])
+		active := keyActiveHighParam(b.Params["active"])
+		pull := keyPullModeParam(b.Params["pull"])
+		debounce := keyLimitParam(b.Params["debounce_ms"], 20, 1, 10000)
+		longMS := keyLimitParam(b.Params["long_ms"], 800, 50, 60000)
+		doubleMS := keyLimitParam(b.Params["double_ms"], 250, 0, 10000)
+		out.WriteString(fmt.Sprintf("%stile_key_init(%d, %s, %d, %d, %dU, %dU, %dU);\n", pad,
+			idx, cStringLit(b.Params["pin"]), active, pull, debounce, longMS, doubleMS))
+	case "key.scan":
+		out.WriteString(pad + "tile_key_scan();\n")
+	case "key.read":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = %s;\n", pad, v, keyMetricCall(b.Params["metric"], keyIndexParam(b.Params["index"]))))
+	case "key.combo":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_key_combo(%s);\n", pad, v, cStringLit(b.Params["keys"])))
+	case "keypad.init":
+		active := keyActiveHighParam(b.Params["active"])
+		debounce := keyLimitParam(b.Params["debounce_ms"], 20, 1, 10000)
+		longMS := keyLimitParam(b.Params["long_ms"], 800, 50, 60000)
+		doubleMS := keyLimitParam(b.Params["double_ms"], 250, 0, 10000)
+		out.WriteString(fmt.Sprintf("%stile_keypad_init(%s, %s, %d, %dU, %dU, %dU);\n", pad,
+			cStringLit(b.Params["rows"]), cStringLit(b.Params["cols"]), active, debounce, longMS, doubleMS))
+	case "keypad.scan":
+		out.WriteString(pad + "tile_keypad_scan();\n")
+	case "keypad.read":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_keypad_metric(%d);\n", pad, v, keypadMetricCode(b.Params["metric"])))
+	case "locker.step":
+		state := g.addVar(b.Params["state_var"])
+		dirPin := strings.TrimSpace(b.Params["dir_pin"])
+		if dirPin == "" {
+			dirPin = "P1.7"
+		}
+		pulsePin := strings.TrimSpace(b.Params["pulse_pin"])
+		if pulsePin == "" {
+			pulsePin = "P2.0"
+		}
+		doorPin := strings.TrimSpace(b.Params["door_pin"])
+		if state == "" {
+			state = "lock_state"
+			g.addVar(state)
+		}
+		out.WriteString(fmt.Sprintf("%stile_locker_step(%s, %s, %s, &%s);\n", pad,
+			cStringLit(dirPin), cStringLit(pulsePin), cStringLit(doorPin), state))
 	case "uart.init":
 		baud := cIntValue(b.Params["baud"], 115200)
 		out.WriteString(fmt.Sprintf("%stile_uart_init(%s, %d, %s, %s);\n", pad,
 			cStringLit(b.Params["instance"]), baud, cStringLit(b.Params["tx"]), cStringLit(b.Params["rx"])))
 	case "uart.send":
-		out.WriteString(fmt.Sprintf("%stile_uart_send(%s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["data"])))
+		enc := b.Params["encoding"]
+		data := uartSendPayload(b)
+		specs := uartFormatSpecPositions(data)
+		if len(specs) == 0 {
+			out.WriteString(fmt.Sprintf("%stile_uart_send(%s, %s);\n", pad, cStringLit(b.Params["instance"]), uartStringLit(data, enc)))
+			break
+		}
+		args := splitUARTFormatArgs(b.Params["args"])
+		if len(args) == 0 {
+			args = g.inferUARTFormatArgs(data, specs)
+		}
+		if len(args) != len(specs) {
+			g.warn("串口发送内容含格式化占位符，但未提供对应参数变量，已按原样输出：" + truncateText(data, 40))
+			out.WriteString(fmt.Sprintf("%stile_uart_send(%s, %s);\n", pad, cStringLit(b.Params["instance"]), uartStringLit(data, enc)))
+			break
+		}
+		g.usesSnprintf = true
+		out.WriteString(pad + "{\n")
+		out.WriteString(pad + "    char fmt_buf[192];\n")
+		out.WriteString(fmt.Sprintf("%s    snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, uartStringLit(data, enc), strings.Join(args, ", ")))
+		out.WriteString(fmt.Sprintf("%s    tile_uart_send(%s, fmt_buf);\n", pad, cStringLit(b.Params["instance"])))
+		out.WriteString(pad + "}\n")
 	case "uart.recv":
 		v := g.addVar(b.Params["variable"])
 		out.WriteString(pad + "{\n")
 		out.WriteString(pad + "    uint8_t rx_buf[64];\n")
 		out.WriteString(fmt.Sprintf("%s    %s = tile_uart_recv(%s, rx_buf, (int)sizeof(rx_buf));\n", pad, v, cStringLit(b.Params["instance"])))
 		out.WriteString(pad + "}\n")
+	case "vision.range_parse":
+		d := g.addVar(b.Params["distance_var"])
+		w := g.addVar(b.Params["width_var"])
+		h := g.addVar(b.Params["height_var"])
+		valid := g.addVar(b.Params["valid_var"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_vision_range_poll(%s, &%s, &%s, &%s);\n", pad,
+			valid, cStringLit(b.Params["instance"]), d, w, h))
+	case "tds.dual_poll":
+		t1 := g.addVar(b.Params["tds1_var"])
+		t2 := g.addVar(b.Params["tds2_var"])
+		tp1 := g.addVar(b.Params["temp1_var"])
+		tp2 := g.addVar(b.Params["temp2_var"])
+		valid := g.addVar(b.Params["valid_var"])
+		inst := cStringLit(b.Params["instance"])
+		if !strings.Contains(b.Params["send_cmd"], "仅解析") {
+			out.WriteString(fmt.Sprintf("%stile_tds_dual_send(%s);\n", pad, inst))
+		}
+		out.WriteString(fmt.Sprintf("%s%s = tile_tds_dual_poll(%s, &%s, &%s, &%s, &%s);\n", pad,
+			valid, inst, t1, t2, tp1, tp2))
+	case "tjc.text":
+		obj := strings.TrimSpace(b.Params["object"])
+		if obj == "" {
+			obj = "t2"
+		}
+		text := b.Params["text"]
+		if text == "" {
+			text = " "
+		}
+		specs := uartFormatSpecPositions(text)
+		if len(specs) == 0 {
+			out.WriteString(fmt.Sprintf("%stile_tjc_text(%s, %s, %s);\n", pad,
+				cStringLit(b.Params["instance"]), cStringLit(obj), uartStringLit(text, "")))
+			break
+		}
+		args := splitUARTFormatArgs(b.Params["args"])
+		if len(args) == 0 {
+			args = g.inferUARTFormatArgs(text, specs)
+		}
+		if len(args) != len(specs) {
+			g.warn("TJC 文本含格式化占位符，但未提供对应参数变量，已按原样输出：" + truncateText(text, 40))
+			out.WriteString(fmt.Sprintf("%stile_tjc_text(%s, %s, %s);\n", pad,
+				cStringLit(b.Params["instance"]), cStringLit(obj), uartStringLit(text, "")))
+			break
+		}
+		g.usesSnprintf = true
+		out.WriteString(pad + "{\n")
+		out.WriteString(pad + "    char tjc_fmt_buf[192];\n")
+		out.WriteString(fmt.Sprintf("%s    snprintf(tjc_fmt_buf, sizeof(tjc_fmt_buf), %s, %s);\n", pad, uartStringLit(text, ""), strings.Join(args, ", ")))
+		out.WriteString(fmt.Sprintf("%s    tile_tjc_text(%s, %s, tjc_fmt_buf);\n", pad, cStringLit(b.Params["instance"]), cStringLit(obj)))
+		out.WriteString(pad + "}\n")
+	case "tjc.num":
+		obj := strings.TrimSpace(b.Params["object"])
+		if obj == "" {
+			obj = "n0"
+		}
+		out.WriteString(fmt.Sprintf("%stile_tjc_num(%s, %s, (int)(%s));\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(obj), cExpr(b.Params["value"])))
+	case "tjc.pic":
+		obj := strings.TrimSpace(b.Params["object"])
+		if obj == "" {
+			obj = "p0"
+		}
+		out.WriteString(fmt.Sprintf("%stile_tjc_pic(%s, %s, (int)(%s));\n", pad,
+			cStringLit(b.Params["instance"]), cStringLit(obj), cExpr(b.Params["pic"])))
+	case "tjc.command":
+		out.WriteString(fmt.Sprintf("%stile_tjc_cmd(%s, %s);\n", pad,
+			cStringLit(b.Params["instance"]), uartStringLit(b.Params["command"], "")))
 	case "i2c.init":
 		speed := cIntValue(b.Params["speed"], 100000)
+		mode := i2cModeValue(b.Params["mode"])
+		out.WriteString(fmt.Sprintf("%stile_i2c_set_mode(%s, %d);\n", pad, cStringLit(b.Params["instance"]), mode))
 		out.WriteString(fmt.Sprintf("%stile_i2c_init(%s, %d, %s, %s);\n", pad,
 			cStringLit(b.Params["instance"]), speed, cStringLit(b.Params["scl"]), cStringLit(b.Params["sda"])))
 	case "i2c.write":
@@ -969,9 +1932,100 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		v := g.addVar(b.Params["variable"])
 		bv := cHexValue(b.Params["tx_byte"], 0)
 		out.WriteString(fmt.Sprintf("%s%s = (int)tile_spi_transfer(%s, 0x%02X);\n", pad, v, cStringLit(b.Params["instance"]), bv&0xff))
+	case "lora.mesh_init", "lora.mesh_send", "lora.mesh_poll", "lora.mesh_read",
+		"gateway.lora_wifi_init", "gateway.lora_wifi_poll", "gateway.lora_wifi_reply",
+		"wifimesh.init", "wifimesh.send", "wifimesh.poll", "wifimesh.read",
+		"ble_mesh.init", "ble_mesh.server_set", "ble_mesh.client_set", "ble_mesh.read":
+		g.emitWirelessMeshBlock(b, pad, &out)
+	case "rf24.link_init":
+		role := 0
+		if strings.TrimSpace(b.Params["role"]) == "主机" {
+			role = 1
+		}
+		nodeRaw := strings.TrimSpace(b.Params["node_id"])
+		nodeExpr := cNodeExpr(nodeRaw, 1)
+		if role == 1 {
+			if nodeRaw == "" {
+				nodeExpr = "0"
+			}
+		}
+		spi := firstNonEmpty(b.Params["spi"], "SPI1")
+		sck := firstNonEmpty(b.Params["sck"], "PA5")
+		mosi := firstNonEmpty(b.Params["mosi"], "PA7")
+		miso := firstNonEmpty(b.Params["miso"], "PA6")
+		cs := firstNonEmpty(b.Params["cs"], "PA4")
+		ce := firstNonEmpty(b.Params["ce"], "PB0")
+		ch := cIntValue(b.Params["channel"], 40)
+		if ch < 0 || ch > 125 {
+			ch = 40
+		}
+		out.WriteString(fmt.Sprintf("%stile_rf24_link_init(%d, %s, %s, %s, %s, %s, %s, %s, %d);\n", pad,
+			role, nodeExpr, cStringLit(spi), cStringLit(sck), cStringLit(mosi), cStringLit(miso), cStringLit(cs), cStringLit(ce), ch))
+	case "rf24.link_send":
+		typeCode := 1
+		switch strings.TrimSpace(b.Params["type"]) {
+		case "充电间数据":
+			typeCode = 2
+		case "心跳":
+			typeCode = 4
+		}
+		nodeExpr := cNodeExpr(b.Params["node_id"], 1)
+		d1 := cExpr(b.Params["data1"])
+		d2 := cExpr(b.Params["data2"])
+		d3 := cExpr(b.Params["data3"])
+		d4 := cExpr(b.Params["data4"])
+		resVar := strings.TrimSpace(b.Params["variable"])
+		if resVar != "" {
+			v := g.addVar(resVar)
+			out.WriteString(fmt.Sprintf("%s%s = tile_rf24_link_send(%s, %d, (int)(%s), (int)(%s), (int)(%s), (int)(%s));\n",
+				pad, v, nodeExpr, typeCode, d1, d2, d3, d4))
+		} else {
+			out.WriteString(fmt.Sprintf("%s(void)tile_rf24_link_send(%s, %d, (int)(%s), (int)(%s), (int)(%s), (int)(%s));\n",
+				pad, nodeExpr, typeCode, d1, d2, d3, d4))
+		}
+	case "rf24.link_poll":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_rf24_link_poll();\n", pad, v))
+	case "rf24.link_read":
+		v := g.addVar(b.Params["variable"])
+		nodeExpr := cNodeExpr(b.Params["node_id"], 1)
+		fieldCode := map[string]int{
+			"字段1": 0, "字段2": 1, "字段3": 2, "字段4": 3,
+			"帧序号": 4, "在线状态": 5, "信号质量": 6, "距上次上报(ms)": 7,
+			"帧类型": 8, "接收计数": 9, "发送未应答次数": 10, "最近发送ACK": 11, "状态标志": 12,
+		}[strings.TrimSpace(b.Params["field"])]
+		out.WriteString(fmt.Sprintf("%s%s = tile_rf24_link_value(%s, %d);\n", pad, v, nodeExpr, fieldCode))
 	case "module.init":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			prefix := ModulePrefix(*m)
+			if g.useMultiLoRa(m) {
+				inst := g.loraInstanceFor(b, m)
+				profile := 0
+				if m.Profile == "sx126x" {
+					profile = 1
+				} else if m.Profile == "sx128x" {
+					profile = 2
+				} else if m.Profile == "lr1121" {
+					profile = 3
+				} else if m.Profile == "lr2021" {
+					profile = 4
+				}
+				sck := firstNonEmpty(b.Params["sck"], "PA5")
+				mosi := firstNonEmpty(b.Params["mosi"], "PA7")
+				miso := firstNonEmpty(b.Params["miso"], "PA6")
+				// Pass empty CS to the bus initializer: each LoRa instance owns
+				// its own CS pin and toggles it in the shared driver.
+				out.WriteString(fmt.Sprintf("%stile_spi_init(%s, %s, %s, %s, \"\");\n", pad,
+					cStringLit(b.Params["spi"]), cStringLit(sck), cStringLit(mosi), cStringLit(miso)))
+				rst := firstNonEmpty(b.Params["rst_n"], "PB1")
+				busy := firstNonEmpty(b.Params["busy"], "-")
+				if profile == 0 {
+					busy = "-"
+				}
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_init(%s, %d, %s, %s, %s, %s, %s, %s); /* 实例 %s · %s */\n", pad,
+					cStringLit(inst), profile, cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(m.Name), inst, m.Name))
+				break
+			}
 			if m.Interface == "SPI" {
 				sck := b.Params["sck"]
 				if sck == "" {
@@ -999,10 +2053,32 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 				} else {
 					rst := b.Params["rst_n"]
 					if rst == "" {
-						rst = "PB1"
+						if m.Profile == "pan3120" {
+							if isPan3120PModule(m) {
+								rst = "PB14"
+							} else {
+								rst = "PB0"
+							}
+						} else {
+							rst = "PB1"
+						}
 					}
-					out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s);\n", pad, prefix,
-						cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst)))
+					busy := firstNonEmpty(b.Params["busy"], "-")
+					if m.Profile == "sx127x" {
+						busy = "-"
+					}
+					if m.Profile == "pan3120" {
+						cps, csd := "-", "-"
+						if isPan3120PModule(m) {
+							cps = pan3120GcPin(b, "cps")
+							csd = pan3120GcPin(b, "csd")
+						}
+						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s, %s, %s);\n", pad, prefix,
+							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy), cStringLit(cps), cStringLit(csd)))
+					} else {
+						out.WriteString(fmt.Sprintf("%s%s_Init(%s, %s, %s, %s, %s);\n", pad, prefix,
+							cStringLit(b.Params["spi"]), cStringLit(b.Params["cs"]), cStringLit(b.Params["irq"]), cStringLit(rst), cStringLit(busy)))
+					}
 				}
 			} else {
 				baud := cIntValue(b.Params["baud"], 115200)
@@ -1023,22 +2099,48 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.send":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_send_text(%s, %s);\n", pad,
+					cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["data"])))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s_SendText(%s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["data"])))
 		}
 	case "module.recv":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			v := g.addVar(b.Params["variable"])
+			dataVar := ""
+			if strings.TrimSpace(b.Params["data_var"]) != "" {
+				dataVar = g.addBuffer(b.Params["data_var"])
+			}
 			out.WriteString(pad + "{\n")
 			out.WriteString(pad + "    uint8_t rx_buf[64];\n")
-			out.WriteString(fmt.Sprintf("%s    %s = %s_Receive(rx_buf, (int)sizeof(rx_buf));\n", pad, v, ModulePrefix(*m)))
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%s    %s = tilemcu_lora_receive(%s, rx_buf, (int)sizeof(rx_buf));\n", pad, v, cStringLit(g.loraInstanceFor(b, m))))
+			} else {
+				out.WriteString(fmt.Sprintf("%s    %s = %s_Receive(rx_buf, (int)sizeof(rx_buf));\n", pad, v, ModulePrefix(*m)))
+			}
+			if dataVar != "" {
+				out.WriteString(fmt.Sprintf("%s    if (%s < 0) %s = 0;\n%s    if (%s > (int)sizeof(rx_buf)) %s = (int)sizeof(rx_buf);\n", pad, v, v, pad, v, v))
+				out.WriteString(fmt.Sprintf("%s    memcpy(%s, rx_buf, (size_t)%s);\n%s    %s[%s] = '\\0';\n", pad, dataVar, v, pad, dataVar, v))
+			}
 			out.WriteString(pad + "}\n")
 		}
 	case "module.command":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_command(%s, %s);\n", pad,
+					cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["command"])))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s_Command(%s);\n", pad, ModulePrefix(*m), cStringLit(b.Params["command"])))
 		}
 	case "module.sleep":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_sleep(%s, 1); /* 低功耗睡眠 SLEEP */\n", pad, cStringLit(g.loraInstanceFor(b, m))))
+				break
+			}
 			if m.Category == "lora" {
 				out.WriteString(fmt.Sprintf("%s%s_LoRaSleep(1); /* 低功耗睡眠 SLEEP */\n", pad, ModulePrefix(*m)))
 			} else {
@@ -1051,6 +2153,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if ms < 0 {
 				ms = 0
 			}
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_deep_sleep(%s, %d); /* 深度睡眠 */\n", pad, cStringLit(g.loraInstanceFor(b, m)), ms))
+				break
+			}
 			if m.Category == "lora" {
 				out.WriteString(fmt.Sprintf("%s%s_LoRaDeepSleep(%d); /* 深度睡眠 */\n", pad, ModulePrefix(*m), ms))
 			} else {
@@ -1059,6 +2165,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "module.wake":
 		if m := ModuleByName(b.Params["module"]); m != nil {
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_wake(%s); /* 唤醒 */\n", pad, cStringLit(g.loraInstanceFor(b, m))))
+				break
+			}
 			if m.Category == "lora" {
 				out.WriteString(fmt.Sprintf("%s%s_LoRaWake(); /* 唤醒 */\n", pad, ModulePrefix(*m)))
 			} else {
@@ -1085,6 +2195,13 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if b.Params["crc"] != "关闭" {
 				crcOn = 1
 			}
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_config(%s, %sf, %d, %d, %d, %d, 0x%02X, %d, %d); /* 实例 %s CR=%s */\n", pad,
+					cStringLit(g.loraInstanceFor(b, m)), cFloatLit(b.Params["frequency"], 433.0), cIntValue(b.Params["bandwidth"], 125),
+					cIntValue(b.Params["sf"], 9), cr, cIntValue(b.Params["power"], 17), cHexValue(b.Params["sync"], 0x12)&0xFF, crcOn,
+					cIntValue(b.Params["preamble"], 8), g.loraInstanceFor(b, m), b.Params["cr"]))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s_LoraConfig(%sf, %d, %d, %d, %d, 0x%02X, %d, %d); /* CR=%s */\n", pad, ModulePrefix(*m),
 				cFloatLit(b.Params["frequency"], 433.0), cIntValue(b.Params["bandwidth"], 125), cIntValue(b.Params["sf"], 9), cr,
 				cIntValue(b.Params["power"], 17), cHexValue(b.Params["sync"], 0x12)&0xFF, crcOn, cIntValue(b.Params["preamble"], 8), b.Params["cr"]))
@@ -1098,7 +2215,39 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 					timeout = 1
 				}
 			}
-			out.WriteString(fmt.Sprintf("%s%s_LoraStartReceive(%d);\n", pad, ModulePrefix(*m), timeout))
+			waitMs := cIntValue(b.Params["wait_ms"], 0)
+			if waitMs < 0 {
+				waitMs = 0
+			}
+			if waitMs > 600000 {
+				waitMs = 600000
+			}
+			graceMs := cIntValue(b.Params["grace_ms"], 500)
+			if graceMs < 0 {
+				graceMs = 0
+			}
+			if graceMs > 10000 {
+				graceMs = 10000
+			}
+			if g.useMultiLoRa(m) {
+				inst := g.loraInstanceFor(b, m)
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_start_receive(%s, %d);\n", pad, cStringLit(inst), timeout))
+				if waitMs > 0 {
+					out.WriteString(fmt.Sprintf("%stilemcu_lora_set_rx_wait_ms(%s, %d);\n", pad, cStringLit(inst), waitMs))
+				}
+				if graceMs != 500 {
+					out.WriteString(fmt.Sprintf("%stilemcu_lora_set_rx_grace_ms(%s, %d);\n", pad, cStringLit(inst), graceMs))
+				}
+				break
+			}
+			prefix := ModulePrefix(*m)
+			out.WriteString(fmt.Sprintf("%s%s_LoraStartReceive(%d);\n", pad, prefix, timeout))
+			if waitMs > 0 {
+				out.WriteString(fmt.Sprintf("%s%s_LoraSetRxWaitMs(%d);\n", pad, prefix, waitMs))
+			}
+			if graceMs != 500 {
+				out.WriteString(fmt.Sprintf("%s%s_LoraSetRxGraceMs(%d);\n", pad, prefix, graceMs))
+			}
 		}
 	case "lora.sleep":
 		if m := ModuleByName(b.Params["module"]); m != nil {
@@ -1106,13 +2255,50 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if b.Params["mode"] == "休眠 SLEEP" {
 				mode = 1
 			}
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_sleep(%s, %d); /* %s */\n", pad, cStringLit(g.loraInstanceFor(b, m)), mode, b.Params["mode"]))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s_LoRaSleep(%d); /* %s */\n", pad, ModulePrefix(*m), mode, b.Params["mode"]))
 		}
 	case "lora.read_signal":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			rssi := g.addVar(b.Params["rssi_var"])
 			snr := g.addVar(b.Params["snr_var"])
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_read_signal(%s, &%s, &%s);\n", pad, cStringLit(g.loraInstanceFor(b, m)), rssi, snr))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s_LoRaReadSignal(&%s, &%s);\n", pad, ModulePrefix(*m), rssi, snr))
+		}
+	case "lora.cad":
+		if m := ModuleByName(b.Params["module"]); m != nil {
+			v := g.addVar(b.Params["result_var"])
+			timeout := cIntValue(b.Params["timeout_ms"], 20)
+			if timeout < 1 {
+				timeout = 20
+			}
+			listen := cIntValue(b.Params["listen_ms"], 0)
+			emitCAD := func(expr string) {
+				if listen <= 0 {
+					out.WriteString(fmt.Sprintf("%s%s = %s; /* 1=检测到信道活动，0=信道空闲 */\n", pad, v, expr))
+					return
+				}
+				out.WriteString(fmt.Sprintf("%s{\n", pad))
+				out.WriteString(fmt.Sprintf("%s\tuint32_t cad_start = bsp_millis();\n", pad))
+				out.WriteString(fmt.Sprintf("%s\t%s = 0;\n", pad, v))
+				out.WriteString(fmt.Sprintf("%s\tdo {\n", pad))
+				out.WriteString(fmt.Sprintf("%s\t\t%s = %s;\n", pad, v, expr))
+				out.WriteString(fmt.Sprintf("%s\t\tif (%s) break;\n", pad, v))
+				out.WriteString(fmt.Sprintf("%s\t} while ((uint32_t)(bsp_millis() - cad_start) < %dU);\n", pad, listen))
+				out.WriteString(fmt.Sprintf("%s}\n", pad))
+			}
+			if g.useMultiLoRa(m) {
+				inst := g.loraInstanceFor(b, m)
+				emitCAD(fmt.Sprintf("tilemcu_lora_cad(%s, %d)", cStringLit(inst), timeout))
+				break
+			}
+			emitCAD(fmt.Sprintf("%s_LoRaCAD(%d)", ModulePrefix(*m), timeout))
 		}
 	case "lorawan.config":
 		if m := ModuleByName(b.Params["module"]); m != nil {
@@ -1123,6 +2309,13 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			adrOn := 0
 			if b.Params["adr"] != "关闭" {
 				adrOn = 1
+			}
+			if g.useMultiLoRa(m) && !lorawanNeedsSinglePrefix(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_lorawan_config(%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, %s);\n", pad,
+					cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["region"]), activation, cStringLit(b.Params["dev_eui"]), cStringLit(b.Params["join_eui"]),
+					cStringLit(b.Params["app_key"]), cStringLit(b.Params["dev_addr"]), cStringLit(b.Params["nwk_skey"]),
+					cStringLit(b.Params["app_skey"]), adrOn, cStringLit(b.Params["data_rate"])))
+				break
 			}
 			out.WriteString(fmt.Sprintf("%s%s_LoRaWANConfig(%s, %d, %s, %s, %s, %s, %s, %s, %d, %s);\n", pad, ModulePrefix(*m),
 				cStringLit(b.Params["region"]), activation, cStringLit(b.Params["dev_eui"]), cStringLit(b.Params["join_eui"]),
@@ -1136,6 +2329,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if timeout < 1 {
 				timeout = 1000
 			}
+			if g.useMultiLoRa(m) && !lorawanNeedsSinglePrefix(m) {
+				out.WriteString(fmt.Sprintf("%s%s = tilemcu_lora_lorawan_join(%s, %d);\n", pad, v, cStringLit(g.loraInstanceFor(b, m)), timeout))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s = %s_LoRaWANJoin(%d);\n", pad, v, ModulePrefix(*m), timeout))
 		}
 	case "lorawan.send":
@@ -1146,19 +2343,31 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			if b.Params["confirmed"] == "确认帧" {
 				confirmed = 1
 			}
+			if g.useMultiLoRa(m) && !lorawanNeedsSinglePrefix(m) {
+				out.WriteString(fmt.Sprintf("%s%s = tilemcu_lora_lorawan_send_text(%s, %s, %d, %d);\n", pad, v, cStringLit(g.loraInstanceFor(b, m)), cStringLit(b.Params["data"]), port, confirmed))
+				break
+			}
 			out.WriteString(fmt.Sprintf("%s%s = %s_LoRaWANSendText(%s, %d, %d);\n", pad, v, ModulePrefix(*m), cStringLit(b.Params["data"]), port, confirmed))
 		}
 	case "lorawan.recv":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			v := g.addVar(b.Params["variable"])
 			out.WriteString(pad + "{\n" + pad + "    uint8_t down_buf[64];\n")
-			out.WriteString(fmt.Sprintf("%s    %s = %s_LoRaWANReceive(down_buf, (int)sizeof(down_buf));\n", pad, v, ModulePrefix(*m)))
+			if g.useMultiLoRa(m) && !lorawanNeedsSinglePrefix(m) {
+				out.WriteString(fmt.Sprintf("%s    %s = tilemcu_lora_lorawan_receive(%s, down_buf, (int)sizeof(down_buf));\n", pad, v, cStringLit(g.loraInstanceFor(b, m))))
+			} else {
+				out.WriteString(fmt.Sprintf("%s    %s = %s_LoRaWANReceive(down_buf, (int)sizeof(down_buf));\n", pad, v, ModulePrefix(*m)))
+			}
 			out.WriteString(pad + "}\n")
 		}
 	case "module.on_receive":
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			isrName := "isr_" + sanitizeCIdent(b.ID)
-			out.WriteString(fmt.Sprintf("%s%s_OnReceive(%s);\n", pad, ModulePrefix(*m), isrName))
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_on_receive(%s, %s);\n", pad, cStringLit(g.loraInstanceFor(b, m)), isrName))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_OnReceive(%s);\n", pad, ModulePrefix(*m), isrName))
+			}
 			g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
 		}
 	case "module.on_irq":
@@ -1177,7 +2386,11 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			case "任意中断":
 				ev = 5
 			}
-			out.WriteString(fmt.Sprintf("%s%s_OnEvent(%d, %s); /* %s */\n", pad, ModulePrefix(*m), ev, isrName, b.Params["event"]))
+			if g.useMultiLoRa(m) {
+				out.WriteString(fmt.Sprintf("%stilemcu_lora_on_event(%s, %d, %s); /* %s */\n", pad, cStringLit(g.loraInstanceFor(b, m)), ev, isrName, b.Params["event"]))
+			} else {
+				out.WriteString(fmt.Sprintf("%s%s_OnEvent(%d, %s); /* %s */\n", pad, ModulePrefix(*m), ev, isrName, b.Params["event"]))
+			}
 			g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
 		}
 	case "uart.rx_isr":
@@ -1254,56 +2467,74 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
 	case "oled.init":
-		iface := strings.TrimSpace(b.Params["interface"])
-		if iface == "" {
-			iface = "I2C"
+		if ib := oledEffectiveInitBlock(b); ib != nil {
+			emitOLEDInitBlock(&out, pad, g, ib)
 		}
-		bus := strings.TrimSpace(b.Params["bus"])
-		if bus == "" {
-			if strings.EqualFold(iface, "SPI") {
-				bus = "SPI1"
-			} else {
-				bus = "I2C1"
-			}
-		}
-		addr := strings.TrimSpace(b.Params["address"])
-		if addr == "" {
-			addr = "0x3C"
-		}
-		width := cIntValue(b.Params["width"], 128)
-		height := cIntValue(b.Params["height"], 64)
-		driver := firstNonEmpty(b.Params["driver"], "SSD1306")
-		out.WriteString(fmt.Sprintf("%soled_init(%s, %s, %s, %d, %d, %s);\n", pad,
-			cStringLit(iface), cStringLit(bus), cStringLit(addr), width, height, cStringLit(driver)))
 	case "oled.clear":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
 		out.WriteString(pad + "oled_clear();\n" + pad + "oled_flush();\n")
+	case "oled.invert":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+		inv := 1
+		rawMode := b.Params["mode"]
+		if legacy := strings.TrimSpace(b.Params["value"]); legacy != "" {
+			rawMode = legacy
+		}
+		mode := strings.ToLower(strings.TrimSpace(rawMode))
+		if mode == "正常显示" || mode == "正常" || mode == "关闭" || mode == "关" || mode == "0" || mode == "false" || mode == "off" || mode == "normal" {
+			inv = 0
+		}
+		out.WriteString(fmt.Sprintf("%soled_invert(%d);\n", pad, inv))
+	case "oled.power":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+		on := 1
+		rawMode := b.Params["mode"]
+		if legacy := strings.TrimSpace(b.Params["value"]); legacy != "" {
+			rawMode = legacy
+		}
+		mode := strings.ToLower(strings.TrimSpace(rawMode))
+		if strings.Contains(mode, "关闭") || strings.Contains(mode, "关") || mode == "0" || mode == "false" || mode == "off" || strings.Contains(mode, "display off") {
+			on = 0
+		}
+		out.WriteString(fmt.Sprintf("%soled_power(%d);\n", pad, on))
+	case "oled.contrast":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+		out.WriteString(fmt.Sprintf("%soled_set_contrast(%d);\n", pad, cIntValue(firstNonEmpty(b.Params["value"], b.Params["mode"]), 100)))
 	case "oled.show":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
 		out.WriteString(g.emitOLEDShow(b, pad))
+	case "oled.font_ascii", "oled.font_chars", "oled.font_pixel":
+		out.WriteString(pad + "/* 字库配置块：字库/自定义字模内容在生成阶段写入 oled_font.c，无运行时操作 */\n")
+	case "oled.image":
+		out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+		if asset := g.oledImageByBlock[b.ID]; asset != nil {
+			out.WriteString(fmt.Sprintf("%soled_show_image(%d, %d, %d, %d, %s);\n", pad, asset.X, asset.Y, asset.W, asset.H, asset.Symbol))
+		} else {
+			out.WriteString(pad + "/* OLED 图片块尚未上传图片，已跳过显示 */\n")
+		}
 	case "component.init":
-		cid := ComponentIDFromChoice(b.Params["component"])
+		cid, model := blockComponentIdentity(b)
 		if cid == "oled" {
-			bus := strings.TrimSpace(b.Params["bus"])
-			iface := "I2C"
-			if strings.Contains(strings.ToUpper(bus), "SPI") {
-				iface = "SPI"
+			emitOLEDInitBlock(&out, pad, g, b)
+			break
+		}
+		out.WriteString(fmt.Sprintf("%stile_component_select(%d);\n", pad, g.componentSlotFor(b)))
+		if c := ComponentByID(cid); c != nil {
+			pinSpec := componentPinSpec(b, c)
+			busSpec := strings.TrimSpace(b.Params["bus"])
+			if busSpec == "" || busSpec == "-" {
+				busSpec = c.DefaultBus
 			}
-			if bus == "" {
-				bus = "I2C1"
+			addrSpec := strings.TrimSpace(b.Params["address"])
+			if addrSpec == "" {
+				addrSpec = firstNonEmpty(c.DefaultAddr, "-")
 			}
-			addr := strings.TrimSpace(b.Params["address"])
-			if addr == "" || addr == "-" {
-				addr = "0x3C"
-			}
-			driver := firstNonEmpty(b.Params["model"], "SSD1306")
-			out.WriteString(fmt.Sprintf("%soled_init(%s, %s, %s, 128, 64, %s);\n", pad,
-				cStringLit(iface), cStringLit(bus), cStringLit(addr), cStringLit(driver)))
-		} else if c := ComponentByID(cid); c != nil {
-			if model := strings.TrimSpace(b.Params["model"]); model != "" {
+			if model != "" {
 				out.WriteString(fmt.Sprintf("%stile_component_init_model(%d, %s, %s, %s, %s); /* %s %s · %s */\n", pad,
-					componentDriverID(c.ID), cStringLit(model), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, model))
+					componentDriverID(c.ID), cStringLit(model), cStringLit(pinSpec), cStringLit(busSpec), cStringLit(addrSpec), c.ID, c.Name, model))
 			} else {
 				out.WriteString(fmt.Sprintf("%stile_component_init(%d, %s, %s, %s); /* %s %s, 兼容型号: %s */\n", pad,
-					componentDriverID(c.ID), cStringLit(b.Params["pin"]), cStringLit(b.Params["bus"]), cStringLit(b.Params["address"]), c.ID, c.Name, c.Models))
+					componentDriverID(c.ID), cStringLit(pinSpec), cStringLit(busSpec), cStringLit(addrSpec), c.ID, c.Name, c.Models))
 			}
 		} else {
 			g.warn("元器件初始化块引用了未知器件")
@@ -1311,45 +2542,47 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		}
 	case "component.read":
 		v := g.addVar(b.Params["variable"])
-		cid := ComponentIDFromChoice(b.Params["component"])
-		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+		cid, model := blockComponentIdentity(b)
+		out.WriteString(fmt.Sprintf("%stile_component_select(%d);\n", pad, g.componentSlotFor(b)))
+		if model != "" {
 			out.WriteString(fmt.Sprintf("%s%s = tile_component_read_model(%d, %s, %s);\n", pad, v, componentDriverID(cid), cStringLit(model), cStringLit(b.Params["channel"])))
 		} else {
 			out.WriteString(fmt.Sprintf("%s%s = tile_component_read(%d, %s);\n", pad, v, componentDriverID(cid), cStringLit(b.Params["channel"])))
 		}
 	case "component.write":
-		cid := ComponentIDFromChoice(b.Params["component"])
+		cid, model := blockComponentIdentity(b)
 		if cid == "oled" {
-			line := 1
+			ch := strings.ToLower(strings.TrimSpace(b.Params["channel"]))
 			text := strings.TrimSpace(b.Params["value"])
-			ch := strings.TrimSpace(b.Params["channel"])
-			if ch == "clear" {
+			out.WriteString(fmt.Sprintf("%soled_instance_select(%d);\n", pad, g.componentSlotFor(b)))
+			switch ch {
+			case "clear":
 				out.WriteString(pad + "oled_clear();\n" + pad + "oled_flush();\n")
-				break
-			}
-			if ch == "brightness" {
-				model := strings.TrimSpace(b.Params["model"])
-				out.WriteString(fmt.Sprintf("%stile_component_write_model(%d, %s, \"brightness\", %s);\n", pad, componentDriverID(cid), cStringLit(model), cStringLit(text)))
-				break
-			}
-			if strings.HasPrefix(ch, "line:") {
-				if n := cIntValue(strings.TrimPrefix(ch, "line:"), 1); n > 0 {
-					line = n
+			case "brightness":
+				out.WriteString(fmt.Sprintf("%soled_set_contrast(%d);\n", pad, cIntValue(text, 100)))
+			case "on_off", "power", "display", "display_on", "display_off", "on", "off":
+				on := 1
+				low := strings.ToLower(text)
+				if low == "0" || low == "off" || low == "false" || low == "关" || low == "关闭" || low == "关闭显示" || strings.Contains(low, "display off") {
+					on = 0
 				}
-			}
-			fontH := 16
-			if strings.Contains(ch, "8x8") {
-				fontH = 8
-			}
-			if oledValueIsExpression(text, "自动") {
-				out.WriteString(fmt.Sprintf("%soled_show_number(%d, (int)(%s));\n", pad, line, cExpr(text)))
-			} else {
-				lit, _ := oledLiteralText(text)
-				out.WriteString(fmt.Sprintf("%soled_show_text(%d, %s, %d);\n", pad, line, cStringLit(lit), fontH))
+				out.WriteString(fmt.Sprintf("%soled_power(%d);\n", pad, on))
+			case "invert":
+				inv := 1
+				low := strings.ToLower(text)
+				if low == "0" || low == "off" || low == "false" || low == "关" || low == "正常" || low == "正常显示" || low == "normal" {
+					inv = 0
+				}
+				out.WriteString(fmt.Sprintf("%soled_invert(%d);\n", pad, inv))
+			default:
+				if show := oledShowBlockFromWrite(b); show != nil {
+					out.WriteString(g.emitOLEDShow(show, pad))
+				}
 			}
 			break
 		}
-		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+		out.WriteString(fmt.Sprintf("%stile_component_select(%d);\n", pad, g.componentSlotFor(b)))
+		if model != "" {
 			out.WriteString(fmt.Sprintf("%stile_component_write_model(%d, %s, %s, %s);\n", pad, componentDriverID(cid), cStringLit(model), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
 		} else {
 			out.WriteString(fmt.Sprintf("%stile_component_write(%d, %s, %s);\n", pad, componentDriverID(cid), cStringLit(b.Params["channel"]), cStringLit(b.Params["value"])))
@@ -1364,16 +2597,18 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 				break
 			}
 		}
-		cid := ComponentIDFromChoice(b.Params["component"])
-		if model := strings.TrimSpace(b.Params["model"]); model != "" {
+		cid, model := blockComponentIdentity(b)
+		out.WriteString(fmt.Sprintf("%stile_component_select(%d);\n", pad, g.componentSlotFor(b)))
+		if model != "" {
 			out.WriteString(fmt.Sprintf("%stile_component_on_event_model(%d, %s, %d, %s); /* %s */\n", pad, componentDriverID(cid), cStringLit(model), ev, isrName, b.Params["event"]))
 		} else {
 			out.WriteString(fmt.Sprintf("%stile_component_on_event(%d, %d, %s); /* %s */\n", pad, componentDriverID(cid), ev, isrName, b.Params["event"]))
 		}
 		g.registerISR(r, b, isrName, "isr", "(void)", 1, path)
 	case "component.sleep", "component.deep_sleep", "component.wake":
+		out.WriteString(fmt.Sprintf("%stile_component_select(%d);\n", pad, g.componentSlotFor(b)))
 		action := 0
-		switch b.Type {
+		switch blockBaseType(b.Type) {
 		case "component.deep_sleep":
 			action = 1
 		case "component.wake":
@@ -1388,7 +2623,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		if ms < 0 {
 			ms = 0
 		}
-		cid := ComponentIDFromChoice(b.Params["component"])
+		cid, model := blockComponentIdentity(b)
 		if c := ComponentByID(cid); c == nil {
 			g.warn("元器件低功耗块引用了未知器件")
 			out.WriteString(pad + "/* 未知元器件低功耗操作 */\n")
@@ -1406,7 +2641,7 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 				addr = firstNonEmpty(c.DefaultAddr, "-")
 			}
 			label := map[int]string{0: "低功耗睡眠", 1: "深度睡眠", 2: "唤醒"}[action]
-			if model := strings.TrimSpace(b.Params["model"]); model != "" {
+			if model != "" {
 				out.WriteString(fmt.Sprintf("%stile_component_power_model(%d, %s, %d, %s, %s, %s, %d); /* %s %s */\n", pad,
 					componentDriverID(c.ID), cStringLit(model), action, cStringLit(pin), cStringLit(bus), cStringLit(addr), ms, label, model))
 			} else {
@@ -1506,6 +2741,10 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		default:
 			out.WriteString(fmt.Sprintf("%smemset((void *)%s, (int)(%s), sizeof(%s));\n", pad, target, cExpr(b.Params["value"]), target))
 		}
+	case "wifi.sta_connect", "http.request", "json.get_string", "json.get_number", "lvgl.init", "lvgl.image", "lvgl.label", "lvgl.label_set":
+		emitESPIDFBlock(&out, g, b, pad)
+	case "esp8266.wifi_connect", "esp8266.tcp_connect", "esp8266.tcp_send", "esp8266.udp_send", "esp8266.http_request", "esp8266.mqtt_publish":
+		emitESP8266Block(&out, g, b, pad)
 	case "cfg.clock":
 		sysclk := cIntValue(b.Params["sysclk"], 72000000)
 		out.WriteString(fmt.Sprintf("%stile_clock_config(%s, %d);\n", pad, cStringLit(b.Params["source"]), sysclk))
@@ -1525,6 +2764,9 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 		// Function bodies are emitted at file scope in blocks.c.
 		g.registerFunction(r, b)
 	default:
+		if matchedFirst {
+			break
+		}
 		g.warn("跳过未知块类型：" + b.Type)
 		out.WriteString(pad + "/* 未知块类型：" + b.Type + " */\n")
 	}
@@ -1735,10 +2977,9 @@ func (g *genCtx) generate() string {
 	g.pendingISRDefs = isrDefs.String()
 
 	var mainSrc strings.Builder
-	mainSrc.WriteString("/*\n * Generated by TileMCU native code generator.\n")
+	mainSrc.WriteString("/*\n")
 	mainSrc.WriteString(" * Project: " + g.proj.Name + "\n")
 	mainSrc.WriteString(" * Chip:    " + g.proj.Chip + "\n")
-	mainSrc.WriteString(" * 说明：本工程可脱离厂商 SDK 直接构建运行（tile_platform.c 为可替换的平台层）。\n")
 	mainSrc.WriteString(" */\n")
 	mainSrc.WriteString("#include \"tile_hal.h\"\n")
 	mainSrc.WriteString("#include \"board_pins.h\"\n")
@@ -1746,6 +2987,9 @@ func (g *genCtx) generate() string {
 	mainSrc.WriteString("#include \"blocks.h\"\n")
 	if g.usesOLED {
 		mainSrc.WriteString("#include \"oled.h\"\n")
+	}
+	if g.usesLocker {
+		mainSrc.WriteString("#include \"tile_locker.h\"\n")
 	}
 	mainSrc.WriteString("\n")
 	mainSrc.WriteString("/* ===== 用户业务代码（文件作用域，可在软件「业务代码」页编辑） ===== */\n")
@@ -1757,9 +3001,14 @@ func (g *genCtx) generate() string {
 	mainSrc.WriteString("/* ===== 用户业务代码结束 ===== */\n\n")
 	if len(g.globalCode) > 0 {
 		mainSrc.WriteString("/* ===== 全局原生 C 代码块（文件作用域） ===== */\n")
+		/* Built-in templates embed shared helper functions in global C
+		 * blocks; a template may include both greenhouse and charging
+		 * filters while only calling one of them. */
+		mainSrc.WriteString("#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif\n")
 		for _, gc := range g.globalCode {
-			mainSrc.WriteString(gc + "\n")
+			mainSrc.WriteString(fixExcessArrayInitializers(gc) + "\n")
 		}
+		mainSrc.WriteString("#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop\n#endif\n")
 		mainSrc.WriteString("/* ===== 全局原生 C 代码块结束 ===== */\n\n")
 	}
 	mainSrc.WriteString("int main(void)\n{\n")
@@ -1780,27 +3029,51 @@ func (g *genCtx) generate() string {
 // pending file sections filled by generate and consumed by blocksHeader/Source.
 func (g *genCtx) blocksHeader() string {
 	var b strings.Builder
-	b.WriteString("/* 自动生成的函数与变量声明 - TileMCU */\n")
 	b.WriteString("#ifndef TILE_BLOCKS_H\n#define TILE_BLOCKS_H\n\n")
 	b.WriteString("#include <stdint.h>\n")
 	b.WriteString("#include <stdbool.h>\n")
 	b.WriteString("#include <string.h>\n")
+	if g.usesSnprintf {
+		b.WriteString("#include <stdio.h>\n")
+	}
 	b.WriteString("#include \"tile_hal.h\"\n")
 	b.WriteString("#include \"tile_app_config.h\"\n")
 	if g.usesOLED {
 		b.WriteString("#include \"oled.h\"\n")
+	}
+	if g.usesLocker {
+		b.WriteString("#include \"tile_locker.h\"\n")
+	}
+	if g.usesESP8266Net {
+		// updated 2026-12-26: esp8266.* 积木调用 tile_esp8266_* API，需在 blocks.h 包含端口声明
+		b.WriteString("#include \"tile_esp8266_port.h\"\n")
+	}
+	if len(g.oledImages) > 0 {
+		b.WriteString("#include \"oled_image.h\"\n")
+	}
+	if g.usesControlRuntime {
+		b.WriteString(tileControlRuntimeHeader())
+	}
+	if g.usesBLDC {
+		b.WriteString("#include \"tile_bldc.h\"\n")
+	}
+	if g.usesLoRaMulti {
+		b.WriteString("#include \"tilemcu_lora_multi.h\"\n")
 	}
 	for _, m := range ListModules() {
 		if g.usedModules[m.Name] {
 			b.WriteString("#include \"" + ModuleHeaderFile(m) + "\"\n")
 		}
 	}
+	if g.usesLoRaMeshRuntime {
+		b.WriteString(g.loraMeshRuntimeHeader())
+	}
 	b.WriteString("\n/* 流程变量 */\n")
 	if len(g.vars) == 0 {
 		b.WriteString("/* （无） */\n")
 	} else {
 		for _, v := range g.vars {
-			b.WriteString("extern int " + v + ";\n")
+			b.WriteString("extern " + g.varCType(v) + " " + v + ";\n")
 		}
 	}
 	b.WriteString("\n/* 数组变量 */\n")
@@ -1816,7 +3089,7 @@ func (g *genCtx) blocksHeader() string {
 		b.WriteString("/* （无） */\n")
 	} else {
 		for _, v := range g.buffers {
-			b.WriteString("extern char " + v + "[256];\n")
+			b.WriteString(fmt.Sprintf("extern char %s[%d];\n", v, g.bufferSize(v)))
 		}
 	}
 	b.WriteString("\n/* 子程序 */\n")
@@ -1843,7 +3116,6 @@ func (g *genCtx) blocksHeader() string {
 
 func (g *genCtx) blocksSource() string {
 	var b strings.Builder
-	b.WriteString("/* 自动生成的流程函数、变量与子程序 - TileMCU */\n")
 	b.WriteString("#include \"blocks.h\"\n\n")
 	b.WriteString("/* 流程变量定义 */\n")
 	if len(g.vars) == 0 {
@@ -1853,7 +3125,7 @@ func (g *genCtx) blocksSource() string {
 			if g.definedElsewhere[v] {
 				b.WriteString("/* " + v + " 已在业务代码 / 全局代码中定义 */\n")
 			} else {
-				b.WriteString("int " + v + " = 0;\n")
+				b.WriteString(g.varCType(v) + " " + v + " = " + g.varCInit(v) + ";\n")
 			}
 		}
 	}
@@ -1874,7 +3146,7 @@ func (g *genCtx) blocksSource() string {
 		b.WriteString("/* （无文本缓冲区） */\n")
 	} else {
 		for _, v := range g.buffers {
-			b.WriteString("char " + v + "[256] = {0};\n")
+			b.WriteString(fmt.Sprintf("char %s[%d] = {0};\n", v, g.bufferSize(v)))
 		}
 	}
 	b.WriteString("\n")
@@ -1895,6 +3167,21 @@ func (g *genCtx) blocksSource() string {
 
 func (g *genCtx) makefile() string {
 	src := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Src/tile_platform.c"}
+	if g.usesKey {
+		src = append(src, "Core/Src/tile_key.c")
+	}
+	if g.usesVision {
+		src = append(src, "Core/Src/tile_vision.c")
+	}
+	if g.usesTDS {
+		src = append(src, "Core/Src/tile_tds.c")
+	}
+	if g.usesTJC {
+		src = append(src, "Core/Src/tile_tjc.c")
+	}
+	if g.usesRF24Link {
+		src = append(src, "Core/Src/tile_rf24.c")
+	}
 	imported := g.proj.ImportedFrom != "" || len(g.proj.ImportedFiles) > 0 || len(g.proj.ImportedBin) > 0
 	if !imported && len(g.proj.ExtraSources) > 0 {
 		extras := []string{}
@@ -1907,7 +3194,7 @@ func (g *genCtx) makefile() string {
 		sort.Strings(extras)
 		src = append(src, extras...)
 	}
-	return fmt.Sprintf(`# TileMCU generated project (host build)
+	return fmt.Sprintf(`# Host simulation build
 CC ?= gcc
 CFLAGS ?= -std=c11 -Wall -Wextra -ICore/Inc -Idrivers -Iextra
 SRC := %s
@@ -1928,13 +3215,29 @@ clean:
 }
 
 func (g *genCtx) cmakeLists() string {
+	extra := ""
+	if g.usesKey {
+		extra += "\n    Core/Src/tile_key.c"
+	}
+	if g.usesVision {
+		extra += "\n    Core/Src/tile_vision.c"
+	}
+	if g.usesTDS {
+		extra += "\n    Core/Src/tile_tds.c"
+	}
+	if g.usesTJC {
+		extra += "\n    Core/Src/tile_tjc.c"
+	}
+	if g.usesRF24Link {
+		extra += "\n    Core/Src/tile_rf24.c"
+	}
 	return `cmake_minimum_required(VERSION 3.16)
 project(tilemcu_generated C)
 set(CMAKE_C_STANDARD 11)
 add_executable(tilemcu_sim
     Core/Src/main.c
     Core/Src/blocks.c
-    Core/Src/tile_platform.c)
+    Core/Src/tile_platform.c` + extra + `)
 target_include_directories(tilemcu_sim PRIVATE Core/Inc drivers)
 target_compile_options(tilemcu_sim PRIVATE -Wall -Wextra)
 `
@@ -1950,7 +3253,6 @@ func (g *genCtx) readme() string {
 	}
 	var b strings.Builder
 	b.WriteString("# " + g.proj.Name + "\n\n")
-	b.WriteString("由 TileMCU 生成的嵌入式工程。\n\n")
 	b.WriteString("- 目标芯片：" + name + "\n")
 	if core != "" {
 		b.WriteString("- 内核：" + core + "\n")
@@ -1975,9 +3277,40 @@ func (g *genCtx) readme() string {
 	b.WriteString("- `Core/Src/tile_platform.c`：主机仿真平台层，直接用 gcc 编译运行即可看到外设调用日志\n")
 	b.WriteString("- `Core/Src/main.c`：主程序（含“用户业务代码”区）\n")
 	b.WriteString("- `Core/Src/blocks.c` / `Core/Inc/blocks.h`：流程子程序、变量、中断处理函数\n")
-	b.WriteString("- `drivers/*.h`：Ai-Thinker 模块驱动头（默认给出可编译桩实现，指向 `D:\\Ai-Thinker-*-Driver` 对应官方工程替换即可）\n\n")
-	b.WriteString("## 构建与运行（主机仿真）\n\n")
-	b.WriteString("```bash\nmake run\n# 或\ngcc -std=c11 -Wall -Wextra -ICore/Inc -Idrivers Core/Src/main.c Core/Src/blocks.c Core/Src/tile_platform.c -o tilemcu_sim\n```\n\n")
+	b.WriteString("- `drivers/*.h`：对应模块的硬件驱动头文件。\n")
+	if g.usesKey {
+		b.WriteString("- `Core/Src/tile_key.c`：独立按键 / 矩阵键盘运行时（软件消抖、短按/长按/双击、组合键）\n")
+	}
+	if g.usesVision {
+		b.WriteString("- `Core/Src/tile_vision.c`：MaixCam 单目测距帧解析运行时（拆包/粘包缓冲、非法帧过滤）\n")
+	}
+	if g.usesTDS {
+		b.WriteString("- `Core/Src/tile_tds.c`：双路 UART TDS 传感器运行时（查询命令发送、11 字节 AA..AB 帧解析、拆包/粘包与坏帧重同步）\n")
+	}
+	if g.usesTJC {
+		b.WriteString("- `Core/Src/tile_tjc.c`：陶晶驰 TJC 串口屏指令运行时（自动附加 0xFF 0xFF 0xFF 结束符）\n")
+	}
+	if g.usesRF24Link {
+		b.WriteString("- `Core/Src/tile_rf24.c`：nRF24L01 可靠链路运行时（CRC16 帧、ACK、重试、节点表、信号质量）\n")
+	}
+	b.WriteString("\n## 构建与运行（主机仿真）\n\n")
+	hostSrc := "Core/Src/main.c Core/Src/blocks.c Core/Src/tile_platform.c"
+	if g.usesKey {
+		hostSrc += " Core/Src/tile_key.c"
+	}
+	if g.usesVision {
+		hostSrc += " Core/Src/tile_vision.c"
+	}
+	if g.usesTDS {
+		hostSrc += " Core/Src/tile_tds.c"
+	}
+	if g.usesTJC {
+		hostSrc += " Core/Src/tile_tjc.c"
+	}
+	if g.usesRF24Link {
+		hostSrc += " Core/Src/tile_rf24.c"
+	}
+	b.WriteString("```bash\nmake run\n# 或\ngcc -std=c11 -Wall -Wextra -ICore/Inc -Idrivers " + hostSrc + " -o tilemcu_sim\n```\n\n")
 	b.WriteString("## 按当前导出目标构建\n\n")
 	switch target {
 	case "keil":
@@ -1986,6 +3319,24 @@ func (g *genCtx) readme() string {
 		b.WriteString("```bash\ncmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi-gcc.cmake\ncmake --build build\n```\n\n")
 	case "makefile":
 		b.WriteString("```bash\nmake          # GNU Arm GCC 交叉构建\nmake sim      # 主机仿真\n```\n\n")
+	case "iar":
+		b.WriteString("用 IAR Embedded Workbench 打开 `EWARM/" + sanitizeFileBase(g.proj.Name) + ".eww`（工作区）和 `EWARM/" + sanitizeFileBase(g.proj.Name) + ".ewp`（工程），已配置芯片、宏、IncludePath、启动文件与 `.icf` 链接配置，直接 Make 即可。\n\n")
+	case "stm32cubeide":
+		b.WriteString("用 STM32CubeIDE 通过 File → Open Projects from File System 打开本目录（`.project` + `.cproject`），工程已配置 MCU ARM GCC 工具链、IncludePath、宏、优化等级与链接脚本，直接 Build 即可。\n\n")
+	case "mounriver":
+		b.WriteString("用 MounRiver Studio 2/3 打开 `" + sanitizeFileBase(g.proj.Name) + ".wvproj`（或 Import Existing Projects into Workspace），工程已配置 GNU MCU RISC-V GCC 工具链、IncludePath、宏、优化等级与 RISC-V 链接脚本，直接 Build 后在 `obj/` 生成 `.elf` / `.hex`，并可通过 `.template` 用 WCH-Link 下载。\n\n")
+	case "platformio":
+		b.WriteString("用 VSCode 安装 PlatformIO IDE 扩展后打开本目录，或执行 `pio run` / `pio run -t upload`；配置文件为 `platformio.ini`。\n\n")
+	case "vscode":
+		b.WriteString("用 VS Code 打开本目录，安装 C/C++ 扩展后按 `Ctrl+Shift+B` 执行 `.vscode/tasks.json` 中的编译任务；Cortex-M 可配合 Cortex-Debug 按 F5 调试。\n\n")
+	case "ses":
+		b.WriteString("用 SEGGER Embedded Studio 打开 `" + sanitizeFileBase(g.proj.Name) + ".emProject`，选择 Debug / Release 直接 Build（F7），默认使用 J-Link + SWD 调试。\n\n")
+	case "eclipse-cdt":
+		b.WriteString("在 Eclipse CDT / MCUXpresso IDE / e² studio / RT-Thread Studio / CCS 中通过 File → Import → Existing Projects into Workspace 导入本目录（`.project` + `.cproject` + `Makefile`）。\n\n")
+	case "microchipstudio":
+		b.WriteString("用 Microchip Studio 7 打开 `" + sanitizeFileBase(g.proj.Name) + ".atsln`，选择 Debug / Release 后 Build（F7）。\n\n")
+	case "source":
+		b.WriteString("当前为「仅源码」导出：不包含任何 IDE 工程文件。将 `Core/Inc`、`Core/Src`、`Drivers`（或 SDK）与 `.ld` 链接脚本导入 VSCode + STM32VSCode / CMake / 自建 Make 等环境即可编译。\n\n")
 	}
 	b.WriteString("## 烧录到真实 MCU\n\n")
 	b.WriteString("1. 在目标工程中保留 `Core/Inc/tile_hal.h`、`Core/Src/main.c`、`Core/Src/blocks.c`、`Core/Inc/blocks.h`、`drivers/*.h`。\n")
@@ -1994,1079 +3345,3 @@ func (g *genCtx) readme() string {
 	b.WriteString("4. 如需更换目标平台，在 TileMCU 的「工程设置」或「导出设置」里切换后重新导出即可。\n")
 	return b.String()
 }
-
-const tileHalHeader = `/* TileMCU 平台抽象层（Portable HAL）
- * 主机仿真实现见 tile_platform.c；移植到真实 MCU 时替换同名函数即可。
- */
-#ifndef TILE_HAL_H
-#define TILE_HAL_H
-
-#include <stdint.h>
-#include <stddef.h>
-
-#define TILE_GPIO_OUT_PP      "TILE_GPIO_OUT_PP"
-#define TILE_GPIO_OUT_OD      "TILE_GPIO_OUT_OD"
-#define TILE_GPIO_IN_PULLUP   "TILE_GPIO_IN_PULLUP"
-#define TILE_GPIO_IN_PULLDOWN "TILE_GPIO_IN_PULLDOWN"
-#define TILE_GPIO_IN_FLOATING "TILE_GPIO_IN_FLOATING"
-#define TILE_GPIO_ANALOG      "TILE_GPIO_ANALOG"
-
-#define TILE_EDGE_RISING  "TILE_EDGE_RISING"
-#define TILE_EDGE_FALLING "TILE_EDGE_FALLING"
-#define TILE_EDGE_BOTH    "TILE_EDGE_BOTH"
-
-void tile_platform_init(void);
-void tile_trace(const char *msg);
-void tile_delay_ms(unsigned ms);
-unsigned tile_millis(void);
-
-void tile_gpio_init(const char *pin, const char *mode);
-void tile_gpio_write(const char *pin, int level);
-void tile_gpio_toggle(const char *pin);
-int  tile_gpio_read(const char *pin);
-void tile_exti_attach(const char *pin, const char *edge, void (*handler)(void));
-
-int  tile_adc_read(const char *instance, int channel);
-void tile_pwm_output(const char *timer, const char *channel, const char *pin, int hz, int duty);
-
-void tile_uart_init(const char *instance, int baud, const char *tx, const char *rx);
-void tile_uart_send(const char *instance, const char *text);
-void tile_uart_send_bytes(const char *instance, const uint8_t *data, int len);
-int  tile_uart_recv(const char *instance, uint8_t *buf, int max_len);
-
-void tile_i2c_init(const char *instance, int speed, const char *scl, const char *sda);
-void tile_i2c_write_reg(const char *instance, int addr, int reg, int value);
-int  tile_i2c_read_reg(const char *instance, int addr, int reg);
-
-void tile_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs);
-uint8_t tile_spi_transfer(const char *instance, uint8_t value);
-
-/* 工程配置与 DMA 平台接口 */
-void tile_clock_config(const char *source, int sysclk_hz);
-void tile_pinmux_config(const char *pin, const char *af);
-void tile_nvic_set_priority(const char *irq, int preempt, int sub);
-void tile_dma_init(const char *instance, const char *channel, const char *direction, int length);
-
-/* 中断回调、串口接收中断、AT 指令与通用元器件平台接口 */
-typedef void (*tile_event_cb_t)(void);
-typedef void (*tile_uart_rx_cb_t)(const uint8_t *data, int len);
-
-void tile_uart_set_rx_callback(const char *instance, tile_uart_rx_cb_t handler);
-void tile_at_on_urc(const char *instance, const char *keyword, tile_uart_rx_cb_t handler);
-int  tile_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len);
-int  tile_at_wifi_join(const char *instance, const char *ssid, const char *password, int timeout_ms);
-int  tile_at_tcp_connect(const char *instance, const char *host, int port, int timeout_ms);
-int  tile_at_tcp_send(const char *instance, const char *data);
-int  tile_at_mqtt_publish(const char *instance, const char *topic, const char *payload, int qos, int timeout_ms);
-
-void tile_component_init(int driver_id, const char *pin, const char *bus, const char *address);
-int  tile_component_read(int driver_id, const char *channel);
-void tile_component_write(int driver_id, const char *channel, const char *value);
-void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler);
-
-/* 具体型号器件接口（按型号专属积木生成） */
-void tile_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address);
-int  tile_component_read_model(int driver_id, const char *model, const char *channel);
-void tile_component_write_model(int driver_id, const char *model, const char *channel, const char *value);
-void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler);
-void tile_component_power(int driver_id, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms);
-void tile_component_power_model(int driver_id, const char *model, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms);
-
-/* MCU 低功耗与唤醒：mode 0=SLEEP 1=STOP 2=STANDBY 3=WFI；wake 0=GPIO 1=RTC 2=UART 3=ANY；edge 0=上升沿 1=下降沿 2=双边沿 */
-void tile_mcu_low_power_enter(int mode, int wake_source, int edge, const char *wake_pin, unsigned duration_ms, int restore_clock);
-
-#endif /* TILE_HAL_H */
-`
-
-const tilePlatformSource = `/* TileMCU 主机仿真平台层
- * 在 PC 上运行时打印全部外设调用；移植到 MCU 时用真实 SDK 替换实现。
- */
-#include "tile_model_ids.h"
-#include "tile_hal.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-typedef struct {
-    char pin[16];
-    int level;
-} tile_sim_pin_t;
-
-static tile_sim_pin_t g_pins[32];
-static int g_pin_count = 0;
-
-static tile_sim_pin_t *sim_pin(const char *pin, int create)
-{
-    const char *name = pin ? pin : "?";
-    for (int i = 0; i < g_pin_count; ++i) {
-        if (strcmp(g_pins[i].pin, name) == 0) return &g_pins[i];
-    }
-    if (!create || g_pin_count >= 32) return NULL;
-    strncpy(g_pins[g_pin_count].pin, name, sizeof(g_pins[g_pin_count].pin) - 1);
-    g_pins[g_pin_count].pin[sizeof(g_pins[g_pin_count].pin) - 1] = '\0';
-    g_pins[g_pin_count].level = 0;
-    return &g_pins[g_pin_count++];
-}
-
-void tile_trace(const char *msg)
-{
-    printf("[tile] %s\n", msg ? msg : "");
-}
-
-void tile_platform_init(void)
-{
-    tile_trace("platform init (host simulation)");
-}
-
-static unsigned long g_tile_ms = 0;
-
-void tile_delay_ms(unsigned ms)
-{
-    g_tile_ms += ms;
-}
-
-unsigned tile_millis(void)
-{
-    return (unsigned)g_tile_ms;
-}
-
-void tile_gpio_init(const char *pin, const char *mode)
-{
-    sim_pin(pin, 1);
-    printf("[gpio] init %s as %s\n", pin, mode);
-}
-
-void tile_gpio_write(const char *pin, int level)
-{
-    tile_sim_pin_t *p = sim_pin(pin, 1);
-    if (p) p->level = level ? 1 : 0;
-    printf("[gpio] write %s = %d\n", pin, level ? 1 : 0);
-}
-
-void tile_gpio_toggle(const char *pin)
-{
-    tile_sim_pin_t *p = sim_pin(pin, 1);
-    int level = 0;
-    if (p) {
-        p->level = p->level ? 0 : 1;
-        level = p->level;
-    }
-    printf("[gpio] toggle %s -> %d\n", pin, level);
-}
-
-int tile_gpio_read(const char *pin)
-{
-    tile_sim_pin_t *p = sim_pin(pin, 1);
-    return p ? p->level : 0;
-}
-
-void tile_exti_attach(const char *pin, const char *edge, void (*handler)(void))
-{
-    (void)handler;
-    printf("[exti] attach %s on %s\n", pin, edge);
-}
-
-int tile_adc_read(const char *instance, int channel)
-{
-    printf("[adc] %s channel %d\n", instance, channel);
-    return 0;
-}
-
-void tile_pwm_output(const char *timer, const char *channel, const char *pin, int hz, int duty)
-{
-    printf("[pwm] %s %s pin=%s %dHz duty=%d%%\n", timer, channel, pin, hz, duty);
-}
-
-void tile_uart_init(const char *instance, int baud, const char *tx, const char *rx)
-{
-    printf("[uart] init %s %d bps tx=%s rx=%s\n", instance, baud, tx, rx);
-}
-
-void tile_uart_send(const char *instance, const char *text)
-{
-    printf("[uart] %s send: %s\n", instance, text ? text : "");
-}
-
-void tile_uart_send_bytes(const char *instance, const uint8_t *data, int len)
-{
-    int i;
-    printf("[uart] %s send %d bytes:", instance, len);
-    for (i = 0; data && i < len; ++i) printf(" %02X", data[i]);
-    printf("\n");
-}
-
-int tile_uart_recv(const char *instance, uint8_t *buf, int max_len)
-{
-    (void)buf; (void)max_len;
-    printf("[uart] %s recv (no data)\n", instance);
-    return 0;
-}
-
-void tile_i2c_init(const char *instance, int speed, const char *scl, const char *sda)
-{
-    printf("[i2c] init %s %d Hz scl=%s sda=%s\n", instance, speed, scl, sda);
-}
-
-void tile_i2c_write_reg(const char *instance, int addr, int reg, int value)
-{
-    printf("[i2c] %s write 0x%02X reg 0x%02X = 0x%02X\n", instance, addr, reg, value);
-}
-
-int tile_i2c_read_reg(const char *instance, int addr, int reg)
-{
-    printf("[i2c] %s read 0x%02X reg 0x%02X\n", instance, addr, reg);
-    return 0;
-}
-
-void tile_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs)
-{
-    printf("[spi] init %s sck=%s mosi=%s miso=%s cs=%s\n", instance, sck, mosi, miso, cs);
-}
-
-uint8_t tile_spi_transfer(const char *instance, uint8_t value)
-{
-    printf("[spi] %s transfer 0x%02X\n", instance, value);
-    return 0;
-}
-
-void tile_clock_config(const char *source, int sysclk_hz)
-{
-    printf("[clock] source=%s sysclk=%d Hz\n", source, sysclk_hz);
-}
-
-void tile_pinmux_config(const char *pin, const char *af)
-{
-    printf("[pinmux] %s -> %s\n", pin, af);
-}
-
-void tile_nvic_set_priority(const char *irq, int preempt, int sub)
-{
-    printf("[nvic] %s preempt=%d sub=%d\n", irq, preempt, sub);
-}
-
-void tile_dma_init(const char *instance, const char *channel, const char *direction, int length)
-{
-    printf("[dma] %s %s %s len=%d\n", instance, channel, direction, length);
-}
-
-void tile_uart_set_rx_callback(const char *instance, tile_uart_rx_cb_t handler)
-{
-    (void)handler;
-    printf("[uart] %s rx interrupt callback registered\n", instance);
-}
-
-void tile_at_on_urc(const char *instance, const char *keyword, tile_uart_rx_cb_t handler)
-{
-    (void)handler;
-    printf("[at] %s URC listener keyword=%s\n", instance, (keyword && keyword[0]) ? keyword : "*");
-}
-
-int tile_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)
-{
-    const char *reply = "OK\r\n";
-    (void)timeout_ms;
-    if (resp && resp_len > 0) {
-        snprintf(resp, (size_t)resp_len, "%s", reply);
-    }
-    printf("[at] %s >> %s (expect=%s)\n", instance, cmd ? cmd : "", (expect && expect[0]) ? expect : "*");
-    if (!expect || expect[0] == '\0') return 1;
-    return strstr(reply, expect) ? 1 : 0;
-}
-
-int tile_at_wifi_join(const char *instance, const char *ssid, const char *password, int timeout_ms)
-{
-    (void)password; (void)timeout_ms;
-    printf("[at] %s connect WiFi ssid=%s\n", instance, ssid ? ssid : "");
-    return 1;
-}
-
-int tile_at_tcp_connect(const char *instance, const char *host, int port, int timeout_ms)
-{
-    (void)timeout_ms;
-    printf("[at] %s TCP connect %s:%d\n", instance, host ? host : "", port);
-    return 1;
-}
-
-int tile_at_tcp_send(const char *instance, const char *data)
-{
-    printf("[at] %s TCP send: %s\n", instance, data ? data : "");
-    return 1;
-}
-
-int tile_at_mqtt_publish(const char *instance, const char *topic, const char *payload, int qos, int timeout_ms)
-{
-    (void)timeout_ms;
-    printf("[at] %s MQTT publish topic=%s qos=%d payload=%s\n", instance, topic ? topic : "", qos, payload ? payload : "");
-    return 1;
-}
-
-void tile_component_init(int driver_id, const char *pin, const char *bus, const char *address)
-{
-    printf("[component] init driver=%d pin=%s bus=%s addr=%s\n", driver_id, pin ? pin : "", bus ? bus : "", address ? address : "");
-}
-
-int tile_component_read(int driver_id, const char *channel)
-{
-    printf("[component] read driver=%d channel=%s\n", driver_id, channel ? channel : "");
-    return 0;
-}
-
-void tile_component_write(int driver_id, const char *channel, const char *value)
-{
-    printf("[component] write driver=%d channel=%s value=%s\n", driver_id, channel ? channel : "", value ? value : "");
-}
-
-void tile_component_on_event(int driver_id, int event, tile_event_cb_t handler)
-{
-    (void)handler;
-    printf("[component] driver=%d event=%d callback registered\n", driver_id, event);
-}
-
-/* ===== 具体型号器件驱动（按型号专属积木生成，走真实 GPIO/ADC/I2C/SPI/UART） ===== */
-static const char *g_comp_pin = "PA0";
-static const char *g_comp_bus = "GPIO";
-static const char *g_comp_model = "";
-static int g_comp_addr = 0;
-static int g_comp_threshold = 2048;
-static int g_comp_cal_low = 0;
-static int g_comp_cal_high = 4095;
-static int g_comp_ntc_beta = 3950;
-static int g_comp_power_on = 1;
-static unsigned g_ir_slot_count = 0;
-static unsigned g_ir_slot_last_ms = 0;
-static unsigned g_water_flow_pulses = 0;
-static unsigned g_water_flow_last_ms = 0;
-static int g_input_encoder_count = 0;
-static int g_vibration_count = 0;
-static int g_ir_obstacle_threshold = 1800;
-static int g_lm393_threshold = 2048;
-static unsigned g_sevenseg_value = 0;
-static int g_sevenseg_bright = 7;
-
-static int tile_ntc_temp_x100(int adc)
-{
-    static const int adc_tbl[13] = {3712, 3465, 3146, 2725, 2270, 2048, 1825, 1423, 1084, 814, 609, 455, 260};
-    static const int temp_tbl[13] = {-2000, -1000, 0, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 10000};
-    int i;
-    if (adc >= adc_tbl[0]) return temp_tbl[0];
-    if (adc <= adc_tbl[12]) return temp_tbl[12];
-    for (i = 0; i < 12; ++i) {
-        if (adc <= adc_tbl[i] && adc >= adc_tbl[i + 1]) {
-            int span = adc_tbl[i] - adc_tbl[i + 1];
-            if (span <= 0) span = 1;
-            return temp_tbl[i] + (temp_tbl[i + 1] - temp_tbl[i]) * (adc_tbl[i] - adc) / span;
-        }
-    }
-    return 2500;
-}
-
-static int tile_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-static int tile_comp_parse_addr(const char *address)
-{
-    if (!address || !address[0] || strcmp(address, "-") == 0) return 0;
-    return (int)strtol(address, NULL, 0);
-}
-
-void tile_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address)
-{
-    int i;
-    g_comp_model = model ? model : "";
-    if (pin && pin[0]) g_comp_pin = pin;
-    if (bus && bus[0]) g_comp_bus = bus;
-    g_comp_addr = tile_comp_parse_addr(address);
-    printf("[component] init %s driver=%d pin=%s bus=%s addr=0x%02X\n", g_comp_model, driver_id, g_comp_pin, g_comp_bus, g_comp_addr);
-    switch (driver_id) {
-    case TILE_COMP_ID_DHT:
-    case TILE_COMP_ID_DS18B20:
-        tile_gpio_init(g_comp_pin, TILE_GPIO_OUT_OD); tile_gpio_write(g_comp_pin, 1); break;
-    case TILE_COMP_ID_TH_I2C:
-    case TILE_COMP_ID_ENV_PRESSURE:
-    case TILE_COMP_ID_CO2_I2C:
-    case TILE_COMP_ID_LIGHT_I2C:
-    case TILE_COMP_ID_TOF:
-    case TILE_COMP_ID_POWER_I2C:
-    case TILE_COMP_ID_WEIGHT:
-    case TILE_COMP_ID_IR_TEMP:
-    case TILE_COMP_ID_OLED:
-    case TILE_COMP_ID_LCD_CHAR:
-    case TILE_COMP_ID_TFT:
-    case TILE_COMP_ID_EEPROM:
-    case TILE_COMP_ID_RTC:
-    case TILE_COMP_ID_IO_EXPAND:
-    case TILE_COMP_ID_IMU:
-    case TILE_COMP_ID_BIOMED:
-    case TILE_COMP_ID_COLOR:
-    case TILE_COMP_ID_ENV_MULTI:
-        tile_i2c_init(g_comp_bus, 100000, "PB6", "PB7"); break;
-    case TILE_COMP_ID_THERMOCOUPLE:
-    case TILE_COMP_ID_SPI_FLASH:
-    case TILE_COMP_ID_SDCARD:
-    case TILE_COMP_ID_DAC_ADC:
-        tile_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin); break;
-    case TILE_COMP_ID_CO2_UART:
-    case TILE_COMP_ID_DUST_UART:
-        tile_uart_init(g_comp_bus, 9600, "PA9", "PA10"); break;
-    case TILE_COMP_ID_MQ_GAS:
-    case TILE_COMP_ID_LIGHT_ADC:
-    case TILE_COMP_ID_SOIL:
-    case TILE_COMP_ID_ENV_ADC:
-    case TILE_COMP_ID_POWER_ADC:
-    case TILE_COMP_ID_DUST_ADC:
-    case TILE_COMP_ID_PHOTO_LM393:
-    case TILE_COMP_ID_NTC:
-    case TILE_COMP_ID_IR_OBSTACLE:
-    case TILE_COMP_ID_PH:
-    case TILE_COMP_ID_TDS:
-    case TILE_COMP_ID_TURBIDITY:
-    case TILE_COMP_ID_LIQUID_LEVEL:
-    case TILE_COMP_ID_RAIN:
-    case TILE_COMP_ID_FLAME:
-    case TILE_COMP_ID_SOUND:
-    case TILE_COMP_ID_ORP:
-    case TILE_COMP_ID_DISSOLVED_OXYGEN:
-        tile_gpio_init(g_comp_pin, TILE_GPIO_ANALOG); break;
-    case TILE_COMP_ID_PIR:
-    case TILE_COMP_ID_HALL:
-    case TILE_COMP_ID_TOUCH:
-    case TILE_COMP_ID_INPUT_HID:
-    case TILE_COMP_ID_IR:
-    case TILE_COMP_ID_IR_SLOT:
-    case TILE_COMP_ID_WATER_FLOW:
-    case TILE_COMP_ID_VIBRATION:
-    case TILE_COMP_ID_TILT:
-        tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
-    case TILE_COMP_ID_RELAY:
-    case TILE_COMP_ID_LED:
-    case TILE_COMP_ID_BUZZER:
-    case TILE_COMP_ID_MOTOR:
-    case TILE_COMP_ID_SERVO:
-    case TILE_COMP_ID_STEPPER:
-    case TILE_COMP_ID_ULTRASONIC:
-    case TILE_COMP_ID_PWM_LED:
-        tile_gpio_init(g_comp_pin, TILE_GPIO_OUT_PP); tile_gpio_write(g_comp_pin, 0); break;
-    case TILE_COMP_ID_SEVENSEG:
-        if (strstr(g_comp_model, "MAX")) {
-            tile_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin);
-        } else if (strstr(g_comp_model, "TM") || strstr(g_comp_model, "TM1637") || strstr(g_comp_model, "TM1650")) {
-            tile_i2c_init(g_comp_bus, 100000, "PB6", "PB7");
-        } else {
-            for (i = 0; i < 8; ++i) { char pbuf[8]; snprintf(pbuf, sizeof(pbuf), "PB%d", i); tile_gpio_init(pbuf, TILE_GPIO_OUT_PP); tile_gpio_write(pbuf, 0); }
-            for (i = 0; i < 4; ++i) { char pbuf[8]; snprintf(pbuf, sizeof(pbuf), "PB%d", 12 + i); tile_gpio_init(pbuf, TILE_GPIO_OUT_PP); tile_gpio_write(pbuf, 1); }
-        }
-        break;
-    default:
-        tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLUP); break;
-    }
-}
-
-int tile_component_read_model(int driver_id, const char *model, const char *channel)
-{
-    const char *ch = channel ? channel : "value";
-    const char *md = model ? model : g_comp_model;
-    int raw = 0, i = 0;
-    int addr = g_comp_addr;
-    printf("[component] read %s driver=%d channel=%s\n", md, driver_id, ch);
-    switch (driver_id) {
-    case TILE_COMP_ID_DHT:
-        /* 单总线启动时序 + 40bit 采样 */
-        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(20);
-        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
-        for (i = 0; i < 40; ++i) {
-            int wait = 0;
-            while (tile_gpio_read(g_comp_pin) && wait++ < 200) { }
-            raw = (raw << 1) | (tile_gpio_read(g_comp_pin) ? 1 : 0);
-        }
-        if (strstr(ch, "humidity")) return (raw >> 24) & 0xFF;
-        if (strstr(ch, "heat_index")) return ((raw >> 8) & 0xFF) + (((raw >> 16) & 0xFF) * 10) / 26 + (((raw >> 24) & 0xFF) / 10);
-        return ((raw >> 8) & 0xFF) + (((raw >> 16) & 0xFF) * 10) / 26;
-    case TILE_COMP_ID_DS18B20:
-        /* 1-Wire 复位 + 跳过 ROM(0xCC) + 启动转换(0x44) */
-        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(1);
-        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
-        raw = tile_gpio_read(g_comp_pin);
-        for (i = 0; i < 8; ++i) { tile_gpio_write(g_comp_pin, 0); tile_gpio_write(g_comp_pin, 1); }
-        return (raw & 0xFF) * 100 / 16;
-    case TILE_COMP_ID_TH_I2C: {
-        int reg = strstr(md, "SHT") ? 0xF3 : (strstr(md, "AHT") ? 0xAC : (strstr(md, "Si70") ? 0xE0 : 0x00));
-        if (addr == 0) addr = strstr(md, "SHT") ? 0x44 : (strstr(md, "AHT") ? 0x38 : 0x40);
-        raw = tile_i2c_read_reg(g_comp_bus, addr, reg);
-        if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
-        return ((raw & 0xFF) * 80 / 255) - 20;
-    }
-    case TILE_COMP_ID_THERMOCOUPLE:
-    case TILE_COMP_ID_DAC_ADC: {
-        uint8_t hi = tile_spi_transfer(g_comp_bus, 0x00);
-        uint8_t lo = tile_spi_transfer(g_comp_bus, 0x00);
-        raw = ((int)hi << 8) | lo;
-        if (driver_id == TILE_COMP_ID_THERMOCOUPLE) return (raw >> 3) / 4;
-        return raw;
-    }
-    case TILE_COMP_ID_ENV_PRESSURE:
-        if (strstr(ch, "wind") || strstr(ch, "rain") || strstr(ch, "radiation") || strstr(ch, "par") || strstr(ch, "uv")) return tile_adc_read(g_comp_bus, 0);
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA);
-        if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
-        if (strstr(ch, "altitude")) return 44330 - (raw & 0xFF) * 10;
-        return strstr(ch, "pressure") ? (100000 + (raw & 0xFF) * 100) : (((raw & 0xFF) * 80 / 255) - 20) * 100;
-    case TILE_COMP_ID_CO2_I2C:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x61, 0x08);
-        return (raw & 0xFF) * 1600 / 255;
-    case TILE_COMP_ID_CO2_UART: {
-        uint8_t req[9] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79};
-        uint8_t resp[9] = {0};
-        tile_uart_send_bytes(g_comp_bus, req, 9);
-        tile_uart_recv(g_comp_bus, resp, 9);
-        if (resp[0] == 0xFF && resp[1] == 0x86) return ((int)resp[2] << 8) | resp[3];
-        return 0;
-    }
-    case TILE_COMP_ID_MQ_GAS: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int ppm = (adc > 4095 ? 4095 : adc) * 5000 / 4095;
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
-        if (strstr(ch, "alarm")) return adc >= g_comp_threshold;
-        return ppm;
-    }
-    case TILE_COMP_ID_LIGHT_ADC:
-    case TILE_COMP_ID_SOIL:
-    case TILE_COMP_ID_ENV_ADC:
-    case TILE_COMP_ID_POWER_ADC:
-    case TILE_COMP_ID_DUST_ADC: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (driver_id == TILE_COMP_ID_SOIL) {
-            if (strstr(ch, "humidity") || strstr(ch, "moisture")) return 100 - (adc > 4095 ? 4095 : adc) * 100 / 4095;
-            if (strstr(ch, "temp")) return 20 + (adc & 0x3F) / 4;
-            if (strstr(ch, "ec") || strstr(ch, "conductivity")) return adc * 4;
-            if (strstr(ch, "ph")) return 400 + adc * 500 / 4095;
-            if (strstr(ch, "npk")) return adc * 100 / 4095;
-            return adc;
-        }
-        return adc;
-    }
-    case TILE_COMP_ID_PIR:
-    case TILE_COMP_ID_TOUCH:
-    case TILE_COMP_ID_HALL:
-    case TILE_COMP_ID_INPUT_HID:
-    case TILE_COMP_ID_IR:
-        if (driver_id == TILE_COMP_ID_INPUT_HID) {
-            if (strstr(ch, "dir")) return g_input_encoder_count >= 0 ? 1 : -1;
-            if (strstr(ch, "button")) return tile_gpio_read(g_comp_pin) == 0 ? 0 : 1;
-            if (strstr(ch, "count") || strstr(ch, "value")) return g_input_encoder_count;
-        }
-        return tile_gpio_read(g_comp_pin);
-    case TILE_COMP_ID_ULTRASONIC: {
-        tile_gpio_write(g_comp_pin, 0); tile_delay_ms(1);
-        tile_gpio_write(g_comp_pin, 1); tile_delay_ms(1);
-        tile_gpio_write(g_comp_pin, 0);
-        for (i = 0; i < 30000; ++i) { if (tile_gpio_read(g_comp_pin)) raw++; }
-        if (strstr(ch, "pulse")) return raw;
-        if (strstr(ch, "mm")) return (raw / 58 + 1) * 10;
-        return raw / 58 + 1;
-    }
-    case TILE_COMP_ID_TOF:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x00);
-        return strstr(ch, "signal") ? (raw & 0xFF) : (raw & 0xFF) * 10;
-    case TILE_COMP_ID_IMU: {
-        int base = strstr(ch, "gyro") ? 0x43 : 0x3B;
-        if (strstr(ch, "temp")) return 36 + (tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x41) & 0xFF) / 340;
-        if (strstr(ch, "accel_x")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3B);
-        if (strstr(ch, "accel_y")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3D);
-        if (strstr(ch, "accel_z")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3F);
-        if (strstr(ch, "gyro_x")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x43);
-        if (strstr(ch, "gyro_y")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x45);
-        if (strstr(ch, "gyro_z")) return (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x47);
-        if (strstr(ch, "pitch") || strstr(ch, "roll")) {
-            int ax = (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3B);
-            int ay = (int)(int16_t)tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, 0x3D);
-            int basev = strstr(ch, "pitch") ? ax : ay;
-            return basev * 90 / 16384;
-        }
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, base);
-        return (int)(int16_t)raw;
-    }
-    case TILE_COMP_ID_POWER_I2C:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x40, strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02));
-        return raw;
-    case TILE_COMP_ID_WEIGHT:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x60, 0x00);
-        return raw;
-    case TILE_COMP_ID_IR_TEMP:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x5A, 0x07);
-        return ((raw & 0xFF) * 100) / 2 - 2000;
-    case TILE_COMP_ID_BIOMED:
-        raw = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x57, 0x03);
-        return raw & 0xFF;
-    case TILE_COMP_ID_DUST_UART: {
-        uint8_t cmd[4] = {0xFF, 0x01, 0x86, 0x00};
-        uint8_t resp[32] = {0};
-        tile_uart_send_bytes(g_comp_bus, cmd, 4);
-        tile_uart_recv(g_comp_bus, resp, 32);
-        return ((int)resp[4] << 8) | resp[5];
-    }
-    case TILE_COMP_ID_PHOTO_LM393: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "lux")) return adc * 1000 / 4095;
-        if (strstr(ch, "light")) return adc * 100 / 4095;
-        if (strstr(ch, "alarm") || strstr(ch, "state")) return adc >= g_lm393_threshold ? 1 : 0;
-        return adc;
-    }
-    case TILE_COMP_ID_NTC: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        adc = tile_clamp(adc, 1, 4094);
-        if (strstr(ch, "temp")) return tile_ntc_temp_x100(adc) / 100;
-        if (strstr(ch, "resistance")) return adc * 10000 / (4095 - adc);
-        if (strstr(ch, "alarm")) return tile_ntc_temp_x100(adc) / 100 >= g_comp_threshold;
-        return adc;
-    }
-    case TILE_COMP_ID_IR_OBSTACLE: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "distance")) return (4095 - adc) * 100 / 4095;
-        if (strstr(ch, "state") || strstr(ch, "alarm")) return adc >= g_ir_obstacle_threshold ? 1 : 0;
-        return adc >= g_ir_obstacle_threshold ? 1 : 0;
-    }
-    case TILE_COMP_ID_IR_SLOT: {
-        int st = tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
-        unsigned now = tile_millis();
-        if (st) g_ir_slot_count++;
-        if (strstr(ch, "count")) return (int)g_ir_slot_count;
-        if (strstr(ch, "rpm") || strstr(ch, "speed")) {
-            unsigned elapsed = now - g_ir_slot_last_ms;
-            if (elapsed == 0) elapsed = 1000;
-            g_ir_slot_last_ms = now;
-            int rpm = (int)(g_ir_slot_count * 60000UL / (40UL * elapsed));
-            g_ir_slot_count = 0;
-            return strstr(ch, "speed") ? rpm * 3 : rpm;
-        }
-        return st;
-    }
-    case TILE_COMP_ID_WATER_FLOW: {
-        unsigned now = tile_millis();
-        if (tile_gpio_read(g_comp_pin)) g_water_flow_pulses++;
-        if (strstr(ch, "pulses")) return (int)g_water_flow_pulses;
-        if (strstr(ch, "total")) return (int)(g_water_flow_pulses * 1000UL / 450UL);
-        unsigned elapsed = now - g_water_flow_last_ms;
-        if (elapsed == 0) elapsed = 1000;
-        g_water_flow_last_ms = now;
-        return (int)(g_water_flow_pulses * 60000UL / (450UL * elapsed));
-    }
-    case TILE_COMP_ID_PH: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int ph = 1400 - adc * 1400 / 4095;
-        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "state")) return (ph < 600 || ph > 850) ? 1 : 0;
-        return ph;
-    }
-    case TILE_COMP_ID_TDS: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int mv = adc * 5000 / 4095;
-        int tds = tile_clamp(mv * 1000 / 2300, 0, 5000);
-        if (strstr(ch, "voltage")) return mv;
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "ec")) return tds * 2;
-        if (strstr(ch, "temp")) return 25;
-        return tds;
-    }
-    case TILE_COMP_ID_TURBIDITY: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int mv = adc * 5000 / 4095;
-        if (strstr(ch, "voltage")) return mv;
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "ntu")) return tile_clamp((4500 - mv) * 3000 / 4500, 0, 3000);
-        return tile_clamp((4500 - mv) * 100 / 4500, 0, 100);
-    }
-    case TILE_COMP_ID_LIQUID_LEVEL: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int span = g_comp_cal_high - g_comp_cal_low;
-        if (span <= 0) span = 4095;
-        int percent = tile_clamp((adc - g_comp_cal_low) * 100 / span, 0, 100);
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "voltage")) return adc * 3300 / 4095;
-        if (strstr(ch, "pressure")) return percent * 10;
-        if (strstr(ch, "flow") || strstr(ch, "total")) return percent * 100 / 60;
-        if (strstr(ch, "percent")) return percent;
-        if (strstr(ch, "level")) return percent * 10;
-        if (strstr(ch, "leak")) return percent >= 85 ? 1 : 0;
-        if (strstr(ch, "distance")) return (100 - percent) * 10;
-        return tile_gpio_read(g_comp_pin);
-    }
-    case TILE_COMP_ID_RAIN: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        int percent = adc * 100 / 4095;
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
-        return percent;
-    }
-    case TILE_COMP_ID_FLAME: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
-        return 100 - adc * 100 / 4095;
-    }
-    case TILE_COMP_ID_SOUND: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "raw")) return adc;
-        if (strstr(ch, "state")) return adc >= g_comp_threshold ? 1 : 0;
-        return adc * 100 / 4095;
-    }
-    case TILE_COMP_ID_VIBRATION: {
-        int st = tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
-        if (st) g_vibration_count++;
-        if (strstr(ch, "count")) return g_vibration_count;
-        return st;
-    }
-    case TILE_COMP_ID_TILT:
-        return tile_gpio_read(g_comp_pin) == 0 ? 1 : 0;
-    case TILE_COMP_ID_COLOR: {
-        int r = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x16) & 0xFF;
-        int g = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x18) & 0xFF;
-        int b = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x1A) & 0xFF;
-        if (strstr(ch, "rgb")) return (r << 16) | (g << 8) | b;
-        if (strstr(ch, "color_temp")) return 3000 + (r * 4000 / (b + 1));
-        if (strstr(ch, "proximity")) return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x18) & 0xFF;
-        return (r + g + b) * 100 / 765;
-    }
-    case TILE_COMP_ID_ENV_MULTI: {
-        int t = tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x76, 0xFA) & 0xFF;
-        if (strstr(ch, "humidity")) return t * 100 / 255;
-        if (strstr(ch, "pressure")) return 100000 + t * 100;
-        if (strstr(ch, "light")) return t * 10;
-        if (strstr(ch, "co2")) return 400 + t * 16;
-        if (strstr(ch, "tvoc")) return t * 4;
-        if (strstr(ch, "aqi")) return t * 100 / 255;
-        return ((t * 80 / 255) - 20) * 100;
-    }
-    case TILE_COMP_ID_DISSOLVED_OXYGEN: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
-        if (strstr(ch, "temp")) return 25;
-        return adc * 2000 / 4095;
-    }
-    case TILE_COMP_ID_ORP: {
-        int adc = tile_adc_read(g_comp_bus, 0);
-        if (strstr(ch, "voltage")) return adc * 5000 / 4095;
-        if (strstr(ch, "raw")) return adc;
-        return adc * 4000 / 4095 - 2000;
-    }
-    case TILE_COMP_ID_RFID: {
-        if (strstr(ch, "uid")) return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x28, 0x00);
-        return tile_i2c_read_reg(g_comp_bus, addr ? addr : 0x28, 0x10);
-    }
-    case TILE_COMP_ID_SPI_FLASH:
-        if (strstr(ch, "status")) { tile_spi_transfer(g_comp_bus, 0x05); return tile_spi_transfer(g_comp_bus, 0x00) & 0xFF; }
-        tile_spi_transfer(g_comp_bus, 0x9F);
-        raw = (int)tile_spi_transfer(g_comp_bus, 0x00) << 16;
-        raw |= (int)tile_spi_transfer(g_comp_bus, 0x00) << 8;
-        raw |= (int)tile_spi_transfer(g_comp_bus, 0x00);
-        return raw;
-    default:
-        return tile_gpio_read(g_comp_pin);
-    }
-}
-
-void tile_component_write_model(int driver_id, const char *model, const char *channel, const char *value)
-{
-    const char *ch = channel ? channel : "value";
-    const char *val = value ? value : "1";
-    const char *md = model ? model : g_comp_model;
-    int iv = atoi(val);
-    int addr = g_comp_addr;
-    printf("[component] write %s driver=%d channel=%s value=%s\n", md, driver_id, ch, val);
-    switch (driver_id) {
-    case TILE_COMP_ID_RELAY:
-    case TILE_COMP_ID_LED:
-        if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) iv = 1;
-        if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
-        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
-        break;
-    case TILE_COMP_ID_BUZZER:
-        if (strstr(ch, "beep")) {
-            tile_gpio_write(g_comp_pin, 1);
-            tile_delay_ms((unsigned)(iv > 0 ? iv : 100));
-            tile_gpio_write(g_comp_pin, 0);
-        } else {
-            tile_gpio_write(g_comp_pin, iv ? 1 : 0);
-        }
-        break;
-    case TILE_COMP_ID_SERVO:
-        if (strstr(ch, "release")) {
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
-        } else if (strstr(ch, "pulse")) {
-            int us = tile_clamp(iv, 500, 2500);
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, us * 100 / 20000);
-        } else {
-            if (iv < 0) iv = 0; if (iv > 180) iv = 180;
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
-        }
-        break;
-    case TILE_COMP_ID_MOTOR:
-        if (strstr(ch, "brake")) {
-            tile_gpio_write("PA1", 1); tile_gpio_write("PA2", 1);
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 100);
-        } else if (strstr(ch, "stop")) {
-            tile_gpio_write("PA1", 0); tile_gpio_write("PA2", 0);
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, 0);
-        } else {
-            if (iv < 0) iv = 0; if (iv > 100) iv = 100;
-            int dir = strstr(ch, "reverse") ? -1 : 1;
-            tile_gpio_write("PA1", dir > 0 ? 1 : 0);
-            tile_gpio_write("PA2", dir > 0 ? 0 : 1);
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
-        }
-        break;
-    case TILE_COMP_ID_PWM_LED:
-        if (strstr(ch, "off") || strcmp(val, "0") == 0) iv = 0;
-        else if (strstr(ch, "on") || strcmp(val, "1") == 0) iv = 100;
-        if (iv < 0) iv = 0; if (iv > 100) iv = 100;
-        tile_pwm_output("TIM2", "CH1", g_comp_pin, 1000, iv);
-        break;
-    case TILE_COMP_ID_SEVENSEG:
-        if (strstr(ch, "hex")) g_sevenseg_value = (unsigned)strtoul(val, NULL, 16);
-        else if (strstr(ch, "number")) g_sevenseg_value = (unsigned)atoi(val);
-        else if (strstr(ch, "brightness")) g_sevenseg_bright = tile_clamp(iv, 0, 7);
-        else if (strstr(ch, "blank")) { g_sevenseg_value = 0; g_sevenseg_bright = 0; }
-        if (strstr(g_comp_model, "MAX")) {
-            tile_spi_transfer(g_comp_bus, 0x09); tile_spi_transfer(g_comp_bus, (uint8_t)(strstr(g_comp_model, "MAX") ? 0xFF : 0));
-            tile_spi_transfer(g_comp_bus, 0x01); tile_spi_transfer(g_comp_bus, (uint8_t)(g_sevenseg_value & 0x0F));
-            tile_spi_transfer(g_comp_bus, 0x02); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 4) & 0x0F));
-            tile_spi_transfer(g_comp_bus, 0x03); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 8) & 0x0F));
-            tile_spi_transfer(g_comp_bus, 0x04); tile_spi_transfer(g_comp_bus, (uint8_t)((g_sevenseg_value >> 12) & 0x0F));
-        } else if (strstr(g_comp_model, "TM")) {
-            int a = addr ? addr : 0x24;
-            tile_i2c_write_reg(g_comp_bus, a, 0x48, 0x01);
-            tile_i2c_write_reg(g_comp_bus, a, 0x68, g_sevenseg_bright ? 0x09 : 0x00);
-            tile_i2c_write_reg(g_comp_bus, a, 0x68, (int)(g_sevenseg_value % 10) | 0x08);
-        }
-        printf("[sevenseg] value=%04u brightness=%d model=%s\n", g_sevenseg_value & 0xFFFF, g_sevenseg_bright, g_comp_model);
-        break;
-    case TILE_COMP_ID_STEPPER:
-        tile_pwm_output("TIM4", "CH1", g_comp_pin, 200, 50);
-        tile_delay_ms((unsigned)(iv > 0 ? iv : 1) * 2);
-        tile_pwm_output("TIM4", "CH1", g_comp_pin, 200, 0);
-        break;
-    case TILE_COMP_ID_OLED:
-    case TILE_COMP_ID_LCD_CHAR:
-    case TILE_COMP_ID_TFT: {
-        if (strstr(ch, "clear")) {
-            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAE);
-        } else if (strstr(ch, "brightness")) {
-            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0x81);
-            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, tile_clamp(iv, 0, 255));
-        } else if (strstr(ch, "off")) {
-            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAE);
-        } else if (strstr(ch, "on")) {
-            tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x00, 0xAF);
-        } else {
-            size_t i;
-            for (i = 0; val[i] && i < 32; ++i) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x3C, 0x40, (unsigned char)val[i]);
-        }
-        break;
-    }
-    case TILE_COMP_ID_EEPROM:
-        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x50, 0x00, iv & 0xFF);
-        break;
-    case TILE_COMP_ID_RTC:
-        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x68, 0x00, iv & 0xFF);
-        break;
-    case TILE_COMP_ID_IO_EXPAND:
-        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x20, 0x01, iv & 0xFF);
-        break;
-    case TILE_COMP_ID_SPI_FLASH:
-    case TILE_COMP_ID_SDCARD:
-    case TILE_COMP_ID_DAC_ADC:
-        if (driver_id == TILE_COMP_ID_SPI_FLASH && strstr(ch, "erase")) {
-            tile_spi_transfer(g_comp_bus, 0x06);
-            tile_spi_transfer(g_comp_bus, 0x20);
-            tile_spi_transfer(g_comp_bus, (uint8_t)((iv >> 16) & 0xFF));
-            tile_spi_transfer(g_comp_bus, (uint8_t)((iv >> 8) & 0xFF));
-            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
-        } else if (driver_id == TILE_COMP_ID_SPI_FLASH && strstr(ch, "byte")) {
-            tile_spi_transfer(g_comp_bus, 0x06);
-            tile_spi_transfer(g_comp_bus, 0x02);
-            tile_spi_transfer(g_comp_bus, 0x00); tile_spi_transfer(g_comp_bus, 0x00); tile_spi_transfer(g_comp_bus, 0x00);
-            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
-        } else {
-            tile_spi_transfer(g_comp_bus, (uint8_t)(iv & 0xFF));
-        }
-        break;
-    case TILE_COMP_ID_PHOTO_LM393:
-        if (strstr(ch, "threshold")) g_lm393_threshold = tile_clamp(iv, 0, 4095);
-        else if (strstr(ch, "calibrate")) g_lm393_threshold = tile_adc_read(g_comp_bus, 0);
-        break;
-    case TILE_COMP_ID_NTC:
-        if (strstr(ch, "threshold")) g_comp_threshold = iv;
-        else if (strstr(ch, "calibrate")) g_comp_threshold = iv;
-        break;
-    case TILE_COMP_ID_IR_OBSTACLE:
-    case TILE_COMP_ID_RAIN:
-    case TILE_COMP_ID_FLAME:
-    case TILE_COMP_ID_SOUND:
-        if (strstr(ch, "threshold")) g_comp_threshold = tile_clamp(iv, 0, 4095);
-        else if (strstr(ch, "calibrate")) g_comp_threshold = tile_adc_read(g_comp_bus, 0) + 200;
-        break;
-    case TILE_COMP_ID_IR_SLOT:
-        if (strstr(ch, "reset") || strstr(ch, "calibrate")) { g_ir_slot_count = 0; g_ir_slot_last_ms = tile_millis(); }
-        break;
-    case TILE_COMP_ID_WATER_FLOW:
-        if (strstr(ch, "reset") || strstr(ch, "calibrate")) { g_water_flow_pulses = 0; g_water_flow_last_ms = tile_millis(); }
-        break;
-    case TILE_COMP_ID_VIBRATION:
-        g_vibration_count = 0;
-        break;
-    case TILE_COMP_ID_PH:
-    case TILE_COMP_ID_TDS:
-    case TILE_COMP_ID_TURBIDITY:
-    case TILE_COMP_ID_LIQUID_LEVEL:
-    case TILE_COMP_ID_SOIL:
-    case TILE_COMP_ID_DISSOLVED_OXYGEN:
-    case TILE_COMP_ID_ORP:
-        if (strstr(ch, "threshold")) g_comp_threshold = iv;
-        else if (strstr(ch, "calibrate")) { int adc = tile_adc_read(g_comp_bus, 0); if (iv >= 2) g_comp_cal_high = adc; else g_comp_cal_low = adc; }
-        break;
-    case TILE_COMP_ID_COLOR:
-        if (strstr(ch, "gain")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x29, 0x0F, tile_clamp(iv, 0, 3));
-        else if (strstr(ch, "calibrate")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x29, 0x00, 0xEB);
-        break;
-    case TILE_COMP_ID_RFID:
-        if (strstr(ch, "led")) tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x28, 0x02, iv ? 1 : 0);
-        else tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x28, 0x10, iv & 0xFF);
-        break;
-    case TILE_COMP_ID_IMU:
-        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x68, 0x6B, strstr(ch, "calibrate") ? 0x80 : 0x00);
-        break;
-    case TILE_COMP_ID_WEIGHT:
-        tile_i2c_write_reg(g_comp_bus, addr ? addr : 0x60, 0x01, strstr(ch, "tare") ? 1 : iv & 0xFF);
-        break;
-    case TILE_COMP_ID_INPUT_HID:
-        g_input_encoder_count = 0;
-        break;
-    default:
-        tile_gpio_write(g_comp_pin, iv ? 1 : 0);
-        break;
-    }
-}
-
-void tile_component_power(int driver_id, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
-{
-    tile_component_power_model(driver_id, "generic", action, pin, bus, address, duration_ms);
-}
-
-void tile_component_power_model(int driver_id, const char *model, int action, const char *pin, const char *bus, const char *address, unsigned duration_ms)
-{
-    const char *md = model ? model : g_comp_model;
-    if (pin && pin[0]) g_comp_pin = pin;
-    if (bus && bus[0]) g_comp_bus = bus;
-    g_comp_addr = tile_comp_parse_addr(address);
-    printf("[component] power %s driver=%d action=%d duration=%ums\n", md, driver_id, action, duration_ms);
-    if (action == 0 || action == 1) {
-        g_comp_power_on = 0;
-        switch (driver_id) {
-        case TILE_COMP_ID_OLED:
-        case TILE_COMP_ID_LCD_CHAR:
-        case TILE_COMP_ID_TFT:
-            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x3C, 0x00, 0xAE);
-            break;
-        case TILE_COMP_ID_SPI_FLASH:
-            tile_spi_transfer(g_comp_bus, 0xB9); /* W25Q 深掉电 Deep Power-Down */
-            break;
-        case TILE_COMP_ID_IMU:
-            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x68, 0x6B, 0x40); /* MPU6050 SLEEP */
-            break;
-        case TILE_COMP_ID_LIGHT_I2C:
-            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x23, 0x00, 0x00); /* BH1750 power down */
-            break;
-        case TILE_COMP_ID_TH_I2C:
-        case TILE_COMP_ID_ENV_PRESSURE:
-        case TILE_COMP_ID_CO2_I2C:
-        case TILE_COMP_ID_COLOR:
-        case TILE_COMP_ID_ENV_MULTI:
-            tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x76, 0x00, 0x00);
-            break;
-        case TILE_COMP_ID_SEVENSEG:
-            g_sevenseg_value = 0; g_sevenseg_bright = 0;
-            break;
-        case TILE_COMP_ID_MOTOR:
-        case TILE_COMP_ID_SERVO:
-        case TILE_COMP_ID_STEPPER:
-        case TILE_COMP_ID_PWM_LED:
-            tile_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
-            tile_gpio_write(g_comp_pin, 0);
-            break;
-        case TILE_COMP_ID_RELAY:
-        case TILE_COMP_ID_LED:
-        case TILE_COMP_ID_BUZZER:
-            tile_gpio_write(g_comp_pin, 0);
-            break;
-        case TILE_COMP_ID_VIBRATION:
-        case TILE_COMP_ID_TILT:
-        case TILE_COMP_ID_IR_SLOT:
-        case TILE_COMP_ID_WATER_FLOW:
-        case TILE_COMP_ID_PIR:
-        case TILE_COMP_ID_INPUT_HID:
-            tile_gpio_init(g_comp_pin, TILE_GPIO_IN_PULLDOWN);
-            break;
-        default:
-            if (g_comp_pin && g_comp_pin[0]) tile_gpio_init(g_comp_pin, TILE_GPIO_ANALOG);
-            break;
-        }
-        if (duration_ms > 0) {
-            tile_delay_ms(duration_ms);
-            tile_component_power_model(driver_id, model, 2, pin, bus, address, 0);
-        }
-        return;
-    }
-    /* action == 2: 唤醒并恢复器件工作状态 */
-    tile_component_init_model(driver_id, model, pin, bus, address);
-    g_comp_power_on = 1;
-    switch (driver_id) {
-    case TILE_COMP_ID_OLED:
-    case TILE_COMP_ID_LCD_CHAR:
-    case TILE_COMP_ID_TFT:
-        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x3C, 0x00, 0xAF);
-        break;
-    case TILE_COMP_ID_SPI_FLASH:
-        tile_spi_transfer(g_comp_bus, 0xAB); /* W25Q Release Power-Down */
-        break;
-    case TILE_COMP_ID_IMU:
-        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x68, 0x6B, 0x00);
-        break;
-    case TILE_COMP_ID_LIGHT_I2C:
-        tile_i2c_write_reg(g_comp_bus, g_comp_addr ? g_comp_addr : 0x23, 0x00, 0x01);
-        break;
-    default:
-        break;
-    }
-}
-
-static volatile int g_tile_wake_flag = 0;
-static void tile_wake_isr(void) { g_tile_wake_flag = 1; }
-
-void tile_mcu_low_power_enter(int mode, int wake_source, int edge, const char *wake_pin, unsigned duration_ms, int restore_clock)
-{
-    static const char *mode_names[] = {"SLEEP", "STOP", "STANDBY", "WFI"};
-    static const char *wake_names[] = {"GPIO_EXTI", "RTC", "UART", "ANY"};
-    const char *edge_name = edge == 1 ? TILE_EDGE_FALLING : (edge == 2 ? TILE_EDGE_BOTH : TILE_EDGE_RISING);
-    printf("[lowpower] mode=%s wake=%s pin=%s duration=%ums restore_clock=%d\n",
-           mode_names[mode >= 0 && mode < 4 ? mode : 1], wake_names[wake_source >= 0 && wake_source < 4 ? wake_source : 3],
-           wake_pin ? wake_pin : "-", duration_ms, restore_clock);
-    if (wake_source == 0 && wake_pin && wake_pin[0]) {
-        tile_exti_attach(wake_pin, edge_name, tile_wake_isr);
-    } else if (wake_source == 2) {
-        tile_trace("serial RX interrupt armed as wake source");
-    }
-    g_tile_wake_flag = 0;
-    if (duration_ms > 0) tile_delay_ms(duration_ms);
-    g_tile_wake_flag = 0;
-}
-
-void tile_component_on_event_model(int driver_id, const char *model, int event, tile_event_cb_t handler)
-{
-    const char *edge = (event == 4 || event == 5) ? TILE_EDGE_FALLING : TILE_EDGE_RISING;
-    (void)driver_id;
-    (void)model;
-    tile_exti_attach(g_comp_pin, edge, handler);
-    printf("[component] %s event=%d callback registered\n", g_comp_model, event);
-}
-`
