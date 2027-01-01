@@ -22,13 +22,14 @@ var remixIconFS embed.FS
 const remixIconDir = "assets/icons/remix"
 
 var (
-	remixOnce      sync.Once
-	remixIcons     map[string]*ui.SVG
-	remixMenuCache sync.Map // icon name -> *mygo.MenuIcon (or nil)
+	remixIndexOnce  sync.Once
+	remixIconNames_ map[string]bool // available icon name -> true, built from directory only
+	remixIconCache  sync.Map        // icon name -> *ui.SVG, parsed lazily on demand
+	remixMenuCache  sync.Map        // icon name -> *mygo.MenuIcon (or nil)
 )
 
-func loadRemixIcons() {
-	remixIcons = map[string]*ui.SVG{}
+func loadRemixIconIndex() {
+	remixIconNames_ = map[string]bool{}
 	entries, err := fs.ReadDir(remixIconFS, remixIconDir)
 	if err != nil {
 		return
@@ -37,15 +38,7 @@ func loadRemixIcons() {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".svg") {
 			continue
 		}
-		data, err := remixIconFS.ReadFile(remixIconDir + "/" + entry.Name())
-		if err != nil {
-			continue
-		}
-		svg, err := ui.ParseSVG(data)
-		if err != nil {
-			continue
-		}
-		remixIcons[strings.TrimSuffix(entry.Name(), ".svg")] = svg
+		remixIconNames_[strings.TrimSuffix(entry.Name(), ".svg")] = true
 	}
 }
 
@@ -65,25 +58,48 @@ func resolveRemixName(name string) string {
 	return name
 }
 
-// remixIcon returns the parsed SVG for a Remix Icon name (without .svg). Any
+func loadRemixIcon(name string) *ui.SVG {
+	if name == "" {
+		return nil
+	}
+	if cached, ok := remixIconCache.Load(name); ok {
+		return cached.(*ui.SVG)
+	}
+	remixIndexOnce.Do(loadRemixIconIndex)
+	if !remixIconNames_[name] {
+		return nil
+	}
+	data, err := remixIconFS.ReadFile(remixIconDir + "/" + name + ".svg")
+	if err != nil {
+		return nil
+	}
+	svg, err := ui.ParseSVG(data)
+	if err != nil {
+		return nil
+	}
+	remixIconCache.Store(name, svg)
+	return svg
+}
+
+// remixIcon returns the parsed SVG for a Remix Icon name (without .svg). Icons
+// are parsed lazily on first use so startup only pays for visible glyphs. Any
 // unexpected name falls back to a visible question mark rather than a blank
 // hole, so a missing asset can never break layout.
 func remixIcon(name string) *ui.SVG {
-	remixOnce.Do(loadRemixIcons)
 	name = resolveRemixName(name)
-	if s := remixIcons[name]; s != nil {
+	if s := loadRemixIcon(name); s != nil {
 		return s
 	}
-	if s := remixIcons["question-line"]; s != nil {
+	if s := loadRemixIcon("question-line"); s != nil {
 		return s
 	}
-	return remixIcons["close-line"]
+	return loadRemixIcon("close-line")
 }
 
 func remixIconNames() []string {
-	remixOnce.Do(loadRemixIcons)
-	out := make([]string, 0, len(remixIcons))
-	for name := range remixIcons {
+	remixIndexOnce.Do(loadRemixIconIndex)
+	out := make([]string, 0, len(remixIconNames_))
+	for name := range remixIconNames_ {
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -91,8 +107,8 @@ func remixIconNames() []string {
 }
 
 func hasRemixIcon(name string) bool {
-	remixOnce.Do(loadRemixIcons)
-	return remixIcons[name] != nil
+	remixIndexOnce.Do(loadRemixIconIndex)
+	return remixIconNames_[resolveRemixName(name)]
 }
 
 // remixMenuIcon converts a Remix SVG into the native template menu icon format
@@ -117,7 +133,7 @@ func remixMenuIcon(name string) ui.MenuIcon {
 
 // menuItem adds a Remix Icon to a native menu item.
 func menuItem(m *ui.Menu, iconName, label string) *ui.MenuItem {
-	it := m.Item(label)
+	it := m.Item(T(label))
 	if icon := remixMenuIcon(iconName); icon != nil {
 		it.Icon(icon)
 	}
@@ -135,74 +151,84 @@ func iconElem(c *ui.Context, name string, size float32) ui.Element {
 
 // iconButton is the standard icon+label toolbar button.
 func iconButton(c *ui.Context, iconName, label, tip string) ui.Element {
-	b := ui.Button(c, "").Gap(6).Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	tip = T(tip)
+	b := buttonT(c, "").Gap(6).Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
 	b.Children(func() {
 		iconElem(c, iconName, 15)
 		if label != "" {
-			ui.Text(c, label).FontSize(12).SingleLine()
+			textT(c, label).FontSize(12).SingleLine()
 		}
 	})
-	return b
+	b = colorsOnly(b)
+	return pressState(b, b.Pressed(), 0.04)
 }
 
 // primaryIconButton is the accent-colored primary action with an icon.
 func primaryIconButton(c *ui.Context, iconName, label, tip string) ui.Element {
-	b := ui.PrimaryButton(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	tip = T(tip)
+	b := primaryButtonT(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
 	b.Children(func() {
 		iconElem(c, iconName, 15)
 		if label != "" {
-			ui.Text(c, label).FontSize(12).SingleLine()
+			textT(c, label).FontSize(12).SingleLine()
 		}
 	})
-	return b
+	b = colorsOnly(b)
+	return pressState(b, b.Pressed(), 0.04)
 }
 
 // iconButtonCompact is the smaller icon+label button used in sidebars,
 // inspector rows and dense toolbars.
 func iconButtonCompact(c *ui.Context, iconName, label, tip string) ui.Element {
-	b := ui.Button(c, "").Gap(5).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+	tip = T(tip)
+	b := buttonT(c, "").Gap(5).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
 	b.Children(func() {
 		iconElem(c, iconName, 13.5)
 		if label != "" {
-			ui.Text(c, label).FontSize(11.5).SingleLine()
+			textT(c, label).FontSize(11.5).SingleLine()
 		}
 	})
-	return b
+	b = colorsOnly(b)
+	return pressState(b, b.Pressed(), 0.035)
 }
 
 // iconButtonSmall is the smallest icon+label button for compact rows and
 // dialogs.
 func iconButtonSmall(c *ui.Context, iconName, label, tip string) ui.Element {
-	b := ui.Button(c, "").Gap(4).Padding(3, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
+	tip = T(tip)
+	b := buttonT(c, "").Gap(4).Padding(3, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
 	b.Children(func() {
 		iconElem(c, iconName, 12.5)
 		if label != "" {
-			ui.Text(c, label).FontSize(10.5).SingleLine()
+			textT(c, label).FontSize(10.5).SingleLine()
 		}
 	})
-	return b
+	b = colorsOnly(b)
+	return pressState(b, b.Pressed(), 0.035)
 }
 
 // iconOnlyButton is a pure icon toolbar button; the tooltip carries the label.
 func iconOnlyButton(c *ui.Context, iconName, tip string) ui.Element {
-	b := ui.Button(c, "").Padding(5, 7).Radius(7).Cursor(ui.CursorPointer)
+	tip = T(tip)
+	b := buttonT(c, "").Padding(5, 7).Radius(7).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
 	b.Children(func() { iconElem(c, iconName, 16) })
-	return b
+	b = colorsOnly(b)
+	return pressState(b, b.Pressed(), 0.04)
 }
 
 // iconHeadingRow is a section heading with a leading Remix Icon.
@@ -210,7 +236,7 @@ func iconHeadingRow(c *ui.Context, p palette, iconName, title string) ui.Element
 	row := ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0)
 	row.Children(func() {
 		ui.Icon(c, remixIcon(iconName)).FontSize(15).Shrink(0).TextColor(p.Accent)
-		ui.Text(c, title).FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+		textT(c, title).FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
 	})
 	return row
 }
@@ -220,7 +246,7 @@ func iconBadge(c *ui.Context, iconName, text string, fg, bg ui.Color) ui.Element
 	e := ui.Row(c).AlignItems(ui.Center).Gap(3).Padding(1, 5).Radius(5).Background(bg).Shrink(0)
 	e.Children(func() {
 		ui.Icon(c, remixIcon(iconName)).FontSize(10.5).TextColor(fg).Shrink(0)
-		ui.Text(c, text).FontSize(9.5).TextColor(fg).SingleLine()
+		textT(c, text).FontSize(9.5).TextColor(fg).SingleLine()
 	})
 	return e
 }
@@ -263,6 +289,8 @@ func componentGroupIconName(group string) string {
 		return "lightbulb-line"
 	case "存储与接口":
 		return "database-2-line"
+	case BoardComponentGroup:
+		return "cpu-line"
 	}
 	return "cpu-line"
 }
@@ -339,6 +367,24 @@ func componentIconName(cs ComponentSpec) string {
 		return "shape-line"
 	case "dac_adc":
 		return "equalizer-line"
+	case "board_dht":
+		return "thermometer-line"
+	case "board_opamp":
+		return "heart-pulse-line"
+	case "board_logic":
+		return "git-branch-line"
+	case "board_adc_dac":
+		return "equalizer-line"
+	case "board_mosfet":
+		return "toggle-line"
+	case "board_power":
+		return "battery-charge-line"
+	case "board_interface_spi", "board_interface_uart":
+		return "router-line"
+	case "board_display_driver":
+		return "tv-line"
+	case "board_env_sensor":
+		return "cloud-line"
 	}
 	return componentGroupIconName(cs.Group)
 }
@@ -355,6 +401,8 @@ func categoryIconName(cat string) string {
 		return "flow-chart"
 	case CatPeripheral, "GPIO / 外设", "通信总线":
 		return "cpu-line"
+	case CatSignal:
+		return "heart-pulse-line"
 	case CatTool:
 		return "tools-line"
 	case CatConfig:
@@ -396,9 +444,11 @@ func blockIconName(def *BlockDef) string {
 		return "edit-line"
 	case "call.routine":
 		return "function-line"
-	case "gpio.init", "gpio.write", "gpio.read", "gpio.toggle":
-		return "plug-line"
-	case "uart.init", "uart.send", "uart.recv", "uart.rx_isr":
+	case "gpio.init", "gpio.write", "gpio.read", "gpio.toggle", "key.init", "key.scan", "key.read", "key.combo":
+		return "radio-button-line"
+	case "keypad.init", "keypad.scan", "keypad.read":
+		return "layout-grid-line"
+	case "uart.init", "uart.send", "uart.recv", "uart.rx_isr", "vision.range_parse", "tds.dual_poll", "tjc.text", "tjc.num", "tjc.pic", "tjc.command":
 		return "arrow-left-right-line"
 	case "i2c.init", "i2c.read", "i2c.write":
 		return "git-commit-line"
@@ -408,6 +458,16 @@ func blockIconName(def *BlockDef) string {
 		return "equalizer-line"
 	case "pwm.output":
 		return "speed-line"
+	case "pwm.update", "pwm.stop":
+		return "speed-line"
+	case "wave.start", "wave.update", "wave.stop":
+		return "heart-pulse-line"
+	case "fourier.coeff":
+		return "function-line"
+	case "scope.capture", "scope.measure", "scope.metric", "scope.fft", "scope.plot_oled", "scope.uart_dump":
+		return "equalizer-line"
+	case "power.init", "power.measure", "power.metric", "power.reset":
+		return "dashboard-line"
 	case "dma.init":
 		return "send-plane-2-line"
 	case "exti.attach", "module.on_irq", "component.on_irq":
@@ -432,7 +492,8 @@ func blockIconName(def *BlockDef) string {
 		return "code-line"
 	case "code.function", "code.global":
 		return "file-code-line"
-	case "module.init", "module.send", "module.recv", "module.command", "module.on_receive":
+	case "module.init", "module.send", "module.recv", "module.command", "module.on_receive",
+		"rf24.link_init", "rf24.link_send", "rf24.link_poll", "rf24.link_read":
 		return "radar-line"
 	case "module.sleep", "module.deep_sleep", "component.sleep", "component.deep_sleep":
 		return "moon-line"
@@ -440,7 +501,7 @@ func blockIconName(def *BlockDef) string {
 		return "sun-line"
 	case "power.lowpower":
 		return "battery-charge-line"
-	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal":
+	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal", "lora.cad":
 		return "radar-line"
 	case "lorawan.config", "lorawan.join", "lorawan.send", "lorawan.recv":
 		return "broadcast-line"
