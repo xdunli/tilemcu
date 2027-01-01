@@ -182,6 +182,14 @@ func (a *App) hitPortAt(r *Routine, wx, wy float32, output bool) (*Block, *Block
 	if rad < 10 {
 		rad = 10
 	}
+	if a.pointerTouch {
+		// On touch screens the block body is the drag target; keep the port
+		// hotspot compact so pressing near a block edge still moves the block.
+		rad = float32(11) / a.zoom
+		if rad < 6 {
+			rad = 6
+		}
+	}
 	// Prefer the selected block's ports, then reverse draw order.
 	check := func(b *Block) (*Block, *BlockDef, string) {
 		def := BlockDefByType(b.Type)
@@ -278,6 +286,68 @@ func (a *App) hitEdgeAt(r *Routine, wx, wy float32) string {
 		}
 	}
 	return best
+}
+
+// segmentHitsRect tests a line segment against an axis-aligned rectangle using
+// Liang-Barsky clipping. It treats boundary touch as a hit so thin marquee
+// rectangles still capture wires cleanly.
+func segmentHitsRect(x1, y1, x2, y2, minX, minY, maxX, maxY float32) bool {
+	dx, dy := x2-x1, y2-y1
+	t0, t1 := float32(0), float32(1)
+	clip := func(p, q float32) bool {
+		if p == 0 {
+			return q >= 0
+		}
+		r := q / p
+		if p < 0 {
+			if r > t1 {
+				return false
+			}
+			if r > t0 {
+				t0 = r
+			}
+		} else {
+			if r < t0 {
+				return false
+			}
+			if r < t1 {
+				t1 = r
+			}
+		}
+		return true
+	}
+	return clip(-dx, x1-minX) && clip(dx, maxX-x1) && clip(-dy, y1-minY) && clip(dy, maxY-y1)
+}
+
+// edgeCurveHitsRect reports whether any part of an edge's Bezier curve crosses
+// the world-space marquee rectangle.
+func edgeCurveHitsRect(r *Routine, e Edge, minX, minY, maxX, maxY float32) bool {
+	if r == nil {
+		return false
+	}
+	fb, tb := r.BlockByID(e.From), r.BlockByID(e.To)
+	if fb == nil || tb == nil {
+		return false
+	}
+	fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
+	tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
+	fdx, fdy, ok3 := portWorldDir(fb, BlockDefByType(fb.Type), true, e.FromPort)
+	tdx, tdy, ok4 := portWorldDir(tb, BlockDefByType(tb.Type), false, e.ToPort)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return false
+	}
+	c1x, c1y, c2x, c2y := edgeBezierPoints(fx, fy, fdx, fdy, tx, ty, tdx, tdy)
+	prevX, prevY := fx, fy
+	const steps = 32
+	for i := 1; i <= steps; i++ {
+		t := float32(i) / steps
+		px, py := cubicPoint(fx, fy, c1x, c1y, c2x, c2y, tx, ty, t)
+		if segmentHitsRect(prevX, prevY, px, py, minX, minY, maxX, maxY) {
+			return true
+		}
+		prevX, prevY = px, py
+	}
+	return false
 }
 
 func fitRunes(s string, max int) string {
@@ -418,7 +488,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if w < 1.4 {
 			w = 1.4
 		}
-		if e.ID == a.selectedEdgeID {
+		if e.ID == a.selectedEdgeID || a.isEdgeSelected(e.ID) {
 			col = pal.EdgeSelected
 			w = float32(3.2) * z
 			if w < 2.2 {
@@ -460,19 +530,29 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	if a.linkFromID != "" {
 		fb := route.BlockByID(a.linkFromID)
 		if fb != nil {
-			sx, sy, ok := portWorldPos(fb, BlockDefByType(fb.Type), true, a.linkFromPort)
+			anchorOutput := a.linkAnchorOutput
+			sx, sy, ok := portWorldPos(fb, BlockDefByType(fb.Type), anchorOutput, a.linkFromPort)
 			if ok {
-				dx, dy, _ := portWorldDir(fb, BlockDefByType(fb.Type), true, a.linkFromPort)
+				dx, dy, _ := portWorldDir(fb, BlockDefByType(fb.Type), anchorOutput, a.linkFromPort)
 				x1, y1 := a.worldToScreen(sx, sy)
 				x2, y2 := a.worldToScreen(a.linkMouseX, a.linkMouseY)
-				c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, dx, dy, x2, y2, -dx, -dy)
 				var path ui.Path
-				path.MoveTo(x1, y1)
-				path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
+				var tipX, tipY float32
+				if anchorOutput {
+					c1x, c1y, c2x, c2y := edgeBezierPoints(x1, y1, dx, dy, x2, y2, -dx, -dy)
+					path.MoveTo(x1, y1)
+					path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
+					tipX, tipY = x2, y2
+				} else {
+					c1x, c1y, c2x, c2y := edgeBezierPoints(x2, y2, -dx, -dy, x1, y1, dx, dy)
+					path.MoveTo(x2, y2)
+					path.CubeTo(c1x, c1y, c2x, c2y, x1, y1)
+					tipX, tipY = x2, y2
+				}
 				path.Dash(0, 9*z+2, 6*z+1)
 				p.StrokePath(&path, 2.2*z, pal.Accent)
 				var dot ui.Path
-				dot.Circle(x2, y2, 4.5*z)
+				dot.Circle(tipX, tipY, 4.5*z)
 				p.FillPath(&dot, pal.Accent)
 			}
 		}
@@ -492,7 +572,11 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			return
 		}
 		selected := a.isBlockSelected(b.ID)
-		blockCol := categoryColor(def.Category, pal)
+		muted := b.Disabled
+		blockCol := blockColorForBlock(b, def, pal)
+		if muted {
+			blockCol = alphaColor(blockCol, 0.42)
+		}
 		blockIcon := remixIcon(blockIconForBlock(b))
 		// The card shell (background, accent strip, ports) rotates with its
 		// orientation, while all text is drawn afterwards in screen space so
@@ -509,12 +593,15 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			card := ui.Rect{X: sx, Y: sy, W: sw, H: sh}
 			bg := pal.Surface2
 			if pal.Dark {
-				bg = ui.Hex("#141c26")
+				bg = ui.Hex("#171d1b")
 			} else {
 				bg = pal.Surface
 			}
 			if selected {
 				bg = pal.Surface3
+			}
+			if muted {
+				bg = alphaColor(bg, 0.58)
 			}
 			p.Fill(card, bg, radius)
 			borderCol := pal.BorderStrong
@@ -522,6 +609,10 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			if selected {
 				borderCol = pal.Accent
 				borderW = 2
+			}
+			if muted {
+				borderCol = pal.Warn
+				borderW = 1.4
 			}
 			p.Stroke(card, borderCol, radius, borderW)
 
@@ -546,7 +637,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 					}
 					psx, psy := sx+lx*z, sy+ly*z
 					hot := false
-					if !output && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
+					if output == !a.linkAnchorOutput && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
 						hot = true
 					}
 					pr := float32(5.2) * z
@@ -581,6 +672,12 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			}
 			summary := BlockSummary(b, a.proj)
 			footer := blockFooter(b)
+			if muted {
+				typeText = "已禁用"
+				if rot%2 != 0 {
+					footer = "已禁用 · 跳过生成"
+				}
+			}
 
 			// Upright labels for multi-port blocks; positions are mapped
 			// through the same rotation used by hit-testing.
@@ -669,16 +766,28 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 					titleMaxW = 24 * z
 				}
 				title = fitRunesWidth(title, titleMaxW, titleSize)
-				p.Text(titleX, sy+12*z, title, titleSize, pal.Text)
+				titleCol := pal.Text
+				if muted {
+					titleCol = pal.Text3
+				}
+				p.Text(titleX, sy+12*z, title, titleSize, titleCol)
 				if showType {
-					p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, pal.Text4)
+					typeCol := pal.Text4
+					if muted {
+						typeCol = pal.Warn
+					}
+					p.Text(sx+sw-typeW-12*z, sy+17*z, typeText, typeSize, typeCol)
 				}
 				sumSize := float32(11.2) * z
 				if sumSize < 7 {
 					sumSize = 7
 				}
 				summary = fitRunesWidth(summary, sw-28*z, sumSize)
-				p.Text(sx+15*z, sy+43*z, summary, sumSize, pal.Text3)
+				sumCol := pal.Text3
+				if muted {
+					sumCol = pal.Text4
+				}
+				p.Text(sx+15*z, sy+43*z, summary, sumSize, sumCol)
 				if footer != "" {
 					fSize := float32(9.8) * z
 					if fSize >= 6.8 {
@@ -722,14 +831,24 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				tw := approxTextWidth(fit, fontSize)
 				p.Text(centerX-tw/2, y, fit, fontSize, color)
 			}
-			centerLine(title, centerY-20*z, titleSize, pal.Text)
-			centerLine(summary, centerY+5*z, sumSize, pal.Text3)
+			vTitleCol := pal.Text
+			vSummaryCol := pal.Text3
+			if muted {
+				vTitleCol = pal.Text3
+				vSummaryCol = pal.Text4
+			}
+			centerLine(title, centerY-20*z, titleSize, vTitleCol)
+			centerLine(summary, centerY+5*z, sumSize, vSummaryCol)
 			if footer != "" {
 				fSize := float32(8.8) * z
 				if fSize < 6.8 {
 					fSize = 6.8
 				}
-				centerLine(footer, centerY+26*z, fSize, pal.Text4)
+				footerCol := pal.Text4
+				if muted {
+					footerCol = pal.Warn
+				}
+				centerLine(footer, centerY+26*z, fSize, footerCol)
 			}
 			drawPortLabels(false)
 			drawPortLabels(true)
@@ -780,19 +899,45 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		p.Stroke(mr, pal.Accent, 2, 1.3)
 	}
 
-	// Empty-state guidance.
+	if canvasMinimapShown(w, h, route) {
+		a.drawCanvasMinimap(p, w, h, pal, route)
+	}
+
+	// Empty-state guidance: four short numbered steps a first-time user can
+	// follow without knowing the canvas gestures in advance.
 	if len(route.Blocks) == 0 {
 		cx := w / 2
-		cy := h/2 - 40
-		box := ui.Rect{X: cx - 230, Y: cy - 76, W: 460, H: 214}
-		p.Fill(box, alphaColor(pal.Surface, 0.72), 16)
-		p.Stroke(box, pal.Border, 16, 1)
-		p.Icon(remixIcon("layout-grid-line"), ui.Rect{X: cx - 17, Y: cy - 66, W: 34, H: 34}, alphaColor(pal.Accent, 0.85))
-		p.Text(cx-30, cy-22, "空画布", 20, pal.Text)
-		p.Text(cx-146, cy+12, "从左侧点击或拖入积木 / 无线模块组件", 12.5, pal.Text2)
-		p.Text(cx-180, cy+40, "或点击编辑器右下角的 AI 图标，用对话逐步确认并生成工程", 12.5, pal.Text2)
-		p.Text(cx-158, cy+68, "导入工程后：函数会成为左侧「子程序」画布", 11.5, pal.Text3)
-		p.Text(cx-190, cy+96, "滚轮平移 · Ctrl+滚轮缩放 · 拖空白处平移 · 选中积木按空格旋转 90°", 11, pal.Text3)
+		if a.isSimpleMode() {
+			cy := h/2 - 30
+			box := ui.Rect{X: cx - 220, Y: cy - 60, W: 440, H: 130}
+			p.Fill(box, alphaColor(pal.Surface, 0.78), 16)
+			p.Stroke(box, pal.Border, 16, 1)
+			p.Icon(remixIcon("layout-grid-line"), ui.Rect{X: cx - 15, Y: cy - 48, W: 30, H: 30}, alphaColor(pal.Accent, 0.85))
+			title := "把左边的积木拖到这里"
+			p.Text(cx-approxTextW(title, 18)/2, cy-12, title, 18, pal.Text)
+			hint := "不会写？点右下角 AI 一句话生成"
+			p.Text(cx-approxTextW(hint, 12)/2, cy+26, hint, 12, pal.Text3)
+		} else {
+			cy := h/2 - 40
+			box := ui.Rect{X: cx - 250, Y: cy - 76, W: 500, H: 220}
+			p.Fill(box, alphaColor(pal.Surface, 0.78), 16)
+			p.Stroke(box, pal.Border, 16, 1)
+			p.Icon(remixIcon("layout-grid-line"), ui.Rect{X: cx - 17, Y: cy - 68, W: 34, H: 34}, alphaColor(pal.Accent, 0.85))
+			title := "空画布 · 4 步开始"
+			p.Text(cx-approxTextW(title, 20)/2, cy-24, title, 20, pal.Text)
+			steps := []string{
+				"① 从左侧拖入积木，或点右下角 AI 一句话生成",
+				"② 点击一个端点，再点另一个端点，即可连线",
+				"③ 点选积木后，在右侧面板修改参数",
+				"④ 点顶部「编译」检查，再点「导出」生成工程",
+			}
+			for i, line := range steps {
+				ly := cy + 16 + float32(i)*25
+				p.Text(cx-approxTextW(line, 12.5)/2, ly, line, 12.5, pal.Text2)
+			}
+			ctrl := "滚轮平移 · Ctrl+滚轮缩放 · 空格旋转 90°"
+			p.Text(cx-approxTextW(ctrl, 10.8)/2, cy+120, ctrl, 10.8, pal.Text3)
+		}
 	}
 
 	// Drop target hint while dragging a palette item over the canvas.
@@ -821,7 +966,7 @@ func blockFooter(b *Block) string {
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			return m.Name + " · " + m.CategoryName
 		}
-	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal",
+	case "lora.config", "lora.start_receive", "lora.sleep", "lora.read_signal", "lora.cad",
 		"lorawan.config", "lorawan.join", "lorawan.send", "lorawan.recv",
 		"module.on_receive", "module.on_irq":
 		if m := ModuleByName(b.Params["module"]); m != nil {
@@ -837,6 +982,20 @@ func blockFooter(b *Block) string {
 		return "引脚 " + b.Params["pin"]
 	case "uart.init", "uart.send", "uart.recv", "i2c.init", "i2c.write", "i2c.read", "spi.init", "spi.transfer":
 		return "实例 " + b.Params["instance"]
+	case "oled.show":
+		if oledShowIsMultiline(b) {
+			return "多行 · 起始第 " + b.Params["line"] + " 行 · " + b.Params["font"]
+		}
+	case "oled.font_ascii":
+		return "全部 ASCII · 95 字符"
+	case "oled.font_chars":
+		return "仅导入: " + truncateText(strings.TrimSpace(b.Params["chars"]), 18)
+	case "oled.font_pixel":
+		ch := strings.TrimSpace(b.Params["char"])
+		if ch == "" {
+			ch = "★"
+		}
+		return "像素画字 " + ch + " · " + firstNonEmpty(strings.TrimSpace(b.Params["size"]), "16x16")
 	case "call.routine":
 		return "子程序调用"
 	case "code.function":
@@ -883,33 +1042,129 @@ func clampBlockCoord(v float32) float32 {
 	return v
 }
 
+func (a *App) clearLinkState() {
+	a.linkFromID = ""
+	a.linkFromPort = ""
+	a.linkAnchorOutput = false
+	a.linkClickArmed = false
+	a.linkMoved = false
+	a.linkHoverID = ""
+	a.linkHoverPort = ""
+}
+
+func (a *App) beginLinkAnchor(id, port string, output bool, wx, wy, sx, sy float32) {
+	a.linkFromID = id
+	a.linkFromPort = port
+	a.linkAnchorOutput = output
+	a.linkClickArmed = false
+	a.linkMoved = false
+	a.linkPressX = sx
+	a.linkPressY = sy
+	a.linkMouseX = wx
+	a.linkMouseY = wy
+	a.linkHoverID = ""
+	a.linkHoverPort = ""
+	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = map[string]bool{}
+}
+
+func (a *App) updateLinkHover(route *Routine, wx, wy float32) {
+	if route == nil || a.linkFromID == "" {
+		return
+	}
+	// Dragging/clicking from an output looks for an input port and vice versa.
+	if b, _, port := a.hitPortAt(route, wx, wy, !a.linkAnchorOutput); b != nil && b.ID != a.linkFromID {
+		a.linkHoverID = b.ID
+		a.linkHoverPort = port
+	} else {
+		a.linkHoverID = ""
+		a.linkHoverPort = ""
+	}
+}
+
+func (a *App) completeLink(route *Routine, fromID, fromPort, toID, toPort string) bool {
+	if route == nil || fromID == "" || toID == "" {
+		return false
+	}
+	if fromID == toID {
+		a.status = "不能把代码块连接到自身"
+		return false
+	}
+	for _, e := range route.Edges {
+		if e.From == fromID && e.FromPort == fromPort && e.To == toID && e.ToPort == toPort {
+			a.status = "这两个端口已经连接"
+			return false
+		}
+	}
+	fb, tb := route.BlockByID(fromID), route.BlockByID(toID)
+	if fb == nil || tb == nil {
+		return false
+	}
+	a.pushUndo()
+	if edge := a.proj.AddEdge(route, fromID, fromPort, toID, toPort); edge != nil {
+		a.status = "已连接：" + BlockLabel(fb, a.proj) + " → " + BlockLabel(tb, a.proj)
+		a.selectedEdgeID = edge.ID
+		a.selectedEdgeIDs = map[string]bool{edge.ID: true}
+		a.selectedBlockID = ""
+		a.selectedBlockIDs = map[string]bool{}
+		a.editSessionActive = false
+		return true
+	}
+	a.undo = a.undo[:len(a.undo)-1]
+	return false
+}
+
 // canvasInput handles all canvas pointer / wheel / zoom gestures continuously.
 func (a *App) canvasInput(ev ui.InputEvent) bool {
+	a.pointerTouch = ev.Pointer == ui.PointerTouch
+	if ev.Pointer == ui.PointerTouch && (a.pinchActive || a.pinchLatch) {
+		// A pinch owns the touch gesture: swallow the individual fingers'
+		// pointer events so they cannot drag blocks, pan or click through.
+		return true
+	}
 	route := a.currentRoutine()
 	if route == nil {
 		return false
 	}
 	wx, wy := a.screenToWorld(ev.X, ev.Y)
+	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && a.canvasMinimapHit(ev.X, ev.Y) {
+		a.minimapDrag = true
+		a.canvasMinimapPanTo(ev.X, ev.Y)
+		return true
+	}
+	if a.minimapDrag {
+		switch ev.Kind {
+		case ui.InputPointerMove:
+			a.canvasMinimapPanTo(ev.X, ev.Y)
+			return true
+		case ui.InputPointerUp:
+			a.minimapDrag = false
+			return true
+		}
+	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 1 {
-			// 右键：先命中并选中光标下的代码块 / 连线，再弹出右键菜单。
+			// 右键：先命中并选中光标下的代码块 / 连线，再让 mygo 弹出右键菜单。
+			// 必须返回 false，否则 mygo 会认为右键已被画布消费而跳过菜单。
 			if b := a.hitBlockAt(route, wx, wy); b != nil {
 				if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 {
 					a.selectBlock(b.ID)
 				}
-				return true
+				return false
 			}
 			if eid := a.hitEdgeAt(route, wx, wy); eid != "" {
-				a.selectEdge(eid)
+				if !a.isEdgeSelected(eid) {
+					a.selectEdge(eid)
+				}
 				a.refreshBlockBuffers()
-				return true
+				return false
 			}
-			if len(a.selectedBlockSet()) > 0 || a.selectedEdgeID != "" {
+			if len(a.selectedBlockSet()) > 0 || len(a.selectedEdgeSet()) > 0 {
 				a.clearSelection()
 				a.refreshBlockBuffers()
 			}
-			return true
+			return false
 		}
 		if ev.Button == 2 {
 			a.panning = true
@@ -920,12 +1175,68 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		if ev.Button != 0 {
 			return false
 		}
+		// Click-to-connect: the first endpoint was clicked earlier and kept
+		// armed after pointer-up. A second click on the opposite endpoint
+		// completes the wire; clicking another source/target port re-anchors;
+		// clicking empty canvas cancels and falls through to normal selection.
+		if a.linkFromID != "" && a.linkClickArmed {
+			anchorID, anchorPort, anchorOutput := a.linkFromID, a.linkFromPort, a.linkAnchorOutput
+			if anchorOutput {
+				if tb, _, toPort := a.hitPortAt(route, wx, wy, false); tb != nil {
+					if tb.ID == anchorID {
+						a.status = "不能把代码块连接到自身"
+						return true
+					}
+					a.clearLinkState()
+					a.completeLink(route, anchorID, anchorPort, tb.ID, toPort)
+					return true
+				}
+				if sb, _, fromPort := a.hitPortAt(route, wx, wy, true); sb != nil {
+					a.beginLinkAnchor(sb.ID, fromPort, true, wx, wy, ev.X, ev.Y)
+					if a.pointerTouch {
+						a.linkClickArmed = true
+					}
+					a.status = "已选择起点，点击输入端点完成连线"
+					return true
+				}
+			} else {
+				if sb, _, fromPort := a.hitPortAt(route, wx, wy, true); sb != nil {
+					if sb.ID == anchorID {
+						a.status = "不能把代码块连接到自身"
+						return true
+					}
+					a.clearLinkState()
+					a.completeLink(route, sb.ID, fromPort, anchorID, anchorPort)
+					return true
+				}
+				if tb, _, toPort := a.hitPortAt(route, wx, wy, false); tb != nil {
+					a.beginLinkAnchor(tb.ID, toPort, false, wx, wy, ev.X, ev.Y)
+					if a.pointerTouch {
+						a.linkClickArmed = true
+					}
+					a.status = "已选择目标端点，点击输出端点完成连线"
+					return true
+				}
+			}
+			a.clearLinkState()
+			a.status = ""
+		}
 		if b, _, port := a.hitPortAt(route, wx, wy, true); b != nil {
-			a.linkFromID = b.ID
-			a.linkFromPort = port
-			a.linkMouseX, a.linkMouseY = wx, wy
-			a.linkHoverID, a.linkHoverPort = "", ""
-			a.selectedEdgeID = ""
+			// Touch screens use tap-to-connect only; desktop mice keep both
+			// drag-to-wire and click-port -> click-port.
+			a.beginLinkAnchor(b.ID, port, true, wx, wy, ev.X, ev.Y)
+			if a.pointerTouch {
+				a.linkClickArmed = true
+				a.status = "已选择起点，点击输入端点完成连线"
+			}
+			return true
+		}
+		if b, _, port := a.hitPortAt(route, wx, wy, false); b != nil {
+			a.beginLinkAnchor(b.ID, port, false, wx, wy, ev.X, ev.Y)
+			if a.pointerTouch {
+				a.linkClickArmed = true
+				a.status = "已选择目标端点，点击输出端点完成连线"
+			}
 			return true
 		}
 		additive := ev.Mods&(ui.Ctrl|ui.Shift) != 0
@@ -946,11 +1257,21 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 				a.dragOrigins = nil
 				a.dragUndo = nil
 				a.dragMoved = false
-				a.linkFromID = ""
-				a.linkFromPort = ""
+				a.clearLinkState()
 				a.selectRoutine(target)
 				a.centerTab = 0
 				a.status = "已展开子程序画布：" + tr.Name
+				return true
+			}
+			if ev.Clicks >= 2 && b.Type == "oled.font_pixel" {
+				// Double-click opens the pixel art board directly.
+				a.dragBlockID = ""
+				a.dragOrigins = nil
+				a.dragUndo = nil
+				a.dragMoved = false
+				a.clearLinkState()
+				a.selectBlock(b.ID)
+				a.openPixelArtFont(b.ID)
 				return true
 			}
 			if additive {
@@ -969,17 +1290,34 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 				if a.selectedBlockIDs == nil {
 					a.selectedBlockIDs = map[string]bool{b.ID: true}
 				}
+				a.selectedEdgeIDs = map[string]bool{}
 				a.editSessionActive = false
 			}
 			a.beginBlockDrag(route, b, wx, wy, ev.X, ev.Y)
 			return true
 		}
 		if edgeID := a.hitEdgeAt(route, wx, wy); edgeID != "" {
-			a.selectEdge(edgeID)
+			switch {
+			case ev.Mods&ui.Shift != 0:
+				a.selectEdgeChain(edgeID)
+			case ev.Mods&(ui.Ctrl|ui.Super) != 0:
+				a.toggleEdgeSelection(edgeID)
+			default:
+				a.selectEdge(edgeID)
+			}
 			return true
 		}
-		// Empty canvas: left-drag = marquee selection, Alt+left-drag = pan.
-		if ev.Mods&ui.Alt != 0 {
+		// Empty canvas: double-click opens quick block insert at that spot; left-drag
+		// = marquee selection, Alt+left-drag = pan.
+		// On touch screens an empty-canvas drag pans the canvas instead, since
+		// there is no Alt key and panning is essential on a phone.
+		if ev.Clicks >= 2 && ev.Pointer != ui.PointerTouch {
+			a.marqueeArmed = false
+			a.marqueeActive = false
+			a.openQuickInsertPaletteAt(wx, wy)
+			return true
+		}
+		if ev.Mods&ui.Alt != 0 || ev.Pointer == ui.PointerTouch {
 			a.panning = true
 			a.panStartMX, a.panStartMY = ev.X, ev.Y
 			a.panStartPanX, a.panStartPanY = a.panX, a.panY
@@ -988,9 +1326,11 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		a.marqueeAdd = additive
 		if additive {
 			a.marqueeBase = a.selectedBlockSet()
+			a.marqueeBaseEdges = a.selectedEdgeSet()
 		} else {
 			a.clearSelection()
 			a.marqueeBase = map[string]bool{}
+			a.marqueeBaseEdges = map[string]bool{}
 		}
 		a.marqueeArmed = true
 		a.marqueeActive = false
@@ -999,12 +1339,36 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		return true
 	case ui.InputPointerMove:
 		if a.linkFromID != "" {
-			a.linkMouseX, a.linkMouseY = wx, wy
-			if b, _, port := a.hitPortAt(route, wx, wy, false); b != nil && b.ID != a.linkFromID {
-				a.linkHoverID, a.linkHoverPort = b.ID, port
-			} else {
-				a.linkHoverID, a.linkHoverPort = "", ""
+			if a.linkClickArmed {
+				if ev.Button >= 0 {
+					// A press on a port is a tap, not a drag-wire: ignore the
+					// drag and only remember whether it moved enough that the
+					// press should not count as a tap on release.
+					if !a.linkMoved {
+						dx, dy := ev.X-a.linkPressX, ev.Y-a.linkPressY
+						limit := float32(36)
+						if a.pointerTouch {
+							limit = 144
+						}
+						if dx*dx+dy*dy > limit {
+							a.linkMoved = true
+						}
+					}
+					return true
+				}
+				// Pointer hover (no button): show where the second click lands.
+				a.linkMouseX, a.linkMouseY = wx, wy
+				a.updateLinkHover(route, wx, wy)
+				return true
 			}
+			a.linkMouseX, a.linkMouseY = wx, wy
+			if !a.linkMoved {
+				dx, dy := ev.X-a.linkPressX, ev.Y-a.linkPressY
+				if dx*dx+dy*dy > 36 {
+					a.linkMoved = true
+				}
+			}
+			a.updateLinkHover(route, wx, wy)
 			return true
 		}
 		if a.marqueeArmed {
@@ -1073,44 +1437,65 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 			a.marqueeArmed = false
 			a.marqueeActive = false
 			a.marqueeBase = nil
+			a.marqueeBaseEdges = nil
 			if wasActive {
-				n := len(a.selectedBlockIDsInOrder())
-				a.status = fmt.Sprintf("已框选 %d 个代码块（可拖动批量移动 / 右键或工具栏封装为子程序）", n)
+				nb := len(a.selectedBlockIDsInOrder())
+				ne := len(a.selectedEdgeIDsInOrder())
+				switch {
+				case nb > 0 && ne > 0:
+					a.status = fmt.Sprintf("已框选 %d 个代码块、%d 条连线", nb, ne)
+				case ne > 0:
+					a.status = fmt.Sprintf("已框选 %d 条连线 · Del 仅删线", ne)
+				default:
+					a.status = fmt.Sprintf("已框选 %d 个代码块", nb)
+				}
 			}
 			return true
 		}
 		if a.linkFromID != "" {
-			fromID, fromPort := a.linkFromID, a.linkFromPort
-			a.linkFromID, a.linkFromPort = "", ""
-			a.linkHoverID, a.linkHoverPort = "", ""
 			if ev.Canceled {
+				a.clearLinkState()
 				return true
 			}
-			if tb, _, toPort := a.hitPortAt(route, wx, wy, false); tb != nil && tb.ID != fromID {
-				fb := route.BlockByID(fromID)
-				duplicate := false
-				for _, e := range route.Edges {
-					if e.From == fromID && e.FromPort == fromPort && e.To == tb.ID && e.ToPort == toPort {
-						duplicate = true
-						break
-					}
-				}
-				if duplicate {
-					a.status = "这两个端口已经连接"
+			if a.linkClickArmed {
+				if a.linkMoved {
+					// Touch: dragging away from a port never draws or commits a
+					// wire; only tap-port -> tap-port is allowed on mobile.
+					a.clearLinkState()
+					a.status = "请依次点击两个端点连线"
 					return true
 				}
-				a.pushUndo()
-				if edge := a.proj.AddEdge(route, fromID, fromPort, tb.ID, toPort); edge != nil {
-					if fb != nil {
-						a.status = "已连接：" + BlockLabel(fb, a.proj) + " → " + BlockLabel(tb, a.proj)
-					}
-					a.selectedEdgeID = edge.ID
-					a.selectedBlockID = ""
-					a.selectedBlockIDs = map[string]bool{}
-					a.editSessionActive = false
+				a.updateLinkHover(route, wx, wy)
+				return true
+			}
+			anchorID, anchorPort, anchorOutput := a.linkFromID, a.linkFromPort, a.linkAnchorOutput
+			if !a.linkMoved {
+				// A mouse click without drag arms the endpoint for click-port ->
+				// click-port wiring as well.
+				a.linkClickArmed = true
+				a.updateLinkHover(route, wx, wy)
+				if anchorOutput {
+					a.status = "已选择起点，点击另一端点完成连线"
 				} else {
-					a.undo = a.undo[:len(a.undo)-1]
+					a.status = "已选择端点，点击另一端点完成连线"
 				}
+				return true
+			}
+			// Desktop mouse drag-to-wire: dropping on the opposite port commits
+			// the connection.
+			var fromID, fromPort, toID, toPort string
+			if anchorOutput {
+				if tb, _, p := a.hitPortAt(route, wx, wy, false); tb != nil {
+					fromID, fromPort, toID, toPort = anchorID, anchorPort, tb.ID, p
+				}
+			} else {
+				if sb, _, p := a.hitPortAt(route, wx, wy, true); sb != nil {
+					fromID, fromPort, toID, toPort = sb.ID, p, anchorID, anchorPort
+				}
+			}
+			a.clearLinkState()
+			if fromID != "" && toID != "" {
+				a.completeLink(route, fromID, fromPort, toID, toPort)
 			}
 			return true
 		}
@@ -1149,6 +1534,8 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 		return true
 	case ui.InputZoom:
 		if ev.Scale > 0.05 {
+			a.pinchZoomEventLatch = true
+			a.pinchLatch = true
 			a.zoomBy(ev.Scale, ev.X, ev.Y)
 		}
 		return true
