@@ -1,7 +1,7 @@
 // Code generated from TileMCU-模组传感器缺口清单.csv (2596 rows).
 //go:build !js
 
-package main
+package app
 
 import "strings"
 
