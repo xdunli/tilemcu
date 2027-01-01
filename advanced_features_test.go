@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,11 +142,7 @@ func TestOLEDGlyphRasterization(t *testing.T) {
 }
 
 func TestGeneratedOLEDProjectCompiles(t *testing.T) {
-	gcc, err := exec.LookPath("gcc")
-	if err != nil {
-		t.Skip("gcc not found")
-	}
-	p := NewProject("oled_compile", "STC89C52RC")
+	p := NewProject("oled_compile", "STC8H8K64U")
 	main := p.Main()
 	initB := p.AddBlock(main, "oled.init", 0, 0)
 	initB.Params["interface"] = "I2C"
@@ -159,7 +154,10 @@ func TestGeneratedOLEDProjectCompiles(t *testing.T) {
 	p.AddEdge(main, initB.ID, "out", showB.ID, "in")
 	r := CreateLoopDisplayNumbersRoutine(p, []string{"123", "456", "789"}, 5000, "16x16", "1")
 	AttachRoutineAfterOLED(p, r.ID)
-	gen := GenerateProject(p)
+	gen := GenerateProjectForTarget(p)
+	if gen.RealSDK != true {
+		t.Fatalf("expected real 8051 device support, warnings=%v", gen.Warnings)
+	}
 	dir := t.TempDir()
 	for _, f := range gen.Files {
 		full := filepath.Join(dir, filepath.FromSlash(f.Path))
@@ -170,25 +168,25 @@ func TestGeneratedOLEDProjectCompiles(t *testing.T) {
 			t.Fatalf("write %s: %v", f.Path, err)
 		}
 	}
-	srcs := []string{
-		"Core/Src/main.c", "Core/Src/blocks.c", "Core/Src/tile_platform.c",
-		"Core/Src/oled.c", "Core/Src/oled_font.c",
-	}
-	for i := range srcs {
-		srcs[i] = filepath.Join(dir, filepath.FromSlash(srcs[i]))
-	}
-	args := []string{"-std=c11", "-Wall", "-Wextra", "-I" + filepath.Join(dir, "Core", "Inc"), "-I" + filepath.Join(dir, "drivers"), "-I" + filepath.Join(dir, "extra")}
-	args = append(args, srcs...)
-	args = append(args, "-o", filepath.Join(dir, "app"))
-	cmd := exec.Command(gcc, args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	bsp, err := os.ReadFile(filepath.Join(dir, "Core", "Src", "bsp_8051.c"))
 	if err != nil {
-		t.Fatalf("generated OLED project failed to compile: %v\n%s", err, string(out))
+		t.Fatalf("missing real 8051 board support source: %v", err)
 	}
-	if strings.Contains(string(out), "warning:") {
-		// Warnings in generated driver code are worth surfacing during tests.
-		t.Logf("generated OLED project warnings:\n%s", string(out))
+	if !strings.Contains(string(bsp), "STC8H.H") {
+		t.Fatalf("8051 board support must include vendor SFR header, got: %s", string(bsp[:min(200, len(bsp))]))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Core", "Src", "tile_platform.c")); !os.IsNotExist(err) {
+		t.Fatalf("legacy tile_platform.c must not be generated for 8051")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "MDK-ARM", "oled_compile.uvproj")); err != nil {
+		t.Fatalf("missing Keil C51 project: %v", err)
+	}
+	if findCompiler("c51") == nil {
+		t.Skip("Keil C51 not installed; skipped real firmware build")
+	}
+	cr := CompileProject(p, "")
+	if cr == nil || !cr.OK || cr.Toolchain != "c51" || len(cr.Firmware) == 0 {
+		t.Fatalf("generated 8051 OLED project failed to build with Keil C51: %+v", cr)
 	}
 }
 

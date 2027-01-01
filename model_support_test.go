@@ -13,7 +13,7 @@ func TestMultiVendorModelCatalogAndSearch(t *testing.T) {
 	for _, want := range []string{
 		"Ra-01", "E19-433M20S2", "RFM95W-868S2", "DRF1278F",
 		"E22-400T22S", "E220-400T22S", "E32-433T20D",
-		"Ra-08", "LSD4WN-2B51M90", "LM401-A",
+		"Ra-08", "Ra-09", "Ra-09H", "LSD4WN-2B51M90", "LM401-A",
 		"ESP-01S", "ESP32-S3-WROOM-1", "BC26", "Air780E", "SIM800C", "HC-05", "NEO-6M-0-001", "ATGM336H-5N",
 		"NRF24L01+", "XL2400", "LT8920", "Ai-SG01", "BU03",
 	} {
@@ -162,6 +162,11 @@ func TestModelBlocksGenerateRealInterfaceCodeAndCompile(t *testing.T) {
 	addType(find("Ra-08", "Ra-08 LoRaWAN 入网").Type)
 	addType(find("Ra-08", "Ra-08 LoRaWAN 发送上行").Type)
 	addType(find("Ra-08", "Ra-08 LoRaWAN 接收下行").Type)
+		addType(find("Ra-09", "Ra-09 初始化").Type)
+		addType(find("Ra-09", "Ra-09 LoRaWAN 参数配置").Type)
+		addType(find("Ra-09", "Ra-09 LoRaWAN 入网").Type)
+		addType(find("Ra-09", "Ra-09 LoRaWAN 发送上行").Type)
+		addType(find("Ra-09", "Ra-09 LoRaWAN 接收下行").Type)
 	addType(find("NEO-6M-0-001", "NEO-6M-0-001 初始化").Type)
 	addType(find("NEO-6M-0-001", "NEO-6M-0-001 接收 NMEA 数据").Type)
 	addType(find("BU03", "BU03 初始化").Type)

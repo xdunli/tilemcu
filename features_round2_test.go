@@ -63,16 +63,22 @@ func TestSearchProjectAllScopes(t *testing.T) {
 	if found == 0 {
 		t.Fatalf("source line/column hit missing: %+v", hits)
 	}
-	// Case-sensitive search should skip uppercase OLED occurrences when asking
-	// for lowercase "oled" in the block label/params only.
+	// 2026-12-26: case-sensitive search now includes block.param values, so the
+	// lowercase "instance = oled" parameter is a legitimate hit. What must NOT
+	// appear are case-sensitive hits against uppercase OLED labels/titles.
 	opts := DefaultSearchOptions()
 	opts.MatchCase = true
 	opts.IncludeBusiness = false
 	opts.IncludeSources = false
 	opts.IncludeBlocks = true
 	csHits, _ := SearchProject(p, "oled", opts)
-	if len(csHits) != 0 {
-		t.Fatalf("case-sensitive search should be empty for lowercase oled, got %+v", csHits)
+	for _, h := range csHits {
+		if h.Kind != "block.param" || strings.Contains(h.Preview, "OLED") {
+			t.Fatalf("case-sensitive lowercase oled must not match uppercase OLED labels, got %+v", csHits)
+		}
+	}
+	if len(csHits) == 0 {
+		t.Fatalf("case-sensitive lowercase oled should still find the lowercase instance param, got %+v", csHits)
 	}
 	// Scope switches work independently.
 	onlySrc := SearchOptions{IncludeSources: true}

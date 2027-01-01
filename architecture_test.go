@@ -315,6 +315,7 @@ func TestPlatformExportsSingleTarget(t *testing.T) {
 		"<Define>FOO,BAR=2</Define>", `IncludePath>..\Core\Inc;..\drivers`,
 		`FilePath>..\Core\Src\main.c`, `FilePath>..\Core\Startup\startup_armasm.s`,
 		"<umfTarg>0</umfTarg>",
+		"<useFile>1</useFile>",
 		"<ScatterFile>..\\Core\\Linker\\generated_flash.sct</ScatterFile>",
 		"<OnChipMemories>", "<IRAM>", "<StartSize>",
 	} {
@@ -398,8 +399,11 @@ func TestPlatformExportsSingleTarget(t *testing.T) {
 	if err := json.Unmarshal([]byte(byPath["blocks_schema.json"]), &schema); err != nil {
 		t.Fatalf("blocks_schema.json invalid: %v", err)
 	}
-	if len(schema.Classes) != 5 || len(schema.Blocks) < 25 {
-		t.Fatalf("unexpected schema: classes=%v blocks=%d", schema.Classes, len(schema.Blocks))
+	// 2026-12-26: palette has grown to 7 categories (信号与测量 / 无刷电机 added),
+	// so the exported schema must expose at least the original 6 classes and stay
+	// in sync with the live blockCategories registry.
+	if len(schema.Classes) < 6 || len(schema.Classes) != len(blockCategories) || len(schema.Blocks) < 25 {
+		t.Fatalf("unexpected schema: classes=%v blocks=%d want classes=%d", schema.Classes, len(schema.Blocks), len(blockCategories))
 	}
 	foundSwitch := false
 	for _, b := range schema.Blocks {

@@ -276,10 +276,7 @@ set(CMAKE_EXE_LINKER_FLAGS "-T${CMAKE_CURRENT_SOURCE_DIR}/linker.ld")
 	}
 }
 
-func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
-	if !hasLocalSDKPack("stm32f1-hal") {
-		t.Skip("local stm32f1-hal SDK pack is not installed")
-	}
+func TestExportOnlySelectedTargetPreservesOldFiles(t *testing.T) {
 	dir := t.TempDir()
 	p := NewDemoProject()
 	p.Settings.TargetPlatform = "keil"
@@ -305,8 +302,9 @@ func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
 		t.Fatalf("keil project missing scatter/memory config:\n%s", uv)
 	}
 
-	// Switch target to CMake and re-export into the same directory; stale Keil
-	// artifacts must be cleaned up and no Makefile should appear.
+	// Switch target to CMake and re-export into the same directory; old Keil
+	// artifacts must be preserved for comparison/testing, while CMake files are
+	// written and no Makefile should appear.
 	p.Settings.TargetPlatform = "cmake"
 	res, err = ExportProject(p, dir)
 	if err != nil {
@@ -320,10 +318,13 @@ func TestExportOnlySelectedTargetAndCleansOldFiles(t *testing.T) {
 			t.Fatalf("cmake export missing %s: %v", want, err)
 		}
 	}
-	for _, stale := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Startup/arm/startup_stm32f103xb.s", "Core/Linker/generated_flash.sct", "Makefile"} {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(stale))); !os.IsNotExist(err) {
-			t.Fatalf("stale file should be cleaned after target switch: %s", stale)
+	for _, preserved := range []string{"MDK-ARM/blink-demo.uvprojx", "Core/Startup/arm/startup_stm32f103xb.s", "Core/Linker/generated_flash.sct"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(preserved))); err != nil {
+			t.Fatalf("old Keil file should be preserved after target switch: %s (%v)", preserved, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Makefile")); !os.IsNotExist(err) {
+		t.Fatalf("CMake export should not create Makefile")
 	}
 	manifest, err := os.ReadFile(filepath.Join(dir, ".tilemcu-export.json"))
 	if err != nil || !strings.Contains(string(manifest), `"target": "cmake"`) {
