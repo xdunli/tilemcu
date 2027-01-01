@@ -1,11 +1,13 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"path"
 	"time"
 
@@ -48,27 +50,77 @@ func exportedImportedSource(work *Project, rel, content string) []byte {
 // BuildExportArchive generates the same project tree as ExportProject and
 // packs it into a ZIP archive for browser download.
 func BuildExportArchive(p *Project) (*ExportArchive, error) {
+	return buildExportArchive(p, true, ".zip", ExportOptions{})
+}
+
+// BuildExportArchiveWithOptions builds a ZIP archive including optional reports
+// and migration packages selected by opts.
+func BuildExportArchiveWithOptions(p *Project, opts ExportOptions) (*ExportArchive, error) {
+	return buildExportArchive(p, true, ".zip", opts)
+}
+
+// BuildSourceArchive packs the source tree, target project files and the
+// editable project document so the downloaded archive can be re-imported to
+// restore the original visual blocks instead of falling back to plain C parsing.
+func BuildSourceArchive(p *Project) (*ExportArchive, error) {
+	return buildExportArchive(p, true, "-source.zip", ExportOptions{})
+}
+
+func buildExportArchive(p *Project, includeProjectDoc bool, suffix string, opts ExportOptions) (*ExportArchive, error) {
+	work, target, err := prepareExportArchiveProject(p)
+	if err != nil {
+		return nil, err
+	}
+	gen := generateProjectForTargetForExport(work)
+	attachEmbeddedProjectMeta(work, gen)
+	return packExportArchive(work, gen, target, includeProjectDoc, suffix, opts)
+}
+
+// prepareExportArchiveProject validates the project and returns the working
+// copy selected for the export target.
+func prepareExportArchiveProject(p *Project) (*Project, string, error) {
 	if p == nil {
-		return nil, errors.New("没有可导出的工程")
+		return nil, "", errors.New("没有可导出的工程")
 	}
 	work := p.DeepCopy()
 	work.EnsureSettings()
 	target := EffectiveExportTarget(work)
 	if target == "" {
-		return nil, exportErrNoTarget()
+		return nil, "", exportErrNoTarget()
+	}
+	if reason := exportTargetUnavailableReason(work, target); reason != "" {
+		return nil, "", errors.New(reason)
 	}
 	work.Settings.TargetPlatform = target
-	gen := GenerateProjectForTarget(work)
+	if err := ensureDesktopSDKForProject(work, nil); err != nil {
+		return nil, "", err
+	}
+	return work, target, nil
+}
+
+// packExportArchive writes the already-generated project files, optional
+// reports and editable project document into a ZIP archive.
+func packExportArchive(work *Project, gen *GeneratedProject, target string, includeProjectDoc bool, suffix string, opts ExportOptions) (*ExportArchive, error) {
 	imported := projectedImported(work)
 	prefix := ""
 	if imported {
 		prefix = "TileMCU/"
 	}
+	extras, extraWarnings := buildExportExtras(work, opts, prefix)
+	return packExportArchiveWithExtras(work, gen, target, includeProjectDoc, suffix, prefix, extras, extraWarnings)
+}
+
+// packExportArchiveWithExtras packs already-generated extras. The browser main
+// module computes extras in the lazy codegen worker and passes them here, so
+// the report/device-tree/migration generators never compile into tilemcu.wasm.
+func packExportArchiveWithExtras(work *Project, gen *GeneratedProject, target string, includeProjectDoc bool, suffix string, prefix string, extras []ExportExtraFile, extraWarnings []string) (*ExportArchive, error) {
+	imported := projectedImported(work)
+	filename := safeFileName(work.Name) + "-" + target + suffix
 	res := &ExportResult{
-		Dest:     safeFileName(work.Name) + "-" + target + ".zip",
+		Dest:     filename,
 		Target:   target,
 		Prefix:   prefix,
-		Warnings: gen.Warnings,
+		Warnings: append(append([]string{}, gen.Warnings...), extraWarnings...),
 		Routines: gen.Routines,
 		Blocks:   gen.Blocks,
 		UsedMods: gen.UsedMods,
@@ -123,11 +175,19 @@ func BuildExportArchive(p *Project) (*ExportArchive, error) {
 		addFile(prefix+gf.Path, []byte(content))
 	}
 
-	// 3) Editable TileMCU project document.
-	if rawJSON, err := json.MarshalIndent(work, "", "  "); err == nil {
-		addFile(prefix+"project.tilemcu.json", rawJSON)
-	} else {
-		res.Warnings = append(res.Warnings, "项目 JSON 序列化失败："+err.Error())
+	// 2.5) Optional pin/clock reports and migration packages.
+	for _, ef := range extras {
+		addFile(ef.Path, ef.Data)
+	}
+
+	// 3) Editable TileMCU project document, always included so any downloaded
+	// archive can restore visual blocks on re-import.
+	if includeProjectDoc {
+		if rawJSON, err := json.MarshalIndent(work, "", "  "); err == nil {
+			addFile(prefix+"project.tilemcu.json", rawJSON)
+		} else {
+			res.Warnings = append(res.Warnings, "项目 JSON 序列化失败："+err.Error())
+		}
 	}
 
 	// Deterministic archive order.
@@ -141,26 +201,171 @@ func BuildExportArchive(p *Project) (*ExportArchive, error) {
 	}
 	res.Files = append(res.Files, finalOrder...)
 
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	now := time.Now()
-	for _, rel := range finalOrder {
-		hdr := &zip.FileHeader{Name: path.Clean(rel), Method: zip.Deflate, Modified: now}
-		hdr.SetMode(0o644)
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(files[rel]); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
+	data, err := writeZipArchive(finalOrder, files, time.Now())
+	if err != nil {
 		return nil, err
 	}
 	return &ExportArchive{
-		Filename: safeFileName(work.Name) + "-" + target + ".zip",
-		Data:     buf.Bytes(),
+		Filename: filename,
+		Data:     data,
 		Result:   res,
 	}, nil
+}
+
+// writeZipArchive writes a standard Deflate ZIP archive without pulling
+// archive/zip into the browser main WASM. Entries are plain files with UTF-8
+// names and 0644 permissions, matching the previous archive/zip output.
+func writeZipArchive(order []string, files map[string][]byte, mod time.Time) ([]byte, error) {
+	if len(order) > 0xFFFF {
+		return nil, errors.New("导出文件数量超过 ZIP 上限")
+	}
+	dosTime, dosDate := zipDOSTime(mod)
+	var out bytes.Buffer
+	type entry struct {
+		name             string
+		method           uint16
+		crc, csize, size uint32
+		offset           uint32
+	}
+	entries := make([]entry, 0, len(order))
+	for _, rel := range order {
+		name := path.Clean(rel)
+		raw := files[rel]
+		var compressed bytes.Buffer
+		zw, err := flate.NewWriter(&compressed, flate.DefaultCompression)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := zw.Write(raw); err != nil {
+			_ = zw.Close()
+			return nil, err
+		}
+		if err := zw.Close(); err != nil {
+			return nil, err
+		}
+		if compressed.Len() >= len(raw) {
+			// Store incompressible entries as-is, just like archive/zip does.
+			entries = append(entries, entry{name: name, method: 0, crc: crc32.ChecksumIEEE(raw), csize: uint32(len(raw)), size: uint32(len(raw)), offset: uint32(out.Len())})
+			if err := writeZipLocalHeader(&out, name, 0, dosTime, dosDate, crc32.ChecksumIEEE(raw), uint32(len(raw)), uint32(len(raw))); err != nil {
+				return nil, err
+			}
+			out.Write(raw)
+			continue
+		}
+		crc := crc32.ChecksumIEEE(raw)
+		offset := uint32(out.Len())
+		if err := writeZipLocalHeader(&out, name, 8, dosTime, dosDate, crc, uint32(compressed.Len()), uint32(len(raw))); err != nil {
+			return nil, err
+		}
+		out.Write(compressed.Bytes())
+		entries = append(entries, entry{name: name, method: 8, crc: crc, csize: uint32(compressed.Len()), size: uint32(len(raw)), offset: offset})
+	}
+	cdStart := out.Len()
+	for _, e := range entries {
+		if err := binary.Write(&out, binary.LittleEndian, uint32(0x02014b50)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0x0314)); err != nil {
+			return nil, err
+		} // made by Unix, v2.0
+		if err := binary.Write(&out, binary.LittleEndian, uint16(20)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0x0800)); err != nil {
+			return nil, err
+		} // UTF-8 names
+		if err := binary.Write(&out, binary.LittleEndian, e.method); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, dosTime); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, dosDate); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, e.crc); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, e.csize); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, e.size); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(len(e.name))); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, uint32(0o100644)<<16); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(&out, binary.LittleEndian, e.offset); err != nil {
+			return nil, err
+		}
+		out.WriteString(e.name)
+	}
+	cdSize := out.Len() - cdStart
+	if err := binary.Write(&out, binary.LittleEndian, uint32(0x06054b50)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint16(len(entries))); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint16(len(entries))); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint32(cdSize)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint32(cdStart)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&out, binary.LittleEndian, uint16(0)); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func writeZipLocalHeader(out *bytes.Buffer, name string, method uint16, dosTime, dosDate uint16, crc, csize, size uint32) error {
+	for _, v := range []any{
+		uint32(0x04034b50), uint16(20), uint16(0x0800), method,
+		dosTime, dosDate, crc, csize, size,
+		uint16(len(name)), uint16(0),
+	} {
+		if err := binary.Write(out, binary.LittleEndian, v); err != nil {
+			return err
+		}
+	}
+	out.WriteString(name)
+	return nil
+}
+
+func zipDOSTime(t time.Time) (uint16, uint16) {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	y := t.Year()
+	if y < 1980 {
+		y = 1980
+	}
+	dosTime := uint16((t.Hour() << 11) | (t.Minute() << 5) | (t.Second() / 2))
+	dosDate := uint16(((y - 1980) << 9) | (int(t.Month()) << 5) | t.Day())
+	return dosTime, dosDate
 }
