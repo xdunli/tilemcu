@@ -1,6 +1,6 @@
-﻿//go:build !js
+//go:build !js
 
-package main
+package app
 
 import (
 	"strings"
@@ -160,8 +160,11 @@ func TestNewChipFamiliesDriverHeadersCompile(t *testing.T) {
 		if strings.Contains(hdr, "__P__") || strings.Contains(hdr, "__NAME__") {
 			t.Fatalf("%s: unresolved template token in header", name)
 		}
-		if !strings.Contains(hdr, "tile_spi_transfer") {
+		if m.Profile != "cmt2300" && !strings.Contains(hdr, "tile_spi_transfer") {
 			t.Fatalf("%s: header missing tile_spi_transfer (not SPI)", name)
+		}
+		if m.Profile == "cmt2300" && !strings.Contains(hdr, "tile_gpio_write") {
+			t.Fatalf("%s: CMT2300 single-wire driver missing bit-bang tile_gpio_write", name)
 		}
 
 		// Build a full project with module.init + send + recv and compile it.
@@ -376,49 +379,52 @@ func TestGapSPIDriverRegisterVectors(t *testing.T) {
 	if f2 != 0x5C || f1 != 0x4E || f0 != 0xC5 {
 		t.Fatalf("CC2500 FREQ2/1/0 = %02X/%02X/%02X, want 5C/4E/C5", f2, f1, f0)
 	}
-	// Command strobe values vector.
-	if !(0x30 == 0x30 && 0x34 == 0x34 && 0x35 == 0x35 && 0x36 == 0x36) {
-		t.Fatal("CC2500 strobe constants wrong")
+	// Command strobe values vector must be present in the real generated CC2500 driver.
+	ccSrc := ModuleDriverHeader(ModuleSpec{Name: "CC2500", Slug: "CC2500", Category: "sub1g", Chip: "CC2500", Interface: "SPI", Profile: "cc2500"})
+	for _, want := range []string{
+		"STROBE_SRES=0x30", "STROBE_SXOFF=0x32", "STROBE_SCAL=0x33",
+		"STROBE_SRX=0x34", "STROBE_STX=0x35", "STROBE_SIDLE=0x36",
+	} {
+		if !strings.Contains(ccSrc, want) {
+			t.Errorf("CC2500 driver missing strobe token %q", want)
+		}
 	}
 
-	// --- CMT2300A SPI frame: read = addr|0x80, write = addr&0x7F ---
+	// --- CMT2300A: official RFPDK 434MHz table, single-wire CSB/FCSB, no placeholder markers ---
 	cmt := ModuleDriverHeader(*ModuleByName("CMT2300ATR4-GC"))
 	for _, want := range []string{
-		"0x80u | (reg & 0x7Fu)", // read: SFR addr + R/W bit
-		"reg & 0x7Fu",           // write
-		"FREQ_CFG=0x03", "TX_FIFO=0x3C", "RX_FIFO=0x3D",
-		"待 datasheet 校准",
+		"_ConfigPins(const char *sck, const char *sdio, const char *fcsb)",
+		"0x00,0x66,0xEC,0x1C,0x70,0x80,0x14,0x08,0x91,0x02,0x02,0xD0",
+		"0x50,0xE7,0x12,0x00,0x00,0x30,0x00,0x37,0x0A,0x7F,0x7F",
+		"0x60u, 0x08u", "0x6Cu, 0x02u",
+		"_Receive(uint8_t *buf, int max_len)", "_Send(const uint8_t *data, int len)",
 	} {
 		if !strings.Contains(cmt, want) {
 			t.Errorf("CMT2300 driver missing %q", want)
 		}
 	}
-	// Frame vector: write reg 0x05 = 0xAA -> [0x05, 0xAA]; read reg 0x05 -> [0x85, 0x00].
-	if hb := byte(0x05 & 0x7F); hb != 0x05 {
-		t.Fatalf("CMT2300 write header = %02X, want 05", hb)
-	}
-	if hb := byte(0x80 | (0x05 & 0x7F)); hb != 0x85 {
-		t.Fatalf("CMT2300 read header = %02X, want 85", hb)
+	for _, bad := range []string{"待 datasheet 校准", "__P__"} {
+		if strings.Contains(cmt, bad) {
+			t.Errorf("CMT2300 driver still contains placeholder %q", bad)
+		}
 	}
 
-	// --- PAN302x SPI frame: write = (reg<<1)|1, read = (reg<<1)|0 ---
+	// --- PAN302x: Panchip reference table + (reg<<1)|RWB frames ---
 	pan := ModuleDriverHeader(*ModuleByName("PAN3029ZTR4-GC"))
 	for _, want := range []string{
-		"((reg << 1) | 1)",
-		"((reg << 1) | 0)",
-		"MODE=0x00", "STATUS=0x01", "FREQ=0x02", "TX_FIFO=0x20", "RX_FIFO=0x21",
-		"待 datasheet 校准",
+		"((reg << 1) | 0x01u)", "((reg << 1) & 0xFEu)",
+		"{0,0x4F,0x04}", "{0,0x42,0xAA}", "0x06,0x00,0xF8,0x06",
+		"(temp % 32000000UL) / 40000UL", "0x09, freqReg, 4", "0x0D, 7, 0xF0",
+		"_Receive(unsigned char *buf, int max_len)", "_Send(const unsigned char *data, int len)",
 	} {
 		if !strings.Contains(pan, want) {
 			t.Errorf("PAN302x driver missing %q", want)
 		}
 	}
-	// Frame vector: write reg 0x02 -> header byte (0x02<<1)|1 = 0x05; read -> 0x04.
-	if hb := byte((0x02 << 1) | 1); hb != 0x05 {
-		t.Fatalf("PAN302x write header = 0x%02X, want 0x05", hb)
-	}
-	if hb := byte((0x02 << 1) | 0); hb != 0x04 {
-		t.Fatalf("PAN302x read header = 0x%02X, want 0x04", hb)
+	for _, bad := range []string{"待 datasheet 校准", "__P__"} {
+		if strings.Contains(pan, bad) {
+			t.Errorf("PAN302x driver still contains placeholder %q", bad)
+		}
 	}
 
 	// --- nRF24L01+/SI24R1 register-level SPI driver (5-arg Init) ---
@@ -547,4 +553,3 @@ func TestGapDriverInitArityMatchesCodegen(t *testing.T) {
 		t.Logf("gcc OK: group %s/%s (rep %s, profile %s)", m.Category, m.Interface, m.Name, m.Profile)
 	}
 }
-

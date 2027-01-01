@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"strings"
@@ -6,15 +6,16 @@ import (
 )
 
 // TestGapPartsInterfaceQuality guards the real gap_parts entries (batch1 7500 +
-// batch2 9000) against raw LCSC spec blobs ("Interface=SPI", "Output Type=CMOS")
-// leaking into the interface field and against empty/"-"/"--" placeholders in
-// vendor, package or keyParams. Non-bus parts carry an explicit non-bus label;
-// records that did not state a host bus stay marked "待核实" instead of guessing
-// I2C/UART.
+// batch2 9000 + batch3 12060 + batch4 10049) against raw LCSC spec blobs
+// ("Interface=SPI", "Output Type=CMOS") leaking into the interface field and
+// against empty/"-"/"--" placeholders in vendor, package or keyParams. Non-bus
+// parts carry an explicit non-bus label; records that did not state a host bus
+// stay marked "待核实" instead of guessing I2C/UART.
 func TestGapPartsInterfaceQuality(t *testing.T) {
 	parts := ListParts()
-	if len(parts) != 16500 {
-		t.Fatalf("gap parts = %d, want 16500 (batch1 7500 + batch2 9000)", len(parts))
+	const wantTotal = 7500 + 9000 + 12060 + 10049 // 38609
+	if len(parts) != wantTotal {
+		t.Fatalf("gap parts = %d, want %d (batch1 7500 + batch2 9000 + batch3 12060 + batch4 10049)", len(parts), wantTotal)
 	}
 	nonBus := map[string]bool{
 		"物理连接器": true, "GPIO": true, "PWM": true, "模拟": true, "PWM/模拟": true,
@@ -30,6 +31,10 @@ func TestGapPartsInterfaceQuality(t *testing.T) {
 		"SDIO": true, "Ethernet": true, "PCIe": true, "MIPI": true, "LVDS": true,
 		"Parallel": true, "ADC": true, "DAC": true, "PWM": true, "GPIO": true,
 		"JTAG": true, "SWD": true, "RF": true, "RSD": true, "模拟": true,
+		// TI BQ 系列电量计/监测芯片（如 BQ27542/BQ76952）的 HDQ 单总线协议，来自原厂规格字段（"I2C/HDQ"）。
+		"HDQ": true,
+		// v3 规格字段中的单总线传感器原始接口写法：DHT11 用 GPIO 位操作的单线协议。
+		"GPIO (1-Wire single bus)": true,
 	}
 	bad := 0
 	report := func(p PartSpec, field, val string) {

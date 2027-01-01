@@ -1,9 +1,10 @@
-package main
+package app
 
 import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,31 +63,38 @@ func TestGapModuleRefCoverage(t *testing.T) {
 func TestGapModuleRefDriverMapping(t *testing.T) {
 	type fileFunc struct{ file, fn string }
 	known := map[string]fileFunc{
-		"module_drivers.go writeDisabledModuleDriver":             {"module_drivers.go", "func writeDisabledModuleDriver("},
-		"module_drivers_t4_wired.go writeT4WiredDriver":           {"module_drivers_t4_wired.go", "func writeT4WiredDriver("},
-		"module_drivers.go writeGenericSPIDriver":                 {"module_drivers.go", "func writeGenericSPIDriver("},
-		"module_drivers.go writeSX126xDriver":                     {"module_drivers.go", "func writeSX126xDriver("},
-		"module_drivers.go writeSX127xDriver":                     {"module_drivers.go", "func writeSX127xDriver("},
-		"module_driver_sx128x.go writeSX128xDriver":               {"module_driver_sx128x.go", "func writeSX128xDriver("},
-		"module_driver_lr1121.go writeLR1121Driver":               {"module_driver_lr1121.go", "func writeLR1121Driver("},
-		"module_driver_lr2021.go writeLR2021Driver":               {"module_driver_lr2021.go", "func writeLR2021Driver("},
-		"module_drivers_uart.go writeUARTModuleDriver":            {"module_drivers_uart.go", "func writeUARTModuleDriver("},
-		"module_drivers_uart.go writeGNSSDriver":                  {"module_drivers_uart.go", "func writeGNSSDriver("},
-		"module_drivers_zigbee.go writeZigbeeDriver":              {"module_drivers_zigbee.go", "func writeZigbeeDriver("},
-		"module_drivers_sub1g_wired.go writePAN302xDriver":        {"module_drivers_sub1g_wired.go", "func writePAN302xDriver("},
-		"module_drivers_sub1g_wired.go writeNRF24SPIDriver":       {"module_drivers_sub1g_wired.go", "func writeNRF24SPIDriver("},
-		"module_drivers_sub1g_wired.go writeSi446xDriver":         {"module_drivers_sub1g_wired.go", "func writeSi446xDriver("},
-		"module_drivers_sub1g_wired.go writeRFM69Driver":          {"module_drivers_sub1g_wired.go", "func writeRFM69Driver("},
-		"module_drivers_sub1g_wired.go writeCMT2300Driver":        {"module_drivers_sub1g_wired.go", "func writeCMT2300Driver("},
-		"module_drivers_sub1g_wired.go writeCC2500Driver":         {"module_drivers_sub1g_wired.go", "func writeCC2500Driver("},
-		"module_drivers_sub1g_wired.go writeCC1101Driver":         {"module_drivers_sub1g_wired.go", "func writeCC1101Driver("},
-		"module_drivers_sub1g_wired.go writeMCP2515Driver":        {"module_drivers_sub1g_wired.go", "func writeMCP2515Driver("},
-		"module_drivers_sub1g_wired.go writeW5x00Driver":          {"module_drivers_sub1g_wired.go", "func writeW5x00Driver("},
-		"module_drivers_sub1g_wired.go writeRS485Driver":          {"module_drivers_sub1g_wired.go", "func writeRS485Driver("},
-		"module_drivers_sub1g_wired.go writeRTKGNSSDriver":        {"module_drivers_sub1g_wired.go", "func writeRTKGNSSDriver("},
+		"module_drivers.go writeDisabledModuleDriver":         {"module_drivers.go", "func WriteDisabledModuleDriver("},
+		"module_drivers_t4_wired.go writeT4WiredDriver":       {"module_drivers_t4_wired.go", "func writeT4WiredDriver("},
+		"module_drivers.go writeGenericSPIDriver":             {"module_drivers.go", "func writeGenericSPIDriver("},
+		"module_drivers.go writeSX126xDriver":                 {"module_drivers.go", "func writeSX126xDriver("},
+		"module_drivers.go writeSX127xDriver":                 {"module_drivers.go", "func writeSX127xDriver("},
+		"module_driver_sx128x.go writeSX128xDriver":           {"module_driver_sx128x.go", "func writeSX128xDriver("},
+		"module_driver_lr1121.go writeLR1121Driver":           {"module_driver_lr1121.go", "func writeLR1121Driver("},
+		"module_driver_lr2021.go writeLR2021Driver":           {"module_driver_lr2021.go", "func writeLR2021Driver("},
+		"module_drivers_uart.go writeUARTModuleDriver":        {"module_drivers_uart.go", "func writeUARTModuleDriver("},
+		"module_drivers_uart.go writeGNSSDriver":              {"module_drivers_uart.go", "func writeGNSSDriver("},
+		"module_drivers_zigbee.go writeZigbeeDriver":          {"module_drivers_zigbee.go", "func writeZigbeeDriver("},
+		"module_drivers_sub1g_wired.go writePAN302xDriver":    {"module_drivers_sub1g_wired.go", "func writePAN302xDriver("},
+		"module_drivers_sub1g_wired.go writeNRF24SPIDriver":   {"module_drivers_sub1g_wired.go", "func writeNRF24SPIDriver("},
+		"module_drivers_sub1g_wired.go writeSi446xDriver":     {"module_drivers_sub1g_wired.go", "func writeSi446xDriver("},
+		"module_drivers_sub1g_wired.go writeRFM69Driver":      {"module_drivers_sub1g_wired.go", "func writeRFM69Driver("},
+		"module_drivers_sub1g_wired.go writeCMT2300Driver":    {"module_drivers_sub1g_wired.go", "func writeCMT2300Driver("},
+		"module_drivers_sub1g_wired.go writeCC2500Driver":     {"module_drivers_sub1g_wired.go", "func writeCC2500Driver("},
+		"module_drivers_sub1g_wired.go writeCC1101Driver":     {"module_drivers_sub1g_wired.go", "func writeCC1101Driver("},
+		"module_drivers_sub1g_wired.go writeMCP2515Driver":    {"module_drivers_sub1g_wired.go", "func writeMCP2515Driver("},
+		"module_drivers_sub1g_wired.go writeW5x00Driver":      {"module_drivers_sub1g_wired.go", "func writeW5x00Driver("},
+		"module_drivers_sub1g_wired.go writeRS485Driver":      {"module_drivers_sub1g_wired.go", "func writeRS485Driver("},
+		"module_drivers_sub1g_wired.go writeRTKGNSSDriver":    {"module_drivers_sub1g_wired.go", "func writeRTKGNSSDriver("},
+		"module_drivers_sub1g_real.go writePAN302xRealDriver": {"module_drivers_sub1g_real.go", "func writePAN302xRealDriver("},
+		"module_drivers_sub1g_real.go writeCMT2300RealDriver": {"module_drivers_sub1g_real.go", "func writeCMT2300RealDriver("},
+		"module_drivers_sub1g_real.go writeSi446xRealDriver":  {"module_drivers_sub1g_real.go", "func writeSi446xRealDriver("},
 	}
 	for _, m := range gapModules() {
-		k, ok := known[m.DriverDir]
+		drv := m.DriverDir
+		if i := strings.Index(drv, "（"); i > 0 {
+			drv = drv[:i]
+		}
+		k, ok := known[drv]
 		if !ok {
 			t.Errorf("module %q has unknown DriverDir %q", m.Name, m.DriverDir)
 			continue
@@ -101,7 +109,7 @@ func TestGapModuleRefDriverMapping(t *testing.T) {
 	}
 	// Dispatch spot checks straight from ModuleDriverHeader's switch order.
 	expect := map[string]string{
-		"PAN3029ZTR4-GC":  "module_drivers_sub1g_wired.go writePAN302xDriver",
+		"PAN3029ZTR4-GC":  "module_drivers_sub1g_real.go writePAN302xRealDriver",
 		"E22-900M22S":     "module_drivers.go writeSX126xDriver",
 		"A7682E":          "module_drivers_uart.go writeUARTModuleDriver",
 		"B0505S-1WR3":     "module_drivers.go writeDisabledModuleDriver",
@@ -122,8 +130,18 @@ func TestGapModuleRefDriverMapping(t *testing.T) {
 // readSourceFile is a tiny helper so the test can assert the DriverDir writer
 // function really exists in the named file.
 func readSourceFile(name string) (string, error) {
-	b, err := os.ReadFile(name)
-	return string(b), err
+	// Driver writers moved into internal/drivers during the package split;
+	// tests run with the repository root as cwd, so search the package dirs
+	// before falling back to the historical root-relative path.
+	var lastErr error
+	for _, dir := range []string{"internal/app", "internal/drivers", "internal/codegen", ""} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			return string(b), nil
+		}
+		lastErr = err
+	}
+	return "", lastErr
 }
 
 // TestGapModuleRefSpotChecks covers representative models.

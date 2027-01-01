@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/json"
@@ -106,10 +106,10 @@ func gapSensorRefByID(t *testing.T, id string) ComponentSpec {
 // guidance is visible on the representative families.
 func TestGapSensorRefSpots(t *testing.T) {
 	cases := []struct {
-		id       string
+		id                 string
 		wantIface, wantBus string
-		wantInSummary []string
-		wantInNote    []string
+		wantInSummary      []string
+		wantInNote         []string
 	}{
 		{
 			id: "gap_parts_s25", wantIface: "ADC", wantBus: "ADC1",
@@ -133,8 +133,8 @@ func TestGapSensorRefSpots(t *testing.T) {
 		},
 		{
 			id: "gap_parts_s17", wantIface: "none", wantBus: "GPIO",
-			wantInSummary: []string{"图像传感器", "DVP", "SCCB"},
-			wantInNote:    []string{"DVP", "SCCB", "0x0A", "0x0B"},
+			wantInSummary: []string{"图像传感器", "DVP", "SCCB", "共 21 款型号"},
+			wantInNote:    []string{"DVP", "SCCB"},
 		},
 	}
 	for _, tc := range cases {

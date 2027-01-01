@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/csv"
@@ -143,8 +143,15 @@ func TestGapPartsCompleteness(t *testing.T) {
 			10000-len(missing), len(missing), missing[:min(20, len(missing))])
 	}
 	byDomain := CountPartsByDomain()
-	if byDomain["芯片"] != 6996 || byDomain["元器件"] != 9504 || len(parts) != 16500 {
-		t.Fatalf("parts counts: got %v (total %d), want 芯片=6996 元器件=9504 total=16500 (batch1 7500 + batch2 9000)", byDomain, len(parts))
+	// 以磁盘实际落盘数据为准：batch1 7500 (芯片4000/元器件3500) + batch2 9000
+	// (芯片2996/元器件6004) + batch3 12060 (芯片2841/元器件8401 + 模组436 +
+	// 传感器252 + MCU130) + batch4 10049 (芯片98/元器件9951) = 38609。
+	// v3 的 12,060 行按名称与 LCSC 均无重复（批内 0 重复、与 v1/v2/v4 也 0 重叠）；
+	// 其中 11,242 行是芯片/元器件，818 行（436 模组 + 252 传感器 + 130 MCU）
+	// 是随 v3 落盘的扩展台账行，loader 如实保留而不跳过/删除。
+	if byDomain["芯片"] != 9935 || byDomain["元器件"] != 27856 || byDomain["模组"] != 436 ||
+		byDomain["传感器"] != 252 || byDomain["MCU"] != 130 || len(parts) != 38609 {
+		t.Fatalf("parts counts: got %v (total %d), want 芯片=9935 元器件=27856 模组=436 传感器=252 MCU=130 total=38609 (batch1+2+3+4 actual disk data)", byDomain, len(parts))
 	}
 	for _, d := range []string{"芯片", "元器件", "模组", "传感器"} {
 		if len(seenDomain[d]) == 0 {
@@ -165,8 +172,8 @@ func TestGapPartsCompleteness(t *testing.T) {
 			newModuleCount++
 		}
 	}
-	if newModuleCount != 1500 {
-		t.Fatalf("new gap-parts modules in moduleDB = %d, want 1500 (1000 batch-1 + 500 batch-2)", newModuleCount)
+	if newModuleCount != 1498 {
+		t.Fatalf("new gap-parts modules in moduleDB = %d, want 1498 (1000 batch-1 + 500 batch-2 - 2 names already in legacy moduleDB)", newModuleCount)
 	}
 	newSensorCount := 0
 	for _, c := range comps {
@@ -272,7 +279,7 @@ func TestGapPartsBuildAndVet(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"build", "."},
-		{"test", "-vet=off", "-count=1", "-timeout", "180s", "-run", "^(TestGapPartsCompleteness|TestGapCatalogCompleteness|TestModuleFamilyColorsConsistent|TestModulesAndChips)$", "."},
+		{"test", "-vet=off", "-count=1", "-timeout", "180s", "-run", "^(TestGapPartsCompleteness|TestGapCatalogCompleteness|TestModuleFamilyColorsConsistent|TestModulesAndChips)$", "./internal/app"},
 	} {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = dir

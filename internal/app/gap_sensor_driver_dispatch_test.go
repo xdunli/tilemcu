@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -110,11 +110,11 @@ func groupedCaseBody(switchSrc, macro string) (bool, string) {
 // fingerprint/face status). They are legitimately read as a GPIO level via
 // tile_gap_switch and listed here explicitly per the task.
 var gpioClassFamilies = map[string]bool{
-	"gap_parts_s12":     true, // 振动开关(SW系列滚珠): 通断数字量
-	"gap_parts_s14":     true, // PIR/人体感应(BISS0001): 触发数字量
-	"gap_parts_s21":     true, // 浮球液位开关: 通断数字量
-	"gap_parts_s23":     true, // 电容触摸(TTP/SC/PT): 触摸数字量
-	"gap_parts_s28":     true, // 霍尔开关(SS/AH/DRV5032): 开关数字量
+	"gap_parts_s12": true, // 振动开关(SW系列滚珠): 通断数字量
+	"gap_parts_s14": true, // PIR/人体感应(BISS0001): 触发数字量
+	"gap_parts_s21": true, // 浮球液位开关: 通断数字量
+	"gap_parts_s23": true, // 电容触摸(TTP/SC/PT): 触摸数字量
+	"gap_parts_s28": true, // 霍尔开关(SS/AH/DRV5032): 开关数字量
 }
 
 // familyBaseExpect spot-checks that tile_gap_family_base routes each sampled
@@ -171,9 +171,14 @@ var familyBaseExpect = map[string]string{
 // "return tile_gap_sensor_read(driver_id, md, ch);" which dispatches per-family to
 // the real drivers (verified by the family_base spot-checks below).
 func TestGapSensorDriverDispatchCoverage(t *testing.T) {
-	plat := generatedFileContent(GenerateProject(NewProject("gap_dispatch", "STM32F103C8T6")), "Core/Src/tile_platform.c")
-	if plat == "" {
+	if generatedFileContent(GenerateProject(NewProject("gap_dispatch", "STM32F103C8T6")), "Core/Src/tile_platform.c") == "" {
 		t.Fatal("generated project missing Core/Src/tile_platform.c")
+	}
+	// Generated projects prune unused component arms; audit the full runtime
+	// template so every gap family's dispatch branch remains covered.
+	plat := lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource")
+	if plat == "" {
+		t.Fatal("missing tilePlatformSource template asset")
 	}
 	read := readModelBody(plat)
 	if read == "" {
@@ -228,7 +233,12 @@ func TestGapSensorDriverDispatchCoverage(t *testing.T) {
 		m := regexp.MustCompile(`case TILE_COMP_ID_` + macro + `:\s*return ([^;]+);`)
 		mm := m.FindStringSubmatch(baseBody)
 		if mm == nil || !strings.Contains(mm[1], "tile_gap_switch") {
-			t.Errorf("GPIO-class family %s must route to tile_gap_switch, got %q", fam, func() string { if mm == nil { return "<missing>" }; return mm[1] }())
+			t.Errorf("GPIO-class family %s must route to tile_gap_switch, got %q", fam, func() string {
+				if mm == nil {
+					return "<missing>"
+				}
+				return mm[1]
+			}())
 		}
 	}
 }

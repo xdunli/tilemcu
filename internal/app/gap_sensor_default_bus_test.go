@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/json"
@@ -407,7 +407,11 @@ func TestGapSensorDefaultBusCrossConsistency(t *testing.T) {
 	}
 
 	p := NewProject("gap_read_bus", "STM32F103C8T6")
-	plat := generatedFileContent(GenerateProject(p), "Core/Src/tile_platform.c")
+	if generatedFileContent(GenerateProject(p), "Core/Src/tile_platform.c") == "" {
+		t.Fatal("generated project missing Core/Src/tile_platform.c")
+	}
+	// Audit the full runtime template; generated projects prune unused families.
+	plat := lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource")
 	base := funcBody(plat, "static int tile_gap_family_base(int driver_id")
 	if base == "" {
 		t.Fatal("tile_platform.c missing tile_gap_family_base")

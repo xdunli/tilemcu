@@ -1,8 +1,9 @@
-package main
+package app
 
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -12,16 +13,16 @@ import (
 // the T7 active-chip runtime on real hardware BSPs (not only tilePlatform).
 func TestP0BSPParity(t *testing.T) {
 	files := map[string]string{}
-	for _, p := range []string{
-		"templates/bsp_stm32.c",
-		"templates/bsp_cmsis.c",
-		"arch_ch32v.go",
+	for key, path := range map[string]string{
+		"templates/bsp_stm32.c": "templates/bsp_stm32.c",
+		"templates/bsp_cmsis.c": "templates/bsp_cmsis.c",
+		"arch_ch32v.go":         filepath.Join("internal", "codegen", "arch_ch32v.go"),
 	} {
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("read %s: %v", p, err)
+			t.Fatalf("read %s: %v", path, err)
 		}
-		files[p] = string(b)
+		files[key] = string(b)
 	}
 	common := []string{
 		"bsp_i2c_write_raw",
@@ -92,6 +93,7 @@ func TestP0S17ImageSensorStaysHonest(t *testing.T) {
 		t.Fatal("gap_parts_s17 missing from gap_sensors.json")
 	}
 }
+
 // TestP0GapSensorCatalogExplicitTable guards the final P0 sensor-coverage fix:
 // every model in the 32 gap sensor families is present in an explicit catalog
 // table, so unmatched models return honest 0 instead of a family-level guess.

@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/json"
@@ -28,6 +28,9 @@ func TestGapSensorModelAddressMetadata(t *testing.T) {
 	if got := byID["gap_parts_s31"].DefaultAddr; !strings.EqualFold(got, "0x36") && got != "54" {
 		t.Errorf("gap_parts_s31 DefaultAddr=%q, want AS5600 0x36", got)
 	}
+	if got := byID["gap_parts_s22"].DefaultAddr; !strings.EqualFold(got, "0x2E") && got != "46" {
+		t.Errorf("gap_parts_s22 DefaultAddr=%q, want SFM3505 0x2E", got)
+	}
 	for _, p := range []string{"templates/bsp_stm32.c", "templates/bsp_cmsis.c"} {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -40,6 +43,8 @@ func TestGapSensorModelAddressMetadata(t *testing.T) {
 			`strstr(md, "AHT20")`,
 			`strstr(md, "AS5600")`,
 			`strstr(md, "SCD4")`,
+			`strstr(md, "STS40-CD")`,
+			`return 0x46;`,
 		} {
 			if strings.Contains(want, "parse_addr") {
 				okBSP := strings.Contains(s, want) || strings.Contains(s, strings.Replace(want, "bsp_comp_parse_addr", "bsp_parse_addr", 1))
@@ -80,7 +85,11 @@ func TestGapSensorModelAddressRuntime(t *testing.T) {
 		{"gap_parts_s9", "BH1750FVI-TR", "0x23", "addr=0x23"},
 		{"gap_parts_s9", "AS7341-DLGM", "0x23", "addr=0x39"},
 		{"gap_parts_s22", "SFM3505-300-X", "0x2E", "addr=0x2E"},
+		{"gap_parts_s22", "SFM3505-300-X", "0x40", "addr=0x2E"}, // legacy family default remapped
 		{"gap_parts_s31", "AS5600", "0x3C", "addr=0x36"},
+		{"gap_parts_s6", "STS40-AD1B-R3", "0x44", "addr=0x44"},
+		{"gap_parts_s6", "STS40-CD1B-R3", "0x44", "addr=0x46"}, // AD/CD model address remap
+		{"gap_parts_s6", "STS40-CD1B-R3", "0x46", "addr=0x46"}, // explicit address kept
 	}
 	var body strings.Builder
 	body.WriteString("#include \"tile_hal.h\"\n#include <stdio.h>\n")
@@ -110,12 +119,18 @@ func TestGapSensorModelAddressRuntime(t *testing.T) {
 		t.Fatalf("address harness run failed: %v\n%s", err, string(runOut))
 	}
 	lines := strings.Split(string(runOut), "\n")
-	for i, c := range cases {
-		if i >= len(lines) {
-			t.Fatalf("missing output line %d for %s %s; got:\n%s", i, c.comp, c.model, string(runOut))
+	compLines := make([]string, 0, len(cases))
+	for _, l := range lines {
+		if strings.Contains(l, "[component] init ") {
+			compLines = append(compLines, strings.TrimSpace(l))
 		}
-		if !strings.Contains(lines[i], c.want) {
-			t.Errorf("%s %s: init line %q missing %q", c.comp, c.model, lines[i], c.want)
+	}
+	if len(compLines) != len(cases) {
+		t.Fatalf("expected %d component init lines, got %d:\n%s", len(cases), len(compLines), string(runOut))
+	}
+	for i, c := range cases {
+		if !strings.Contains(compLines[i], c.want) || !strings.Contains(compLines[i], c.model) {
+			t.Errorf("%s %s: init line %q missing %q", c.comp, c.model, compLines[i], c.want)
 		}
 	}
 }

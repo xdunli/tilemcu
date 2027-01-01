@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/csv"
@@ -153,7 +153,7 @@ func TestGapCatalogBuildAndVet(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"build", "."},
-		{"test", "-vet=off", "-count=1", "-run", "GapCatalog|Module|Component", "."},
+		{"test", "-vet=off", "-count=1", "-run", "GapCatalog|Module|Component", "./internal/app"},
 	} {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = dir
