@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 func TestGapBatch2CatalogAndWiring(t *testing.T) {
 	var sensors []struct {
 		ID, Interface, DefaultBus, DefaultPin, Models string
-		CanInit, CanRead                             bool
+		CanInit, CanRead                              bool
 	}
 	raw, err := os.ReadFile(filepath.Join("assets", "lazy", "gap_sensors_v2.json"))
 	if err != nil {
@@ -23,8 +23,8 @@ func TestGapBatch2CatalogAndWiring(t *testing.T) {
 	if err := json.Unmarshal(raw, &sensors); err != nil {
 		t.Fatal(err)
 	}
-	if len(sensors) != 4 {
-		t.Fatalf("gap_sensors_v2 families = %d, want 4", len(sensors))
+	if len(sensors) != 5 {
+		t.Fatalf("gap_sensors_v2 families = %d, want 5", len(sensors))
 	}
 	modelSeen := map[string]bool{}
 	for _, s := range sensors {
@@ -40,7 +40,7 @@ func TestGapBatch2CatalogAndWiring(t *testing.T) {
 		}
 		first := strings.FieldsFunc(strings.TrimSpace(s.Interface), func(r rune) bool { return r == ' ' || r == '·' || r == '/' || r == '-' || r == '(' })[0]
 		switch s.ID {
-		case "gap2_s_ntc", "gap2_s_ptc", "gap2_s_photo":
+		case "gap2_s_ntc", "gap2_s_ptc", "gap2_s_photo", "gap2_s_hall_analog":
 			if first != "ADC" {
 				t.Errorf("%s interface first token = %q, want ADC", s.ID, first)
 			}
@@ -53,6 +53,9 @@ func TestGapBatch2CatalogAndWiring(t *testing.T) {
 			}
 			if s.DefaultBus != "GPIO" {
 				t.Errorf("%s DefaultBus=%q, want GPIO", s.ID, s.DefaultBus)
+			}
+			if strings.Contains(s.Models, "DRV5053") {
+				t.Errorf("linear Hall DRV5053 must not be in GPIO hall-switch family: %s", s.ID)
 			}
 		}
 		for _, m := range strings.Split(s.Models, " / ") {
@@ -103,7 +106,7 @@ func TestGapBatch2CatalogAndWiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"GAP2_S_NTC", "GAP2_S_PTC", "GAP2_S_PHOTO", "GAP2_S_HALL"} {
+		for _, want := range []string{"GAP2_S_NTC", "GAP2_S_PTC", "GAP2_S_PHOTO", "GAP2_S_HALL", "GAP2_S_HALL_ANALOG"} {
 			if !strings.Contains(string(b), want) {
 				t.Errorf("%s missing %s", p, want)
 			}
@@ -118,10 +121,15 @@ func TestGapBatch2CatalogAndWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	plat := tpl["tilePlatformSource"]
-	for _, want := range []string{"TILE_COMP_ID_GAP2_S_NTC", "TILE_COMP_ID_GAP2_S_PTC", "TILE_COMP_ID_GAP2_S_PHOTO", "TILE_COMP_ID_GAP2_S_HALL"} {
+	for _, want := range []string{"TILE_COMP_ID_GAP2_S_NTC", "TILE_COMP_ID_GAP2_S_PTC", "TILE_COMP_ID_GAP2_S_PHOTO", "TILE_COMP_ID_GAP2_S_HALL", "TILE_COMP_ID_GAP2_S_HALL_ANALOG"} {
 		if !strings.Contains(plat, want) {
 			t.Errorf("tilePlatformSource missing %s", want)
 		}
+	}
+	// The linear-Hall family must read the ADC like the other analog families,
+	// not the GPIO switch path used by the hall-switch family.
+	if !strings.Contains(plat, "case TILE_COMP_ID_GAP2_S_HALL_ANALOG: return tile_adc_read(") {
+		t.Error("tilePlatformSource linear-Hall family is not wired to tile_adc_read")
 	}
 
 	// Pure component.init/read project compiles with host gcc.

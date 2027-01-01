@@ -1,21 +1,16 @@
 //go:build !js
 
-package main
+package app
 
 import (
-	_ "embed"
 	"encoding/json"
 	"strings"
 )
 
-// 第二批 10,000 个真实器件：500 个传感器族 + 500 个硬件模组。
+// 第二批 10,000 个真实器件：500 个传感器型号（5 个 ADC/GPIO 族）+ 500 个硬件模组。
 // 数据来源与逐项分类见 D:\tilemcu-gap-catalog\TileMCU-第二批真实器件目录-10000.csv。
-//
-//go:embed assets/lazy/gap_sensors_v2.json
-var gapBatch2SensorsJSON string
-
-//go:embed assets/lazy/gap_modules_v2.json
-var gapBatch2ModulesJSON string
+var gapBatch2SensorsJSON = mustDesktopResourceText("catalogs/gap_sensors_v2.json.gz")
+var gapBatch2ModulesJSON = mustDesktopResourceText("catalogs/gap_modules_v2.json.gz")
 
 var gapBatch2SensorFamilies = decodeGapBatch2Sensors(gapBatch2SensorsJSON)
 var gapBatch2ModuleEntries = decodeGapBatch2Modules(gapBatch2ModulesJSON)
