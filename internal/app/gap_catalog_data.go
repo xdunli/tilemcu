@@ -1,7 +1,7 @@
 // Code generated from TileMCU-模组传感器缺口清单.csv (2596 rows). DO NOT EDIT MANUALLY.
 //go:build !js
 
-package main
+package app
 
 // gapCatalogModules carries every module/interface item from the gap inventory.
 // Names are verbatim CSV values so automated completeness checks can match them.

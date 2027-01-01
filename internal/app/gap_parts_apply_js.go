@@ -1,6 +1,6 @@
 //go:build js && !codegen_worker && !import_worker && !ai_worker
 
-package main
+package app
 
 import (
 	"encoding/json"

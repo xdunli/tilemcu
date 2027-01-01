@@ -1,6 +1,6 @@
 //go:build js && (codegen_worker || import_worker || ai_worker)
 
-package main
+package app
 
 import "encoding/json"
 
@@ -20,6 +20,26 @@ func applyGapPartsLazyChunk(raw []byte) error {
 // applyGapPartsV2LazyChunk is the worker-build no-op counterpart for the
 // second-batch parts chunk.
 func applyGapPartsV2LazyChunk(raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var probe json.RawMessage
+	return json.Unmarshal(raw, &probe)
+}
+
+// ApplyGapPartsV3JSON is a worker-build no-op counterpart: workers do not load
+// the third-batch parts catalog, so validate JSON and discard.
+func ApplyGapPartsV3JSON(raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var probe json.RawMessage
+	return json.Unmarshal(raw, &probe)
+}
+
+// ApplyGapPartsV4JSON is a worker-build no-op counterpart: workers do not load
+// the fourth-batch parts catalog, so validate JSON and discard.
+func ApplyGapPartsV4JSON(raw []byte) error {
 	if len(raw) == 0 {
 		return nil
 	}

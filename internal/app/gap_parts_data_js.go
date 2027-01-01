@@ -1,6 +1,6 @@
 //go:build js
 
-package main
+package app
 
 // Browser/wasm builds get the 10,000-row parts catalog via the lazy JSON chunk
 // (assets/lazy/gap_parts.json requested by the web runtime), never embedded in

@@ -2,16 +2,14 @@
 // from the 10,000-row CSV. Appended strictly after appendGapCatalogComponents.
 //go:build !js
 
-package main
+package app
 
 import (
-	_ "embed"
 	"encoding/json"
 	"strings"
 )
 
-//go:embed assets/lazy/gap_sensors.json
-var gapPartsSensorsJSON string
+var gapPartsSensorsJSON = mustDesktopResourceText("catalogs/gap_sensors.json.gz")
 
 var gapPartsSensorFamilies = decodeGapPartsSensorFamilies(gapPartsSensorsJSON)
 
