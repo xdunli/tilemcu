@@ -11,6 +11,7 @@
 
 #include "bsp_hal.h"
 #include "bsp_model_ids.h"
+#include "bsp_app_config.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -591,6 +592,9 @@ static void bsp_uart_init_internal(bsp_uart_ctx_t *ctx, int baud, const char *tx
     ctx->inited = 1;
     ctx->head = 0;
     ctx->tail = 0;
+    ctx->rx_armed = 0;
+    bsp_uart_irq_enable(ctx->name);
+    bsp_uart_arm_rx(ctx);
 }
 
 static void bsp_uart_ensure(bsp_uart_ctx_t *ctx)
@@ -637,9 +641,40 @@ int bsp_uart_recv(const char *instance, uint8_t *buf, int max_len)
     if (!ctx || !buf || max_len <= 0) return 0;
     bsp_uart_ensure(ctx);
     while (count < max_len && bsp_uart_ring_pop(ctx, &buf[count])) count++;
-    if (count > 0) return count;
-    if (HAL_UART_Receive(&ctx->handle, buf, (uint16_t)max_len, 50) == HAL_OK) return max_len;
-    return 0;
+    return count;
+}
+
+/* Wait for a complete response from the interrupt-fed ring buffer. Firmware
+ * drivers that issue a command and need the reply use this helper; the public
+ * bsp_uart_recv() stays strictly non-blocking. */
+static int __attribute__((unused)) bsp_uart_recv_wait(const char *instance, uint8_t *buf, int max_len, int min_len, uint32_t timeout_ms)
+{
+    bsp_uart_ctx_t *ctx = bsp_uart_ctx(instance, 1);
+    uint32_t start;
+    int count = 0;
+    if (!ctx || !buf || max_len <= 0) return 0;
+    if (min_len < 1) min_len = 1;
+    if (min_len > max_len) min_len = max_len;
+    bsp_uart_ensure(ctx);
+    start = HAL_GetTick();
+    while (count < max_len) {
+        while (count < max_len && bsp_uart_ring_pop(ctx, &buf[count])) count++;
+        if (count >= min_len) {
+            uint32_t quiet = HAL_GetTick();
+            while (count < max_len && (HAL_GetTick() - quiet) < 5u) {
+                if (bsp_uart_ring_pop(ctx, &buf[count])) {
+                    count++;
+                    quiet = HAL_GetTick();
+                } else {
+                    HAL_Delay(1);
+                }
+            }
+            break;
+        }
+        if ((HAL_GetTick() - start) >= timeout_ms) break;
+        HAL_Delay(1);
+    }
+    return count;
 }
 
 static void bsp_uart_arm_rx(bsp_uart_ctx_t *ctx)
@@ -1242,9 +1277,21 @@ void bsp_i2c_init(const char *instance, int speed, const char *scl, const char *
     same_pins = ctx->inited &&
                 ctx->scl_pin.port == sp.port && ctx->scl_pin.pin == sp.pin &&
                 ctx->sda_pin.port == dp.port && ctx->sda_pin.pin == dp.pin;
-    if (ctx->force_mode == 2) want_sw = 1;
+    if (ctx->force_mode == 2) {
+        want_sw = 1;
+    } else if (ctx->force_mode == 1) {
+        want_sw = bsp_i2c_hw_pins(instance, &sp, &dp, &remap) ? 0 : 1;
+    }
+#if defined(BSP_FAMILY_F1)
+    else {
+        /* STM32F1 硬件 I2C1 在杜邦线 / OLED 上 400 kHz 易黑屏；默认走软件 I2C，
+         * 用户显式设置 force_mode=1（硬件 I2C）时仍可切换回外设硬件 I2C。 */
+        want_sw = 1;
+    }
+#else
     else if (bsp_i2c_hw_pins(instance, &sp, &dp, &remap)) want_sw = 0;
     else want_sw = 1;
+#endif
     if (ctx->inited && same_pins && ctx->sw == want_sw) {
         if (want_speed > 0 && ctx->speed != want_speed) {
             if (want_sw) ctx->speed = want_speed;
@@ -1252,8 +1299,13 @@ void bsp_i2c_init(const char *instance, int speed, const char *scl, const char *
         }
         return;
     }
+    #if defined(BSP_FAMILY_F1)
+    effective_speed = want_speed > 0 ? want_speed :
+                      (ctx->inited && ctx->speed > 0 ? ctx->speed : 100000);
+#else
     effective_speed = want_speed > 0 ? want_speed :
                       (ctx->inited && ctx->speed > 0 ? ctx->speed : 400000);
+#endif
     if (ctx->inited && !ctx->sw) HAL_I2C_DeInit(&ctx->handle);
     ctx->scl_pin = sp;
     ctx->sda_pin = dp;
@@ -1356,7 +1408,7 @@ void bsp_i2c_write_reg(const char *instance, int addr, int reg, int value)
 
 /* Send a control byte followed by a contiguous data block (OLED page flush).
  * Batching 128 data bytes per transaction avoids 1-byte I2C transfers and the
- * bus/timeout strain that made 400 kHz OLED startup unreliable. */
+ * bus/timeout strain that made high-speed OLED startup unreliable. */
 void bsp_i2c_write_bytes(const char *instance, int addr, int control, const unsigned char *data, int len)
 {
     int idx = bsp_i2c_index(instance);
@@ -3286,6 +3338,8 @@ typedef struct {
     int sevenseg_bright;
     int bh1750_last;
     int mq_r0;
+    int mq_baseline;
+    int mq_auto_zero;
     int dht_temp_x10;
     int dht_hum_x10;
     unsigned dht_last_ms;
@@ -3332,6 +3386,8 @@ void bsp_component_select(int slot)
         c->sevenseg_bright = 7;
         c->bh1750_last = 0;
         c->mq_r0 = 10000;
+        c->mq_baseline = 0;
+        c->mq_auto_zero = 0;
         c->dht_temp_x10 = 0;
         c->dht_hum_x10 = 0;
         c->dht_last_ms = 0;
@@ -3452,11 +3508,20 @@ static int bsp_dht_read_raw(const char *pin, uint8_t out[5])
 
 /* DS18B20 单总线读取（非阻塞转换缓存）：首次调用启动 12bit 转换并返回上次值，
  * 之后每 750ms 读一次暂存器并重新启动转换，返回温度 ×10（如 253 = 25.3℃）。 */
+#ifndef BSP_DS18B20_PP_MODE
+#define BSP_DS18B20_PP_MODE 0
+#endif
+#ifndef BSP_DS18B20_OD_PULLUP
+#define BSP_DS18B20_OD_PULLUP 1
+#endif
+
 static void bsp_ds18b20_delay_us(unsigned us)
 {
 #if defined(DWT) && defined(CoreDebug)
-    uint32_t start = DWT->CYCCNT;
-    uint32_t ticks = us * (SystemCoreClock / 1000000UL);
+    uint32_t start, ticks;
+    bsp_dwt_enable();
+    start = DWT->CYCCNT;
+    ticks = us * (SystemCoreClock / 1000000UL);
     if (ticks < 1) ticks = 1;
     while ((uint32_t)(DWT->CYCCNT - start) < ticks) { }
 #else
@@ -3464,15 +3529,67 @@ static void bsp_ds18b20_delay_us(unsigned us)
 #endif
 }
 
+static void bsp_ds18b20_low(const char *pin)
+{
+#if BSP_DS18B20_PP_MODE
+    bsp_gpio_init(pin, BSP_GPIO_OUT_PP);
+#else
+    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
+#endif
+    bsp_gpio_write(pin, 0);
+}
+
+/* Strong push-pull high used by write/read slots in PP mode. */
+#if BSP_DS18B20_PP_MODE
+static void bsp_ds18b20_high_pp(const char *pin)
+{
+    bsp_gpio_init(pin, BSP_GPIO_OUT_PP);
+    bsp_gpio_write(pin, 1);
+}
+#endif
+
+/* Release bus high: PP strong high, OD+internal pull-up, or OD + external 4.7k. */
+static void bsp_ds18b20_high(const char *pin)
+{
+#if BSP_DS18B20_PP_MODE
+    bsp_ds18b20_high_pp(pin);
+#elif BSP_DS18B20_OD_PULLUP
+    bsp_gpio_write(pin, 1);
+    bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
+#else
+    bsp_gpio_write(pin, 1);
+    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
+#endif
+}
+
 static int bsp_ds18b20_reset(const char *pin)
 {
-    int presence;
-    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
-    bsp_gpio_write(pin, 0);
-    bsp_ds18b20_delay_us(500);
+    int presence = 0;
+    int wait;
+    bsp_ds18b20_low(pin);
+    bsp_ds18b20_delay_us(750);
+#if BSP_DS18B20_PP_MODE
+    bsp_ds18b20_high_pp(pin);
+    bsp_ds18b20_delay_us(15);
+    bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
+#else
     bsp_gpio_write(pin, 1);
-    bsp_ds18b20_delay_us(70);
-    presence = (bsp_gpio_read(pin) == 0);
+    bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
+    bsp_ds18b20_delay_us(15);
+#endif
+    for (wait = 0; wait < 120; ++wait) {
+        if (bsp_gpio_read(pin) == 0) {
+            presence = 1;
+            break;
+        }
+        bsp_ds18b20_delay_us(1);
+    }
+    if (presence) {
+        for (wait = 0; wait < 240; ++wait) {
+            if (bsp_gpio_read(pin) != 0) break;
+            bsp_ds18b20_delay_us(1);
+        }
+    }
     bsp_ds18b20_delay_us(410);
     return presence;
 }
@@ -3482,14 +3599,14 @@ static void bsp_ds18b20_write_byte(const char *pin, uint8_t value)
     int i;
     for (i = 0; i < 8; ++i) {
         int bit = value & 1;
-        bsp_gpio_write(pin, 0);
+        bsp_ds18b20_low(pin);
         if (bit) {
             bsp_ds18b20_delay_us(3);
-            bsp_gpio_write(pin, 1);
+            bsp_ds18b20_high(pin);
             bsp_ds18b20_delay_us(60);
         } else {
             bsp_ds18b20_delay_us(60);
-            bsp_gpio_write(pin, 1);
+            bsp_ds18b20_high(pin);
             bsp_ds18b20_delay_us(3);
         }
         value >>= 1;
@@ -3499,10 +3616,16 @@ static void bsp_ds18b20_write_byte(const char *pin, uint8_t value)
 static int bsp_ds18b20_read_bit(const char *pin)
 {
     int bit;
-    bsp_gpio_write(pin, 0);
-    bsp_ds18b20_delay_us(3);
+    bsp_ds18b20_low(pin);
+    bsp_ds18b20_delay_us(2);
+#if BSP_DS18B20_PP_MODE
+    bsp_ds18b20_high_pp(pin);
+    bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
+#else
     bsp_gpio_write(pin, 1);
-    bsp_ds18b20_delay_us(10);
+    bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
+#endif
+    bsp_ds18b20_delay_us(12);
     bit = bsp_gpio_read(pin) ? 1 : 0;
     bsp_ds18b20_delay_us(50);
     return bit;
@@ -3727,7 +3850,7 @@ static int bsp_pin_pwm_bind(const char *pin, const char **tim, const char **ch)
 
 /* === BSP-GAP-SENSOR-DRIVER-CORE (ported from tilePlatformSource 2026-12-27) === */
 #define BSP_HONEYWELL_STATUS_OK 0
-#define BSP_SDP8XX_ADDR 0x40
+#define BSP_SDP8XX_ADDR 0x25
 #define BSP_SDP8XX_CMD_TRIGGER_DP 0x362F
 #define BSP_SDP8XX_CMD_TRIGGER_MF 0x3608
 #define BSP_SEN5X_ADDR 0x69
@@ -3790,21 +3913,15 @@ static int bsp_ds18b20_read_x100(const char *pin)
 {
     unsigned char sp[9];
     int raw, i;
-    /* updated 2026-12-26: 1-Wire reset + presence, 0xCC/0x44 convert,
-     * 0xBE read scratchpad + CRC, 12bit raw*0.0625C from DS18B20 datasheet */
-    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0; /* no presence pulse */
-    bsp_ow_write_byte(pin, 0xCC);
-    bsp_ow_write_byte(pin, 0x44);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(750);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0;
-    bsp_ow_write_byte(pin, 0xCC);
-    bsp_ow_write_byte(pin, 0xBE);
-    for (i = 0; i < 9; ++i) sp[i] = bsp_ow_read_byte(pin);
+    /* Reuse the validated 1-Wire timing path above instead of slow 1ms slots. */
+    if (!bsp_ds18b20_reset(pin)) return 0;
+    bsp_ds18b20_write_byte(pin, 0xCC);
+    bsp_ds18b20_write_byte(pin, 0x44);
+    bsp_delay_ms(750);
+    if (!bsp_ds18b20_reset(pin)) return 0;
+    bsp_ds18b20_write_byte(pin, 0xCC);
+    bsp_ds18b20_write_byte(pin, 0xBE);
+    for (i = 0; i < 9; ++i) sp[i] = bsp_ds18b20_read_byte(pin);
     if (bsp_ow_crc8(sp, 8) != sp[8]) return 0;
     raw = (int)(int16_t)(((unsigned int)sp[1] << 8) | sp[0]);
     return raw * 100 / 16; /* 1 LSB = 0.0625 C */
@@ -3855,18 +3972,36 @@ static int bsp_th_i2c_read_x100(const char *bus, int addr, const char *md, const
     unsigned char d[8];
     if (!md) md = "";
     int model_addr = 0;
-    if (strstr(md, "SHT4") || strstr(md, "SHT3") || strstr(md, "SHT85") || strstr(md, "HDC3")) model_addr = 0x44;
+    if (strstr(md, "STS40-CD") || strstr(md, "STS40-CD1B")) model_addr = 0x46;
+    else if (strstr(md, "STS40-BD") || strstr(md, "STS40-BD1B")) model_addr = 0x45;
+    else if (strstr(md, "STS40")) model_addr = 0x44;
+    else if (strstr(md, "SHT4") || strstr(md, "GXHT4") || strstr(md, "FHT4") || strstr(md, "SHT3") || strstr(md, "SHT85") ||
+             strstr(md, "GXHT30") || strstr(md, "GXHT31") || strstr(md, "FHT30") || strstr(md, "FHT31") || strstr(md, "HDC3")) model_addr = 0x44;
     else if (strstr(md, "AHT") || strstr(md, "DHT20")) model_addr = 0x38;
-    else if (strstr(md, "Si70") || strstr(md, "HTU21") || strstr(md, "SHT2") || strstr(md, "HDC2") || strstr(md, "HDC1")) model_addr = 0x40;
+    else if (strstr(md, "Si70") || strstr(md, "SI70") || strstr(md, "HPP845") || strstr(md, "HTU21") || strstr(md, "SHT2") || strstr(md, "HDC2") || strstr(md, "HDC1")) model_addr = 0x40;
+    else if (strstr(md, "SHTC3") || strstr(md, "GXHTC3") || strstr(md, "FHTC3")) model_addr = 0x70;
     else if (strstr(md, "TMP1") || strstr(md, "LM75") || strstr(md, "STLM75") || strstr(md, "NCT75") || strstr(md, "TMP75") ||
-             strstr(md, "TMP175") || strstr(md, "ADT74") || strstr(md, "MAX317")) model_addr = 0x48;
+             strstr(md, "TMP175") || strstr(md, "TMP275") || strstr(md, "ADT74") || strstr(md, "MAX317") || strstr(md, "GX21M15") || strstr(md, "NST175") || strstr(md, "SGM452")) model_addr = 0x48;
     /* gap_parts_s1 carries a generic 0x44 default. Override that generic
      * default with the model's actual 7-bit address (AHT20=0x38, HDC1080=0x40,
      * SHT2x/Si7021=0x40, TMP117/LM75=0x48); keep explicit non-0x44 user
      * addresses untouched. */
     if (addr == 0 || (addr == 0x44 && model_addr != 0 && model_addr != 0x44))
         addr = model_addr ? model_addr : 0x44;
-    if (strstr(md, "SHT4")) {
+    if (strstr(md, "STS40")) {
+        /* Sensirion STS4x (official datasheet): command 0xFD high-precision
+         * temperature, wait 10 ms, 3 bytes = T(2)+CRC8 (poly 0x31, init 0xFF).
+         * T(C) = -45 + 175*raw/65535; STS40 has no humidity channel. */
+        unsigned char c = 0xFD;
+        bsp_i2c_write_raw(bus, addr, &c, 1);
+        bsp_delay_ms(10);
+        if (bsp_i2c_read_bytes(bus, addr, d, 3) == 3 && bsp_gap_crc8(d, 2) == d[2]) {
+            long raw = ((long)d[0] << 8) | d[1];
+            t_x100 = (int)(((-45L * 65535L + 175L * raw) * 100L) / 65535L);
+            rh_x100 = 0;
+            valid = 1;
+        }
+    } else if (strstr(md, "SHT4") || strstr(md, "GXHT4") || strstr(md, "FHT4")) {
         /* Sensirion SHT4x: 0xFD single shot, 6 bytes = T(2)+CRC, RH(2)+CRC */
         unsigned char c = 0xFD;
         bsp_i2c_write_raw(bus, addr, &c, 1);
@@ -3878,6 +4013,25 @@ static int bsp_th_i2c_read_x100(const char *bus, int addr, const char *md, const
             t_x100 = (int)(((-45L * 65535L + 175L * raw) * 100L) / 65535L);
             rh_x100 = (int)(((-6L * 65535L + 125L * raw_h) * 100L) / 65535L);
             if (rh_x100 < 0) rh_x100 = 0;
+            if (rh_x100 > 10000) rh_x100 = 10000;
+            valid = 1;
+        }
+    } else if (strstr(md, "SHTC3") || strstr(md, "GXHTC3") || strstr(md, "FHTC3")) {
+        /* Sensirion SHTC3 (official datasheet v4): wake 0x3517, measure T-first 0x7866,
+         * 20 ms wait, 6 bytes = T MSB/LSB/CRC + RH MSB/LSB/CRC, CRC8 poly 0x31 init 0xFF.
+         * T(C) = -45 + 175*raw/65535; RH(%) = 100*raw/65535. */
+        unsigned char wake[2] = {0x35, 0x17};
+        unsigned char meas[2] = {0x78, 0x66};
+        bsp_i2c_write_raw(bus, addr, wake, 2);
+        bsp_delay_ms(1);
+        bsp_i2c_write_raw(bus, addr, meas, 2);
+        bsp_delay_ms(20);
+        if (bsp_i2c_read_bytes(bus, addr, d, 6) == 6 &&
+            bsp_gap_crc8(d, 2) == d[2] && bsp_gap_crc8(d + 3, 2) == d[5]) {
+            long raw = ((long)d[0] << 8) | d[1];
+            long raw_h = ((long)d[3] << 8) | d[4];
+            t_x100 = (int)(((-45L * 65535L + 175L * raw) * 100L) / 65535L);
+            rh_x100 = (int)((raw_h * 10000L) / 65535L);
             if (rh_x100 > 10000) rh_x100 = 10000;
             valid = 1;
         }
@@ -3922,7 +4076,7 @@ static int bsp_th_i2c_read_x100(const char *bus, int addr, const char *md, const
             if (rh_x100 > 10000) rh_x100 = 10000;
             valid = 1;
         }
-    } else if (strstr(md, "SHT3") || strstr(md, "SHT85")) {
+    } else if (strstr(md, "SHT3") || strstr(md, "SHT85") || strstr(md, "GXHT30") || strstr(md, "FHT30") || strstr(md, "FHT31")) {
         /* SHT3x/SHT85: 0x2400 high repeatability, 6 bytes = T(2)+CRC, RH(2)+CRC */
         unsigned char cmd[2] = {0x24, 0x00};
         bsp_i2c_write_raw(bus, addr, cmd, 2);
@@ -3936,7 +4090,7 @@ static int bsp_th_i2c_read_x100(const char *bus, int addr, const char *md, const
             if (rh_x100 > 10000) rh_x100 = 10000;
             valid = 1;
         }
-    } else if (strstr(md, "Si70") || strstr(md, "HTU21") || strstr(md, "SHT2")) {
+    } else if (strstr(md, "Si70") || strstr(md, "SI70") || strstr(md, "HPP845") || strstr(md, "HTU21") || strstr(md, "SHT2")) {
         /* SHT2x/Si7021/HTU21D: 0xF3 temp, wait 85ms, 3 bytes (2+CRC); 0xF5 RH, wait 25ms */
         unsigned char c = 0xF3;
         bsp_i2c_write_raw(bus, addr, &c, 1);
@@ -3962,15 +4116,26 @@ static int bsp_th_i2c_read_x100(const char *bus, int addr, const char *md, const
             t_x100 = (int)((long)s * 25L / 32L); /* 1 LSB = 0.0078125 C */
             valid = 1;
         }
+    } else if (strstr(md, "TMP75") || strstr(md, "TMP175") || strstr(md, "TMP275")) {
+        /* TI TMP75/TMP175/TMP275 (datasheet SBOS288): power-up config=0x00 -> 9-bit;
+         * write config reg 0x01 = 0x60 (R1=R0=1) to select 12-bit 0.0625 C, tconv 220 ms. */
+        bsp_i2c_write_reg(bus, addr, 0x01, 0x60);
+        bsp_delay_ms(220);
+        {
+            int raw = bsp_gap_read16_be(bus, addr, 0x00);
+            int16_t s = (int16_t)raw;
+            t_x100 = ((int)s >> 4) * 625 / 100; /* 12-bit, 0.0625 C */
+            valid = 1;
+        }
     } else if (strstr(md, "LM75") || strstr(md, "STLM75") || strstr(md, "NCT75") ||
-               strstr(md, "TMP102") || strstr(md, "TMP112") || strstr(md, "TMP1075") || strstr(md, "TMP75") ||
-               strstr(md, "TMP175") || strstr(md, "ADT74")) {
+               strstr(md, "TMP102") || strstr(md, "TMP112") || strstr(md, "TMP1075") || strstr(md, "PCT2075") || strstr(md, "GX21M15") ||
+               strstr(md, "ADT74")) {
         int raw = bsp_gap_read16_be(bus, addr, 0x00);
         int16_t s = (int16_t)raw;
-        if (strstr(md, "TMP102") || strstr(md, "TMP112") || strstr(md, "TMP1075")) {
+        if (strstr(md, "TMP102") || strstr(md, "TMP112") || strstr(md, "TMP1075") || strstr(md, "NST175") || strstr(md, "SGM452")) {
             t_x100 = ((int)s >> 4) * 625 / 100; /* 12-bit, 0.0625 C */
         } else {
-            t_x100 = ((int)s >> 5) * 125 / 10;  /* 11-bit, 0.125 C */
+            t_x100 = ((int)s >> 5) * 125 / 10;  /* 11-bit, 0.125 C (LM75/STLM75/NCT75/PCT2075/ADT74) */
         }
         valid = 1;
     } else {
@@ -4162,7 +4327,7 @@ static int bsp_gas_ze08_parse(const unsigned char *f, int len, int *ppb)
 static int bsp_gas_ze08_read_ppb(const char *bus)
 {
     unsigned char f[16];
-    int n = bsp_uart_recv(bus, f, 16);
+    int n = bsp_uart_recv_wait(bus, f, 16, 9, 100);
     int ppb = 0, i;
     if (n < 9) return -1;
     for (i = 0; i <= n - 9; ++i) {
@@ -4221,7 +4386,7 @@ static int bsp_water_modbus_query(const char *bus, int slave, int reg, int qty,
     req[7] = (unsigned char)((crc >> 8) & 0xFF);
     bsp_uart_send_bytes(bus, req, 8);
     if (!resp || resp_max < 5 + qty * 2) return 0;
-    return bsp_uart_recv(bus, resp, resp_max);
+    return bsp_uart_recv_wait(bus, resp, resp_max, 5 + qty * 2, 200);
 }
 
 static int __attribute__((unused)) bsp_water_adc_linear_x100(int adc, int zero_adc, int span_adc, int span_x100)
@@ -4364,37 +4529,6 @@ static int bsp_ofe_be24(const unsigned char *b)
 static long bsp_ofe_be32(const unsigned char *b)
 {
     return ((long)b[0] << 24) | ((long)b[1] << 16) | ((long)b[2] << 8) | (long)b[3];
-}
-
-
-static int bsp_ofe_i2c_read16(const char *bus, int addr, int reg_hi, int reg_lo)
-{
-    unsigned char b[2] = {0, 0};
-    (void)reg_hi;
-    /* Read two consecutive 8-bit registers (little-endian low byte first). */
-    if (bsp_i2c_read_reg_bytes(bus, addr, reg_lo, b, 2) != 2) return 0;
-    return ((int)b[0]) | ((int)b[1] << 8);
-}
-
-
-static int bsp_opt_as7343_channel_x100(const char *bus, int addr, const char *ch, int gain)
-{
-    /* AS7343 spectral XYZ + F1..F8 + Clear/NIR: 16-bit little-endian registers. */
-    static const unsigned char ch_reg[11] = {
-        0x13, 0x15, 0x17, 0x19, 0x1B, 0x1D, 0x1F, 0x21, 0x23, 0x25, 0x27
-    };
-    int idx = 0, raw, denom = gain > 0 ? gain : 1;
-    if (addr <= 0) addr = 0x39;
-    if (strstr(ch, "f2") || strstr(ch, "425")) idx = 1;
-    else if (strstr(ch, "f3") || strstr(ch, "450") || strstr(ch, "blue")) idx = 2;
-    else if (strstr(ch, "f4") || strstr(ch, "475")) idx = 3;
-    else if (strstr(ch, "fz") || strstr(ch, "515") || strstr(ch, "green")) idx = 4;
-    else if (strstr(ch, "fy") || strstr(ch, "555")) idx = 5;
-    else if (strstr(ch, "xl") || strstr(ch, "580") || strstr(ch, "yellow")) idx = 6;
-    else if (strstr(ch, "nir") || strstr(ch, "850")) idx = 8;
-    else if (strstr(ch, "red") || strstr(ch, "630")) idx = 7;
-    raw = bsp_ofe_i2c_read16(bus, addr, ch_reg[idx], ch_reg[idx]);
-    return (int)(((long)raw * 100L) / denom);
 }
 
 
@@ -4659,7 +4793,7 @@ static int bsp_energy_mcp39f_metric(const char *uart, const char *ch)
     else if (strstr(ch, "freq")) addr = 0x0009;
     bsp_energy_mcp39f_frame(0x4E, addr, 1, cmd);
     bsp_uart_send_bytes(uart, cmd, 5);
-    n = bsp_uart_recv(uart, resp, (int)sizeof(resp));
+    n = bsp_uart_recv_wait(uart, resp, (int)sizeof(resp), 5, 100);
     if (!bsp_energy_mcp39f_parse(resp, n, &val)) return 0;
     return val;
 }
@@ -4684,12 +4818,13 @@ static int bsp_energy_rn8302b_read(const char *spi, const char *cs, uint16_t reg
     return (int)bsp_ofe_be32(b);
 }
 
-static int bsp_energy_hall_current_ma(int adc, int vref_mv, int adc_max, int zero_mv, int sens_mv_per_a)
+static int bsp_energy_hall_current_ma(int adc, int vref_mv, int adc_max, int zero_mv, int sens_x100)
 {
     long mv;
-    if (adc_max <= 0 || sens_mv_per_a <= 0) return 0;
+    if (adc_max <= 0 || sens_x100 <= 0) return 0;
     mv = (long)adc * vref_mv / adc_max;
-    return (int)((mv - zero_mv) * 1000L / sens_mv_per_a);
+    /* sens_x100 is sensitivity in 0.01 mV/A (e.g. 1333 = 13.33 mV/A). */
+    return (int)((mv - zero_mv) * 100000L / sens_x100);
 }
 
 
@@ -4731,6 +4866,18 @@ static int bsp_mag_as5600_read(const char *bus, int addr, const char *ch)
     if (bsp_i2c_read_reg_bytes(bus, addr, 0x0C, d, 2) != 2) return 0;
     raw = (((int)d[0] << 8) | d[1]) & 0x0FFF;
     return strstr(ch, "raw") ? raw : raw * 36000 / 4096;
+}
+
+/* 2026-12-28 block12-fork-mag1: MT6701 I2C 14-bit absolute angle (0x03 << 6 | 0x04 >> 2) */
+static int bsp_mag_mt6701_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char hi = 0, lo = 0;
+    int raw;
+    if (addr <= 0) addr = 0x06;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x03, &hi, 1) != 1) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x04, &lo, 1) != 1) return 0;
+    raw = (((int)hi << 6) | ((int)lo >> 2)) & 0x3FFF;
+    return strstr(ch, "raw") ? raw : raw * 36000 / 16384;
 }
 
 static int bsp_gas_ccs811_read(const char *bus, int addr, const char *ch)
@@ -6516,25 +6663,274 @@ static int bsp_bh1750_read_lux(const char *bus, int addr) {
 
 static int bsp_gap_acs_sensitivity(const char *md) {
     if (!md) return 0;
-    if (strstr(md, "ACS71240")) {
-        if (strstr(md, "030B")) return 66;
-        if (strstr(md, "045B")) return 44;
+    if (strstr(md, "ACS758")) {
+        if (strstr(md, "100B")) return 20;
+        if (strstr(md, "200B")) return 10;
         return 0;
     }
-    if (strstr(md, "ACS712")) {
-        if (strstr(md, "-05")) return 185;
-        if (strstr(md, "-20")) return 100;
-        if (strstr(md, "-30")) return 66;
-        return 0;
-    }
-    if (strstr(md, "ACS723") || strstr(md, "ACS724")) {
-        if (strstr(md, "-05")) return 400;
-        if (strstr(md, "-10")) return 200;
-        if (strstr(md, "-20")) return 100;
-        if (strstr(md, "-50")) return 40;
+    if (strstr(md, "ACS772")) {
+        if (strstr(md, "100B")) return 20;
+        if (strstr(md, "200B")) return 10;
         return 0;
     }
     return 0;
+}
+
+/* Linear Hall current sensors (analog output -> ADC), transcribed from each
+ * vendor's official datasheet ordering/selection tables.  Sensitivity is kept
+ * as 0.01 mV/A so 13.33 / 26.4 / 66.67 / 133.3 mV/A stay exact.
+ * Zero-current voltage: bidirectional = VCC/2; CC6905 xFU, MT9223 xUR,
+ * ACS713 and ACS725 xAU / TMCS1108 AxU = 0.1*VCC. */
+static int bsp_gap_hall_current_spec(const char *md, int *vcc_mv, int *zero_mv, int *sens_x100)
+{
+    int vcc = 5000, zero = 0, sens = 0, is3 = 0;
+    if (!md || !vcc_mv || !zero_mv || !sens_x100) return 0;
+
+    if (strstr(md, "CC6900")) {
+        /* CrossChip CC6900 (5V): 5A 400, 10A 200, 20A 100, 30A 66.67 mV/A */
+        vcc = 5000;
+        if (strstr(md, "30A")) sens = 6667;
+        else if (strstr(md, "20A")) sens = 10000;
+        else if (strstr(md, "10A")) sens = 20000;
+        else if (strstr(md, "5A")) sens = 40000;
+    } else if (strstr(md, "CC6902")) {
+        /* CrossChip CC6902 (5V): 5A 400, 5B 185, 10A 200, 20A 100, 30A 66.67 */
+        vcc = 5000;
+        if (strstr(md, "5B")) sens = 18500;
+        else if (strstr(md, "30A")) sens = 6667;
+        else if (strstr(md, "20A")) sens = 10000;
+        else if (strstr(md, "10A")) sens = 20000;
+        else if (strstr(md, "5A")) sens = 40000;
+    } else if (strstr(md, "CC6903")) {
+        /* CrossChip CC6903 (3.3V): 10A 132, 20A 66, 30A 44 mV/A */
+        vcc = 3300;
+        if (strstr(md, "10A")) sens = 13200;
+        else if (strstr(md, "20A")) sens = 6600;
+        else if (strstr(md, "30A")) sens = 4400;
+    } else if (strstr(md, "CC6904")) {
+        /* CrossChip CC6904 (3.3V): 5A 264, 10A 132, 20A 66, 30A 44 mV/A */
+        vcc = 3300;
+        if (strstr(md, "5A")) sens = 26400;
+        else if (strstr(md, "10A")) sens = 13200;
+        else if (strstr(md, "20A")) sens = 6600;
+        else if (strstr(md, "30A")) sens = 4400;
+    } else if (strstr(md, "CC6905")) {
+        /* CrossChip CC6905: 3.3V/5V, F=fixed output, U=unidirectional (0.1*VCC) */
+        int isu = strstr(md, "FU") != NULL;
+        is3 = (strstr(md, "-3F") || strstr(md, "-3U") || strstr(md, "3FB") || strstr(md, "3FU")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (isu) {
+            zero = vcc / 10;
+            if (strstr(md, "050")) sens = is3 ? 5280 : 8000;
+            else if (strstr(md, "040")) sens = is3 ? 6600 : 10000;
+            else if (strstr(md, "030")) sens = is3 ? 8800 : 13330;
+            else if (strstr(md, "020")) sens = is3 ? 13200 : 20000;
+            else if (strstr(md, "010")) sens = is3 ? 26400 : 40000;
+            else if (strstr(md, "005")) sens = is3 ? 52800 : 80000;
+        } else {
+            if (strstr(md, "050")) sens = is3 ? 2640 : 4000;
+            else if (strstr(md, "040")) sens = is3 ? 3300 : 5000;
+            else if (strstr(md, "030")) sens = is3 ? 4400 : 6667;
+            else if (strstr(md, "020")) sens = is3 ? 6600 : 10000;
+            else if (strstr(md, "010")) sens = is3 ? 13200 : 20000;
+            else if (strstr(md, "005")) sens = is3 ? 26400 : 40000;
+        }
+    } else if (strstr(md, "CC6920B")) {
+        /* CrossChip CC6920B (3.3V): 2.5A 528 ... 50A 26.4 mV/A */
+        vcc = 3300;
+        if (strstr(md, "2.5")) sens = 52800;
+        else if (strstr(md, "50A")) sens = 2640;
+        else if (strstr(md, "40A")) sens = 3300;
+        else if (strstr(md, "30A")) sens = 4400;
+        else if (strstr(md, "25A")) sens = 5280;
+        else if (strstr(md, "20A")) sens = 6600;
+        else if (strstr(md, "10A")) sens = 13200;
+        else if (strstr(md, "5A")) sens = 26400;
+    } else if (strstr(md, "CC6920")) {
+        /* CrossChip CC6920 (5V): 5A 400, 10A 200, 20A 100, 25A 80, 30A 66.67, 40A 50, 50A 40 mV/A */
+        vcc = 5000;
+        if (strstr(md, "50A")) sens = 4000;
+        else if (strstr(md, "40A")) sens = 5000;
+        else if (strstr(md, "30A")) sens = 6667;
+        else if (strstr(md, "25A")) sens = 8000;
+        else if (strstr(md, "20A")) sens = 10000;
+        else if (strstr(md, "10A")) sens = 20000;
+        else if (strstr(md, "5A")) sens = 40000;
+    } else if (strstr(md, "CC6922")) {
+        /* CrossChip CC6922SG (20A..150A): 5V/3.3V ordering table */
+        is3 = (strstr(md, "-3F") || strstr(md, "3FB")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (strstr(md, "020")) sens = is3 ? 6600 : 10000;
+        else if (strstr(md, "030")) sens = is3 ? 4400 : 6667;
+        else if (strstr(md, "040")) sens = is3 ? 3300 : 5000;
+        else if (strstr(md, "050")) sens = is3 ? 2640 : 4000;
+        else if (strstr(md, "065")) sens = is3 ? 2031 : 3077;
+        else if (strstr(md, "075")) sens = is3 ? 1760 : 2667;
+        else if (strstr(md, "100")) sens = is3 ? 1320 : 2000;
+        else if (strstr(md, "125")) sens = is3 ? 1060 : 1600;
+        else if (strstr(md, "150")) sens = is3 ? 0 : 1333;
+    } else if (strstr(md, "CC6927")) {
+        /* CrossChip CC6927D5: 5V and 3.3V 50A/100A/150A */
+        is3 = (strstr(md, "-3") || strstr(md, "3FB")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (strstr(md, "050")) sens = is3 ? 2640 : 4000;
+        else if (strstr(md, "100")) sens = is3 ? 1320 : 2000;
+        else if (strstr(md, "150")) sens = is3 ? 880 : 1333;
+    } else if (strstr(md, "CC6937")) {
+        /* CrossChip CC6937: 5A..60A, 5V/3.3V */
+        is3 = (strstr(md, "-3F") || strstr(md, "3FB")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (strstr(md, "005")) sens = is3 ? 26400 : 40000;
+        else if (strstr(md, "010")) sens = is3 ? 13200 : 20000;
+        else if (strstr(md, "020")) sens = is3 ? 6600 : 10000;
+        else if (strstr(md, "030")) sens = is3 ? 4400 : 6667;
+        else if (strstr(md, "040")) sens = is3 ? 3300 : 5000;
+        else if (strstr(md, "050")) sens = is3 ? 2640 : 4000;
+        else if (strstr(md, "060")) sens = is3 ? 2200 : 3333;
+    } else if (strstr(md, "CC6939")) {
+        /* CrossChip CC6939SWC: 50/100/150A, 5V/3.3V */
+        is3 = (strstr(md, "-3F") || strstr(md, "3FB")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (strstr(md, "050")) sens = is3 ? 2640 : 4000;
+        else if (strstr(md, "100")) sens = is3 ? 1320 : 2000;
+        else if (strstr(md, "150")) sens = is3 ? 880 : 1333;
+    } else if (strstr(md, "GT712")) {
+        /* XBLW GT712 (5V, bidirectional, VCC/2): 05B 185, 20A 100, 30A 66.6 */
+        vcc = 5000;
+        if (strstr(md, "05B")) sens = 18500;
+        else if (strstr(md, "20A") || strstr(md, "20B")) sens = 10000;
+        else if (strstr(md, "30A") || strstr(md, "30B")) sens = 6660;
+    } else if (strstr(md, "JSM6900")) {
+        vcc = 5000;
+        if (strstr(md, "30A")) sens = 6667;
+        else if (strstr(md, "20A")) sens = 10000;
+        else if (strstr(md, "10A")) sens = 20000;
+        else if (strstr(md, "5A")) sens = 40000;
+    } else if (strstr(md, "JSM6920")) {
+        vcc = 5000;
+        if (strstr(md, "50A")) sens = 4000;
+        else if (strstr(md, "40A")) sens = 5000;
+        else if (strstr(md, "30A")) sens = 6667;
+        else if (strstr(md, "25A")) sens = 8000;
+        else if (strstr(md, "20A")) sens = 10000;
+        else if (strstr(md, "10A")) sens = 20000;
+        else if (strstr(md, "5A")) sens = 40000;
+    } else if (strstr(md, "CH701")) {
+        /* Cosemi CH701 AB variants (bidirectional, VCC/2); AU variants use a
+         * non-ratiometric zero (0.45V/0.65V) and are intentionally left 0 here. */
+        if (strstr(md, "AU") || strstr(md, "BU") || strstr(md, "CU")) return 0;
+        is3 = (strstr(md, "B3") || strstr(md, "C3")) ? 1 : 0;
+        vcc = is3 ? 3300 : 5000;
+        if (strstr(md, "05")) sens = is3 ? 26400 : 40000;
+        else if (strstr(md, "10")) sens = is3 ? 13200 : 20000;
+        else if (strstr(md, "25")) sens = is3 ? 0 : 8000;
+        else if (strstr(md, "20")) sens = is3 ? 6600 : 10000;
+        else if (strstr(md, "30")) sens = is3 ? 4400 : 6667;
+        else if (strstr(md, "40")) sens = is3 ? 3300 : 5000;
+        else if (strstr(md, "50")) sens = is3 ? 2640 : 4000;
+    } else if (strstr(md, "ACS711")) {
+        /* Allegro ACS711 (3.3V): 12AB 110, 25AB 55 mV/A (AB bidirectional) */
+        vcc = 3300;
+        if (strstr(md, "12AB")) sens = 11000;
+        else if (strstr(md, "25AB")) sens = 5500;
+    } else if (strstr(md, "ACS71240")) {
+        /* Allegro ACS71240: 030B3 66 mV/A @3.3V, 045B5 44 mV/A @5V */
+        if (strstr(md, "030B")) { vcc = 3300; sens = 6600; }
+        else if (strstr(md, "045B")) { vcc = 5000; sens = 4400; }
+    } else if (strstr(md, "ACS712")) {
+        /* Allegro ACS712 (5V): 05B 185, 20A 100, 30A 66.67 mV/A */
+        vcc = 5000;
+        if (strstr(md, "-05")) sens = 18500;
+        else if (strstr(md, "-20")) sens = 10000;
+        else if (strstr(md, "-30")) sens = 6667;
+    } else if (strstr(md, "ACS713")) {
+        /* Allegro ACS713 (5V, unidirectional, 0.1*VCC): 20A 185, 30A 133 */
+        vcc = 5000;
+        zero = 500;
+        if (strstr(md, "-20")) sens = 18500;
+        else if (strstr(md, "-30")) sens = 13300;
+    } else if (strstr(md, "ACS725")) {
+        /* Allegro ACS725 (3.3V): AB bidirectional VCC/2; AU unidirectional 0.1*VCC */
+        vcc = 3300;
+        if (strstr(md, "10AU")) { zero = 330; sens = 26400; }
+        else if (strstr(md, "20AU")) { zero = 330; sens = 13200; }
+        else if (strstr(md, "30AU")) { zero = 330; sens = 8800; }
+        else if (strstr(md, "40AU")) { zero = 330; sens = 6600; }
+        else if (strstr(md, "05AB")) sens = 26400;
+        else if (strstr(md, "10AB")) sens = 13200;
+        else if (strstr(md, "20AB")) sens = 6600;
+        else if (strstr(md, "30AB")) sens = 4400;
+        else if (strstr(md, "40AB")) sens = 3300;
+        else if (strstr(md, "50AB")) sens = 2640;
+    } else if (strstr(md, "ACS723") || strstr(md, "ACS724")) {
+        /* Allegro ACS723/ACS724 (5V): 05 400, 10 200, 20 100, 40 50, 50 40 */
+        vcc = 5000;
+        if (strstr(md, "-05")) sens = 40000;
+        else if (strstr(md, "-10")) sens = 20000;
+        else if (strstr(md, "-20")) sens = 10000;
+        else if (strstr(md, "-40")) sens = 5000;
+        else if (strstr(md, "-50")) sens = 4000;
+    } else if (strstr(md, "ACS758")) {
+        /* Allegro ACS758 (5V): 050B 40, 100B 20, 150B 13.33, 200B 10 */
+        vcc = 5000;
+        if (strstr(md, "050B")) sens = 4000;
+        else if (strstr(md, "150B")) sens = 1333;
+        else { int legacy = bsp_gap_acs_sensitivity(md); if (legacy > 0) sens = legacy * 100; }
+    } else if (strstr(md, "ACS772")) {
+        /* Allegro ACS772 (5V): 100B 20, 150B 13.33, 200B 10 */
+        vcc = 5000;
+        if (strstr(md, "150B")) sens = 1333;
+        else { int legacy = bsp_gap_acs_sensitivity(md); if (legacy > 0) sens = legacy * 100; }
+    } else if (strstr(md, "NSM2012")) {
+        /* Novosense NSM2012-xxB5R (5V): 25A 80, 30A 66.67, 40A 50, 50A 40 */
+        vcc = 5000;
+        if (strstr(md, "25")) sens = 8000;
+        else if (strstr(md, "30")) sens = 6667;
+        else if (strstr(md, "40")) sens = 5000;
+        else if (strstr(md, "50")) sens = 4000;
+    } else if (strstr(md, "CA-IS230")) {
+        /* Chipanalog CA-IS23025S/23030S/23050S (5V, VCC/2) */
+        vcc = 5000;
+        if (strstr(md, "23025")) sens = 8000;
+        else if (strstr(md, "23030")) sens = 6667;
+        else if (strstr(md, "23050")) sens = 4000;
+    } else if (strstr(md, "TMCS1108")) {
+        /* TI TMCS1108 AxB (VCC/2) / AxU (0.1*VCC), 3-5.5V */
+        vcc = 5000;
+        if (strstr(md, "A1U")) { zero = 500; sens = 5000; }
+        else if (strstr(md, "A2U")) { zero = 500; sens = 10000; }
+        else if (strstr(md, "A3U")) { zero = 500; sens = 20000; }
+        else if (strstr(md, "A4U")) { zero = 500; sens = 40000; }
+        else if (strstr(md, "A1B")) sens = 5000;
+        else if (strstr(md, "A2B")) sens = 10000;
+        else if (strstr(md, "A3B")) sens = 20000;
+        else if (strstr(md, "A4B")) sens = 40000;
+    } else if (strstr(md, "MT9223")) {
+        /* MagnTek MT9223CT-30UR5 (5V, unidirectional, 0.1*VCC, 133.3 mV/A) */
+        vcc = 5000;
+        if (strstr(md, "30UR")) { zero = 500; sens = 13330; }
+    }
+
+    if (sens <= 0) return 0;
+    if (zero <= 0) zero = vcc / 2;
+    *vcc_mv = vcc;
+    *zero_mv = zero;
+    *sens_x100 = sens;
+    return 1;
+}
+
+static int bsp_gap_hall_current_read(const char *md, const char *ch)
+{
+    int vcc = 5000, zero = 2500, sens = 0, adc, mv, ma;
+    if (!bsp_gap_hall_current_spec(md, &vcc, &zero, &sens)) return 0;
+    (void)vcc;
+    adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
+    mv = adc * 3300 / 4095;
+    if (ch && strstr(ch, "raw")) return adc;
+    if (ch && (strstr(ch, "voltage") || strstr(ch, "mv"))) return mv;
+    ma = bsp_energy_hall_current_ma(adc, 3300, 4095, zero, sens);
+    if (ch && (strstr(ch, "current_a") || strcmp(ch, "a") == 0)) return ma / 1000;
+    return ma;
 }
 
 /* Sensirion SFM3505-300-X (official Datasheet v1.0 10/2025):
@@ -6562,12 +6958,1954 @@ static int bsp_flow_sfm3505_read_slm_x1000(const char *bus, int addr, const char
     return (int)((raw - 8388608L) * 1000L / 25600L);
 }
 
+
+static int bsp_gap_current_ma_from_md(const char *md, const char *ch)
+{
+    int vcc = 5000, zero = 2500, sens = 0, adc, mv, ma;
+    if (!bsp_gap_hall_current_spec(md, &vcc, &zero, &sens)) return 0;
+    (void)vcc;
+    adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
+    if (adc < 0) adc = 0;
+    if (adc > 4095) adc = 4095;
+    mv = adc * 3300 / 4095;
+    if (ch && (strstr(ch, "raw") || strstr(ch, "adc"))) return adc;
+    if (ch && (strstr(ch, "voltage") || strstr(ch, "mv"))) return mv;
+    ma = (int)(((long)(mv - zero) * 100000L) / (long)sens);
+    if (ch && (strstr(ch, "current_a") || strcmp(ch, "a") == 0)) return ma / 1000;
+    return ma;
+}
+
+/* ---- 2026-12-28 block1: community datasheet-verified drivers ----
+ * Sources are recorded in D:\tilemcu-gap-catalog\reports\community_ports_block1_evidence.csv
+ * (Bosch BMP3 SensorAPI, ST STMems/Linux st_pressure/lsm6dsx, TI OPT3001 Linux driver,
+ *  Infineon TLV493D Linux driver, AKM AK09918 datasheet, ADXL345/KXTJ3/LIS2DH datasheets,
+ *  Nyfea FHT30/FHTC3 + GXCAS GXHT30/GXHTC3/GXHT4x datasheets, Hi-Link LD2410 UART protocol).
+ * Every helper validates WHO_AM_I/ID where the chip exposes one and returns 0 on bus
+ * failure or unsupported identity; no fabricated register reads and no cross-protocol fallbacks. */
+static int bsp_cp_i16le(const unsigned char *p)
+{
+    int v = (int)p[0] | ((int)p[1] << 8);
+    return v > 32767 ? v - 65536 : v;
+}
+
+static long bsp_cp_u24le(const unsigned char *p)
+{
+    return (long)p[0] | ((long)p[1] << 8) | ((long)p[2] << 16);
+}
+
+static int bsp_cp_axis_pick(const char *ch, int x, int y, int z)
+{
+    int n, i;
+    if (!ch) return x;
+    n = (int)strlen(ch);
+    for (i = n - 1; i >= 0; --i) {
+        if (ch[i] == 'x' || ch[i] == 'X') return x;
+        if (ch[i] == 'y' || ch[i] == 'Y') return y;
+        if (ch[i] == 'z' || ch[i] == 'Z') return z;
+    }
+    return x;
+}
+
+static int bsp_cp_imu_pick(const char *ch, int ax, int ay, int az, int gx, int gy, int gz)
+{
+    int n, i, is_gyro = 0;
+    if (!ch) return ax;
+    n = (int)strlen(ch);
+    if (strstr(ch, "gyro") || strstr(ch, "gyr") || (n == 2 && (ch[0] == 'g' || ch[0] == 'G'))) is_gyro = 1;
+    for (i = n - 1; i >= 0; --i) {
+        if (ch[i] == 'x' || ch[i] == 'X') return is_gyro ? gx : ax;
+        if (ch[i] == 'y' || ch[i] == 'Y') return is_gyro ? gy : ay;
+        if (ch[i] == 'z' || ch[i] == 'Z') return is_gyro ? gz : az;
+    }
+    return is_gyro ? gx : ax;
+}
+
+/* ST LPS22HB/LPS22HH/LPS22DF/LPS25H/LPS27HHW/LPS28DFW (I2C/SPI barometers).
+ * Linux st_pressure_core + ST datasheets: WHO_AM_I@0x0F (B1/B3/B4/BD);
+ * pressure 24-bit LE @0x28, temperature 16-bit LE @0x2B.
+ * hPa = press_raw / 4096 (LPS22xx/LPS27HHW/LPS28DFW mode1, LPS25H) -> Pa*100 = raw*625/256.
+ * LPS22xx temp = raw/100 C (raw is already C*100); LPS25H temp = 42.5 + raw/480 C.
+ * Bus: I2C1 PB6/PB7, default 7-bit 0x5C (SA0=0). */
+static int bsp_pressure_lps2x_read_pa(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[5];
+    if (addr <= 0 || addr == 0x76) addr = 0x5C;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0F, &wai, 1) != 1) return 0;
+    if (wai == 0xB1) { /* LPS22HB / LPS33HW / LPS35HW */
+        unsigned char c2[2] = {0x11, 0x10}; /* CTRL_REG2: IF_ADD_INC */
+        unsigned char c1[2] = {0x10, 0x32}; /* CTRL_REG1: ODR=25Hz, BDU=1, SIM=0 (I2C) */
+        bsp_i2c_write_raw(bus, addr, c2, 2);
+        bsp_i2c_write_raw(bus, addr, c1, 2);
+    } else if (wai == 0xB3) { /* LPS22HH / LPS27HHW */
+        unsigned char c2[2] = {0x11, 0x10}; /* IF_ADD_INC */
+        unsigned char c1[2] = {0x10, 0x32}; /* ODR=25Hz (bits 6:4=011), BDU=1 */
+        bsp_i2c_write_raw(bus, addr, c2, 2);
+        bsp_i2c_write_raw(bus, addr, c1, 2);
+    } else if (wai == 0xB4) { /* LPS22DF / LPS28DFW: FS_MODE=0 -> 4096 LSB/hPa */
+        unsigned char c2[2] = {0x11, 0x08}; /* BDU=1; FS_MODE bit6 kept 0 */
+        unsigned char c1[2] = {0x10, 0x20}; /* ODR bits 6:3 = 0100 -> 25Hz */
+        bsp_i2c_write_raw(bus, addr, c2, 2);
+        bsp_i2c_write_raw(bus, addr, c1, 2);
+    } else if (wai == 0xBD) { /* LPS25H */
+        unsigned char c1[2] = {0x20, 0x44}; /* ODR=25Hz (bit6=1), BDU=1 */
+        bsp_i2c_write_raw(bus, addr, c1, 2);
+    } else {
+        return 0; /* unknown ID: do not pretend to read */
+    }
+    bsp_delay_ms(60);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x28, d, 5) != 5) return 0;
+    if (wai == 0xBD) {
+        long raw_t = (long)bsp_cp_i16le(d + 3);
+        long raw_p = bsp_cp_u24le(d);
+        if (strstr(ch, "temp")) return 4250 + (int)(raw_t * 100 / 480);
+        if (strstr(ch, "raw")) return (int)raw_p;
+        return (int)((raw_p * 625LL) / 256LL);
+    } else {
+        long raw_t = (long)bsp_cp_i16le(d + 3);
+        long raw_p = bsp_cp_u24le(d);
+        if (strstr(ch, "temp")) return (int)raw_t;
+        if (strstr(ch, "raw")) return (int)raw_p;
+        return (int)((raw_p * 625LL) / 256LL);
+    }
+}
+
+/* Bosch BMP384/BMP388/BMP390 (BMP3 SensorAPI integer compensation path).
+ * Register map: CHIP_ID@0x00 (0x50 BMP384/388, 0x60 BMP390), soft reset@0x7E=0xB6,
+ * calib21@0x31, OSR@0x1C (press x16, temp x2 -> 0x0C), ODR@0x1D=0x02 (50Hz),
+ * PWR_CTRL@0x1B=0x33 (normal + press + temp), data@0x04 (press24 LE, temp24 LE).
+ * Integer compensation returns temperature C*100 and pressure Pa*100 exactly as Bosch SDK. */
+static int bsp_pressure_bmp3_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char id = 0, c[21], d[6];
+    long par_t1, par_t2, par_t3, par_p1, par_p2, par_p3, par_p4, par_p5;
+    long par_p6, par_p7, par_p8, par_p9, par_p10, par_p11;
+    long raw_p, raw_t;
+    int64_t t_lin, p1, p2, p3, p4, p5, p6, off, sens;
+    int64_t comp_p, t100;
+    if (addr <= 0) addr = 0x76;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, &id, 1) != 1) return 0;
+    if (id != 0x50 && id != 0x60) return 0;
+    bsp_i2c_write_reg(bus, addr, 0x7E, 0xB6);
+    bsp_delay_ms(10);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x31, c, 21) != 21) return 0;
+    par_t1 = (long)c[0] | ((long)c[1] << 8);
+    par_t2 = (long)c[2] | ((long)c[3] << 8);
+    par_t3 = (long)(signed char)c[4];
+    par_p1 = (long)bsp_cp_i16le(c + 5);
+    par_p2 = (long)bsp_cp_i16le(c + 7);
+    par_p3 = (long)(signed char)c[9];
+    par_p4 = (long)(signed char)c[10];
+    par_p5 = (long)c[11] | ((long)c[12] << 8);
+    par_p6 = (long)c[13] | ((long)c[14] << 8);
+    par_p7 = (long)(signed char)c[15];
+    par_p8 = (long)(signed char)c[16];
+    par_p9 = (long)bsp_cp_i16le(c + 17);
+    par_p10 = (long)(signed char)c[19];
+    par_p11 = (long)(signed char)c[20];
+    bsp_i2c_write_reg(bus, addr, 0x1C, 0x0C); /* osr_t=x2 (1<<3), osr_p=x16 (4) */
+    bsp_i2c_write_reg(bus, addr, 0x1D, 0x02); /* ODR 50Hz */
+    bsp_i2c_write_reg(bus, addr, 0x1B, 0x33); /* normal + press_en + temp_en */
+    bsp_delay_ms(80);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x04, d, 6) != 6) return 0;
+    raw_p = bsp_cp_u24le(d);
+    raw_t = bsp_cp_u24le(d + 3);
+    /* Bosch BMP3_SensorAPI compensate_temperature (integer, C*100) */
+    p1 = (int64_t)raw_t - (int64_t)par_t1 * 256;
+    p2 = (int64_t)par_t2 * p1;
+    p3 = p1 * p1;
+    p4 = (int64_t)par_t3 * p3;
+    p5 = p2 * 262144 + p4;
+    t_lin = p5 / 4294967296LL;
+    t100 = (t_lin * 25) / 16384;
+    if (t100 < -4000 || t100 > 8500) return 0;
+    if (strstr(ch, "temp")) return (int)t100;
+    /* Bosch BMP3_SensorAPI compensate_pressure (integer, Pa*100) */
+    p1 = t_lin * t_lin;
+    p2 = p1 / 64;
+    p3 = (p2 * t_lin) / 256;
+    p4 = (par_p8 * p3) / 32;
+    p5 = (par_p7 * p1) * 16;
+    p6 = (par_p6 * t_lin) * 4194304;
+    off = par_p5 * 140737488355328LL + p4 + p5 + p6;
+    p2 = (par_p4 * p3) / 32;
+    p4 = (par_p3 * p1) * 4;
+    p5 = (par_p2 - 16384) * t_lin * 2097152;
+    sens = (par_p1 - 16384) * 70368744177664LL + p2 + p4 + p5;
+    p1 = (sens / 16777216) * raw_p;
+    p2 = par_p10 * t_lin;
+    p3 = p2 + 65536 * par_p9;
+    p4 = (p3 * raw_p) / 8192;
+    p5 = (raw_p * (p4 / 10)) / 512;
+    p5 = p5 * 10;
+    p6 = raw_p * raw_p;
+    p2 = (par_p11 * p6) / 65536;
+    p3 = (p2 * raw_p) / 128;
+    p4 = (off / 4) + p1 + p5 + p3;
+    comp_p = (p4 * 25) / 1099511627776LL;
+    if (comp_p < 3000000LL || comp_p > 12500000LL) return 0;
+    if (strstr(ch, "raw")) return (int)raw_p;
+    return (int)comp_p;
+}
+
+/* ST LSM6DS3/LSM6DSL/LSM6DSM/LSM6DSO/LSM6DSR/ASM330LHH/ISM330DHCX.
+ * Linux st_lsm6dsx_core + ST datasheets: WHO_AM_I@0x0F accepts 0x69/0x6A/0x6B/0x6C;
+ * CTRL3_C@0x12=0x44 (BDU+IF_INC), CTRL1_XL@0x10=0x60 (416Hz, +/-2g),
+ * CTRL2_G@0x11=0x60 (416Hz, 245/250dps), gyro@0x22..0x27, accel@0x28..0x2D.
+ * Returns raw signed LSB (same raw convention as existing MPU60xx reader). */
+static int bsp_imu_lsm6dsx_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[12];
+    int16_t gx, gy, gz, ax, ay, az;
+    if (addr <= 0 || addr == 0x68) addr = 0x6A;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0F, &wai, 1) != 1) return 0;
+    if (wai != 0x69 && wai != 0x6A && wai != 0x6B && wai != 0x6C) return 0;
+    bsp_i2c_write_reg(bus, addr, 0x12, 0x44);
+    bsp_i2c_write_reg(bus, addr, 0x10, 0x60);
+    bsp_i2c_write_reg(bus, addr, 0x11, 0x60);
+    bsp_delay_ms(100);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x22, d, 12) != 12) return 0;
+    gx = (int16_t)((int)d[1] << 8 | d[0]);
+    gy = (int16_t)((int)d[3] << 8 | d[2]);
+    gz = (int16_t)((int)d[5] << 8 | d[4]);
+    ax = (int16_t)((int)d[7] << 8 | d[6]);
+    ay = (int16_t)((int)d[9] << 8 | d[8]);
+    az = (int16_t)((int)d[11] << 8 | d[10]);
+    return bsp_cp_imu_pick(ch, (int)ax, (int)ay, (int)az, (int)gx, (int)gy, (int)gz);
+}
+
+/* ST LIS2DH / LIS2DH12 (I2C default 0x18). WHO_AM_I@0x0F=0x33,
+ * CTRL_REG1@0x20=0x57 (100Hz, XYZ enable), CTRL_REG4@0x23=0x88 (BDU, +/-2g, HR),
+ * OUT_X_L@0x28..0x2D (12-bit left-justified signed). */
+static int bsp_imu_lis2dh_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int16_t x, y, z;
+    if (addr <= 0 || addr == 0x68) addr = 0x18;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0F, &wai, 1) != 1 || wai != 0x33) return 0;
+    bsp_i2c_write_reg(bus, addr, 0x20, 0x57);
+    bsp_i2c_write_reg(bus, addr, 0x23, 0x88);
+    bsp_delay_ms(20);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x28, d, 6) != 6) return 0;
+    /* LIS2DH outputs are 16-bit left-justified for 12-bit high-resolution data. */
+    x = (int16_t)((int)d[1] << 8 | d[0]);
+    y = (int16_t)((int)d[3] << 8 | d[2]);
+    z = (int16_t)((int)d[5] << 8 | d[4]);
+    x = (int16_t)(x >> 4);
+    y = (int16_t)(y >> 4);
+    z = (int16_t)(z >> 4);
+    return bsp_cp_axis_pick(ch, (int)x, (int)y, (int)z);
+}
+
+/* ADI ADXL345 / ADXL343 (I2C 0x53). DEVID@0x00=0xE5,
+ * POWER_CTL@0x2D=0x08 (measure), DATA_FORMAT@0x31=0x08 (FULL_RES +/-2g, 256 LSB/g),
+ * DATAX0@0x32..DATAZ1@0x37 little-endian. */
+static int bsp_imu_adxl345_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char id = 0, d[6];
+    int16_t x, y, z;
+    if (addr <= 0 || addr == 0x68) addr = 0x53;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, &id, 1) != 1 || id != 0xE5) return 0;
+    bsp_i2c_write_reg(bus, addr, 0x2D, 0x08);
+    bsp_i2c_write_reg(bus, addr, 0x31, 0x08);
+    bsp_delay_ms(10);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x32, d, 6) != 6) return 0;
+    x = (int16_t)((int)d[1] << 8 | d[0]);
+    y = (int16_t)((int)d[3] << 8 | d[2]);
+    z = (int16_t)((int)d[5] << 8 | d[4]);
+    return bsp_cp_imu_pick(ch, (int)x, (int)y, (int)z, 0, 0, 0);
+}
+
+/* Kionix KXTJ3-1057 (I2C 0x0E/0x0F). WHO_AM_I@0x0F=0x35,
+ * CTRL_REG1@0x1B=0xC0 (PC1=1, RES=1, +/-2g), DATA_CTRL@0x21=0x02 (50Hz),
+ * XOUT_L@0x06..0x0B little-endian 14-bit +/-2g (4096 counts/g). */
+static int bsp_imu_kxtj3_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int16_t x, y, z;
+    if (addr <= 0 || addr == 0x68) addr = 0x0E;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0F, &wai, 1) != 1 || wai != 0x35) return 0;
+    /* KXTJ3 datasheet: change RES only while PC1=0, then enter operating mode. */
+    bsp_i2c_write_reg(bus, addr, 0x1B, 0x00);
+    bsp_i2c_write_reg(bus, addr, 0x1B, 0x40); /* RES=1 (high resolution), +/-2g, standby */
+    bsp_i2c_write_reg(bus, addr, 0x21, 0x02); /* DATA_CTRL: 50Hz */
+    bsp_i2c_write_reg(bus, addr, 0x1B, 0xC0); /* PC1=1, RES=1, GSEL=00 */
+    bsp_delay_ms(25);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x06, d, 6) != 6) return 0;
+    /* 14-bit valid data is left-justified in the 16-bit XOUT_L/H pair. */
+    x = (int16_t)((int)d[1] << 8 | d[0]);
+    y = (int16_t)((int)d[3] << 8 | d[2]);
+    z = (int16_t)((int)d[5] << 8 | d[4]);
+    x = (int16_t)(x >> 2);
+    y = (int16_t)(y >> 2);
+    z = (int16_t)(z >> 2);
+    return bsp_cp_axis_pick(ch, (int)x, (int)y, (int)z);
+}
+
+/* TI OPT3001 / OPT3004 / OPT3002 (I2C 0x44).
+ * Linux drivers/iio/light/opt3001.c + TI datasheet: config@0x01 big-endian
+ * 0xC400 = auto full-scale range (RN=11) + continuous (M=10) + 100ms (CT=0).
+ * Result@0x00 big-endian: exponent[15:12], mantissa[11:0]; OPT3001/3004
+ * lux = 0.01 * 2^exp * mantissa; return integer lux rounded.
+ * OPT3002 is a wide-spectrum intensity sensor; returns raw counts. */
+static int bsp_opt_opt30xx_read(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char cfg[3] = {0x01, 0xC4, 0x00};
+    unsigned char d[2];
+    int raw, e, m;
+    if (addr <= 0 || addr == 0x23) addr = 0x44;
+    bsp_i2c_write_raw(bus, addr, cfg, 3);
+    bsp_delay_ms(120);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, d, 2) != 2) return 0;
+    raw = ((int)d[0] << 8) | d[1];
+    if (strstr(md, "OPT3002") || (ch && strstr(ch, "raw"))) return raw;
+    e = (raw >> 12) & 0x0F;
+    m = raw & 0x0FFF;
+    return (((1 << e) * m) + 50) / 100;
+}
+
+/* Infineon TLV493D-A1B6 3D Hall sensor (I2C 0x3E, raw byte-stream interface).
+ * Linux drivers/iio/magnetometer/tlv493d.c: read 10 regs, preserve reserved
+ * bits from bytes 7..9 into MODE1/MODE2, set low-power mode (MOD=2, LP_PERIOD=1),
+ * write 4 bytes raw, wait 15 ms, read 7 bytes raw. 12-bit two's complement Bx/By/Bz:
+ * X=(b0<<4)|(b4>>4), Y=(b1<<4)|(b4&0xF), Z=(b2<<4)|(b5&0xF).
+ * Temperature C = 25 + (raw - 340)*1.1 (raw 12-bit signed) -> C*100 = 2500 + (raw-340)*110. */
+static int bsp_mag_tlv493d_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char b[10], w[4], d[7];
+    int x, y, z, temp;
+    if (addr <= 0 || addr == 0x1E) addr = 0x3E;
+    if (bsp_i2c_read_bytes(bus, addr, b, 10) != 10) return 0;
+    w[0] = 0x00;
+    w[1] = (unsigned char)((b[7] & 0x18) | 0x02); /* reserved bits 4:3 + MOD=2 (low power) */
+    w[2] = b[8];
+    w[3] = (unsigned char)((b[9] & 0x1F) | 0x40); /* reserved bits 4:0 + LP_PERIOD=1 */
+    bsp_i2c_write_raw(bus, addr, w, 4);
+    bsp_delay_ms(15);
+    if (bsp_i2c_read_bytes(bus, addr, d, 7) != 7) return 0;
+    x = ((int)d[0] << 4) | (d[4] >> 4);
+    y = ((int)d[1] << 4) | (d[4] & 0x0F);
+    z = ((int)d[2] << 4) | (d[5] & 0x0F);
+    temp = ((int)(d[3] & 0xF0) << 4) | d[6];
+    if (x & 0x800) x -= 0x1000;
+    if (y & 0x800) y -= 0x1000;
+    if (z & 0x800) z -= 0x1000;
+    if (temp & 0x800) temp -= 0x1000;
+    if (strstr(ch, "temp")) return 2500 + (temp - 340) * 110;
+    if (strstr(ch, "ut") || strstr(ch, "utesla")) return bsp_cp_axis_pick(ch, x, y, z) * 98;
+    return bsp_cp_axis_pick(ch, x, y, z);
+}
+
+/* AKM AK09918C 3-axis magnetometer (I2C 0x0C).
+ * AK09918 datasheet: WIA1@0x00=0x48, WIA2@0x01=0x0C, CNTL2@0x31=0x01 single
+ * measurement mode, wait >=10 ms, read ST1@0x10 + HXL..HZH@0x11..0x16 + ST2@0x18.
+ * ST1 bit0=DRDY, ST2 bit3=HOFL. Sensitivity 0.15 uT/LSB. */
+static int bsp_mag_ak09918_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char ia = 0, ib = 0, d[9];
+    int16_t x, y, z;
+    if (addr <= 0 || addr == 0x1E) addr = 0x0C;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, &ia, 1) != 1 || ia != 0x48) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x01, &ib, 1) != 1 || ib != 0x0C) return 0;
+    bsp_i2c_write_reg(bus, addr, 0x31, 0x01);
+    bsp_delay_ms(15);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x10, d, 9) != 9) return 0;
+    if (!(d[0] & 0x01) || (d[8] & 0x08)) return 0;
+    x = (int16_t)((int)d[2] << 8 | d[1]);
+    y = (int16_t)((int)d[4] << 8 | d[3]);
+    z = (int16_t)((int)d[6] << 8 | d[5]);
+    if (strstr(ch, "ut") || strstr(ch, "utesla")) {
+        int v = bsp_cp_axis_pick(ch, (int)x, (int)y, (int)z);
+        return v * 15 / 100;
+    }
+    return bsp_cp_axis_pick(ch, (int)x, (int)y, (int)z);
+}
+
+/* Hi-Link HLK-LD2410B-P / LD2410C-P 24GHz human presence radar (UART 256000 8N1).
+ * Official protocol frame: F4 F3 F2 F1 | len_lo len_hi | payload | F8 F7 F6 F5.
+ * Target payload (type 0x02, len 13): 02 AA state movDistL movDistH movEnergy
+ * statDistL statDistH statEnergy detectDistL detectDistH 55 00.
+ * Distances in cm, energy is 0..100. */
+static int bsp_radar_ld2410_read(const char *bus, const char *ch)
+{
+    unsigned char f[256];
+    int n = bsp_uart_recv(bus, f, (int)sizeof(f));
+    int i, found = 0, state = 0, mov_d = 0, mov_e = 0, stat_d = 0, stat_e = 0, det_d = 0;
+    for (i = 0; i + 22 < n; ++i) {
+        int len;
+        if (f[i] != 0xF4 || f[i + 1] != 0xF3 || f[i + 2] != 0xF2 || f[i + 3] != 0xF1) continue;
+        len = (int)f[i + 4] | ((int)f[i + 5] << 8);
+        if (len < 13 || i + 10 + len > n) continue;
+        if (f[i + 6 + len] != 0xF8 || f[i + 7 + len] != 0xF7 ||
+            f[i + 8 + len] != 0xF6 || f[i + 9 + len] != 0xF5) continue;
+        {
+            const unsigned char *p = f + i + 6;
+            if (p[0] != 0x02 || p[1] != 0xAA || p[11] != 0x55) continue;
+            state = p[2];
+            mov_d = (int)p[3] | ((int)p[4] << 8);
+            mov_e = p[5];
+            stat_d = (int)p[6] | ((int)p[7] << 8);
+            stat_e = p[8];
+            det_d = (int)p[9] | ((int)p[10] << 8);
+            found = 1;
+        }
+    }
+    if (!found) return 0;
+    if (!ch) return det_d;
+    if (strstr(ch, "moving_energy")) return mov_e;
+    if (strstr(ch, "static_energy")) return stat_e;
+    if (strstr(ch, "moving_dist")) return mov_d;
+    if (strstr(ch, "static_dist")) return stat_d;
+    if (strstr(ch, "energy")) return mov_e;
+    if (strstr(ch, "presence")) return state ? 1 : 0;
+    if (strstr(ch, "state")) return state;
+    return det_d;
+}
+
+
+/* === COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block2) ===
+ * Complementary ports for models not covered by block1.
+ * References: Zephyr RTOS drivers/sensor/st/{hts221,lps22hh,lps25hb},
+ * Zephyr drivers/sensor/meas/ms5611, NXP MPL3115A2 / MMA845x datasheets,
+ * Sensirion SGP30 datasheet, ScioSense ENS160 datasheet, Vishay VEML6040
+ * datasheet and community Arduino/CircuitPython/Linux IIO drivers.
+ * See notes/community_sensor_ports_2026-12-28.md for URLs.
+ */
+static int bsp_gap_i2c_reg8(const char *bus, int addr, int reg)
+{
+    unsigned char v = 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, reg, &v, 1) != 1) return -1;
+    return (int)v;
+}
+
+static int bsp_gap_i2c_reg16le(const char *bus, int addr, int reg)
+{
+    unsigned char v[2];
+    if (bsp_i2c_read_reg_bytes(bus, addr, reg, v, 2) != 2) return -1;
+    return (int)v[0] | ((int)v[1] << 8);
+}
+
+static void bsp_gap_i2c_wreg(const char *bus, int addr, int reg, int val)
+{
+    unsigned char b[2];
+    b[0] = (unsigned char)reg;
+    b[1] = (unsigned char)val;
+    bsp_i2c_write_raw(bus, addr, b, 2);
+}
+
+/* ST HTS221 temperature/humidity with on-chip calibration.
+ * Registers: WHO_AM_I 0x0F=0xBC, CTRL_REG1 0x20 (PD|BDU|ODR=1Hz),
+ * calib 0x30..0x3F (auto-increment via 0xB0), data 0x28..0x2B (0xA8). */
+static int bsp_th_hts221_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char cfg[16], d[4];
+    int id;
+    int t0, t1, h0, h1;
+    long long t0o, t1o, h0o, h1o, ts, rhs, val, tx100, rhx100;
+    if (addr <= 0 || addr == 0x44) addr = 0x5F;
+    id = bsp_gap_i2c_reg8(bus, addr, 0x0F);
+    if (id != 0xBC) return 0;
+    bsp_gap_i2c_wreg(bus, addr, 0x20, 0x85); /* PD=1, BDU=1, ODR=1Hz */
+    bsp_delay_ms(15);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0xB0, cfg, 16) != 16) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0xA8, d, 4) != 4) return 0;
+    h0 = cfg[0];
+    h1 = cfg[1];
+    t0 = cfg[2] | ((cfg[5] & 0x03) << 8);
+    t1 = cfg[3] | ((cfg[5] & 0x0C) << 6);
+    t0o = (short)(cfg[12] | (cfg[13] << 8));
+    t1o = (short)(cfg[14] | (cfg[15] << 8));
+    h0o = (short)(cfg[6] | (cfg[7] << 8));
+    h1o = (short)(cfg[10] | (cfg[11] << 8));
+    rhs = (long long)(d[0] | (d[1] << 8));
+    ts = (long long)(d[2] | (d[3] << 8));
+    if (t1o == t0o || h1o == h0o) return 0;
+    val = ((long long)(t1 - t0) * (ts - t0o)) / (t1o - t0o) + t0;
+    tx100 = (val * 100LL) / 8LL;
+    val = ((long long)(h1 - h0) * (rhs - h0o)) / (h1o - h0o) + h0;
+    rhx100 = val * 50LL;
+    if (ch && strstr(ch, "humid")) return (int)rhx100;
+    if (ch && strstr(ch, "raw")) return (int)ts;
+    return (int)tx100;
+}
+
+/* MS5611 / MS5607 / MS5637 / MS5803 / MS5837 24-bit ADC + PROM C1..C6.
+ * 0x1E reset, 0xA0+2*i PROM, 0x48 D1 OSR4096, 0x58 D2 OSR4096, 0x00 ADC.
+ * MS56xx pressure unit = 1 Pa; MS58xx pressure unit = 10 Pa. */
+static int bsp_pressure_ms56xx_read(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char cmd, b[3];
+    unsigned c[7];
+    int i, is58, is_ms56;
+    long long d1 = 0, d2 = 0, dt, temp, off, sens, p;
+    if (!md) md = "";
+    is58 = (strstr(md, "MS5837") != 0) || (strstr(md, "MS5803") != 0);
+    is_ms56 = (strstr(md, "MS5607") != 0) || (strstr(md, "MS5611") != 0);
+    if (addr <= 0 || (addr == 0x76 && !is58)) addr = is58 ? 0x76 : 0x77;
+    cmd = 0x1E;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
+    bsp_delay_ms(5);
+    for (i = 0; i < 7; ++i) c[i] = 0;
+    for (i = 1; i <= 6; ++i) {
+        cmd = (unsigned char)(0xA0 + 2 * i);
+        bsp_i2c_write_raw(bus, addr, &cmd, 1);
+        bsp_delay_ms(2);
+        if (bsp_i2c_read_bytes(bus, addr, b, 2) != 2) return 0;
+        c[i] = ((unsigned)b[0] << 8) | b[1];
+    }
+    if (c[1] == 0 || c[5] == 0) return 0;
+    cmd = 0x48;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
+    bsp_delay_ms(12);
+    if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
+    d1 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
+    cmd = 0x58;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
+    bsp_delay_ms(12);
+    if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
+    d2 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
+    dt = d2 - ((long long)c[5] << 8);
+    temp = 2000LL + (dt * (long long)c[6]) / 8388608LL;
+    off = ((long long)c[2] << 16) + ((long long)c[4] * dt) / 128LL;
+    sens = ((long long)c[1] << 15) + ((long long)c[3] * dt) / 256LL;
+    if (is_ms56 && temp < 2000LL) {
+        long long t2, off2 = 0, sens2 = 0, d = temp - 2000LL;
+        t2 = (dt * dt) >> 31;
+        off2 = (5LL * d * d) >> 1;
+        sens2 = (5LL * d * d) >> 2;
+        if (temp < -1500LL) {
+            d = temp + 1500LL;
+            off2 += 7LL * d * d;
+            sens2 += (11LL * d * d) >> 1;
+        }
+        temp -= t2;
+        off -= off2;
+        sens -= sens2;
+    }
+    p = ((d1 * sens) / 2097152LL - off) / (is58 ? 8192LL : 32768LL);
+    if (ch && strstr(ch, "raw")) return (int)d1;
+    if (ch && strstr(ch, "temp")) return (int)temp;
+    return (int)(p * (is58 ? 1000LL : 100LL)); /* Pa * 100 */
+}
+
+/* NXP MPL3115A2 altimeter mode, 20-bit pressure (2 fractional bits) + 12-bit temp. */
+static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char d[5];
+    long rawp;
+    short rawt;
+    int id, st = 0, i;
+    if (addr <= 0 || addr == 0x76) addr = 0x60;
+    id = bsp_gap_i2c_reg8(bus, addr, 0x0C);
+    if (id != 0xC4) return 0;
+    bsp_gap_i2c_wreg(bus, addr, 0x26, 0xB9); /* ALT=1, OS=128, SBYB=1 */
+    bsp_gap_i2c_wreg(bus, addr, 0x13, 0x07); /* PT_DATA_CFG */
+    bsp_delay_ms(600);
+    for (i = 0; i < 50; ++i) {
+        st = bsp_gap_i2c_reg8(bus, addr, 0x00);
+        if (st >= 0 && (st & 0x04)) break;
+        bsp_delay_ms(10);
+    }
+    if (st < 0 || !(st & 0x04)) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x01, d, 5) != 5) return 0;
+    rawp = ((long)d[0] << 16) | ((long)d[1] << 8) | d[2];
+    rawt = (short)((d[3] << 8) | d[4]);
+    if (ch && strstr(ch, "raw")) return (int)rawp;
+    if (ch && strstr(ch, "temp")) return (int)((rawt * 100L) / 256L);
+    return (int)(rawp * 25L); /* Pa * 100 */
+}
+
+/* NXP MMA8451Q/MMA8452Q, 14-bit left-justified, +-2g, 100 Hz, 0.244 mg/LSB. */
+static int bsp_accel_mma845x_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char d[6];
+    int id, x, y, z;
+    if (addr <= 0 || addr == 0x68) addr = 0x1C;
+    id = bsp_gap_i2c_reg8(bus, addr, 0x0D);
+    if (id != 0x1A && id != 0x2A) return 0;
+    bsp_gap_i2c_wreg(bus, addr, 0x2A, 0x00); /* standby */
+    bsp_gap_i2c_wreg(bus, addr, 0x0E, 0x00); /* +-2g */
+    bsp_gap_i2c_wreg(bus, addr, 0x2A, 0x19); /* 100 Hz, active */
+    bsp_delay_ms(20);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x01, d, 6) != 6) return 0;
+    x = (int)((long)((short)((d[0] << 8) | d[1]) >> 2) * 244L / 1000L);
+    y = (int)((long)((short)((d[2] << 8) | d[3]) >> 2) * 244L / 1000L);
+    z = (int)((long)((short)((d[4] << 8) | d[5]) >> 2) * 244L / 1000L);
+    if (ch && strstr(ch, "accel_x")) return x;
+    if (ch && strstr(ch, "accel_y")) return y;
+    if (ch && strstr(ch, "accel_z")) return z;
+    if (ch && strcmp(ch, "x") == 0) return x;
+    if (ch && strcmp(ch, "y") == 0) return y;
+    if (ch && strcmp(ch, "z") == 0) return z;
+    if (ch && strstr(ch, "raw")) return x;
+    {
+        long m = (long)x * (long)x + (long)y * (long)y + (long)z * (long)z;
+        long r = 0, bit = 1L << 30;
+        while (bit > m) bit >>= 2;
+        while (bit) {
+            if (m >= r + bit) {
+                m -= r + bit;
+                r = (r >> 1) + bit;
+            } else {
+                r >>= 1;
+            }
+            bit >>= 2;
+        }
+        return (int)r;
+    }
+}
+
+/* Vishay VEML6040A3OG RGBW, I2C 0x10, CONF 0x00=auto/40ms, R/G/B/W 0x08..0x0B. */
+static int bsp_light_veml6040_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char cfg[2];
+    int r, g, b, w;
+    if (addr <= 0 || addr == 0x23 || addr == 0x10) addr = 0x10;
+    cfg[0] = 0x00;
+    cfg[1] = 0x00; /* normal, auto mode, IT=40ms */
+    bsp_i2c_write_raw(bus, addr, cfg, 2);
+    bsp_delay_ms(60);
+    r = bsp_gap_i2c_reg16le(bus, addr, 0x08);
+    g = bsp_gap_i2c_reg16le(bus, addr, 0x09);
+    b = bsp_gap_i2c_reg16le(bus, addr, 0x0A);
+    w = bsp_gap_i2c_reg16le(bus, addr, 0x0B);
+    if (r < 0 || g < 0 || b < 0 || w < 0) return 0;
+    if (ch && (strstr(ch, "red") || strcmp(ch, "r") == 0)) return r;
+    if (ch && (strstr(ch, "green") || strcmp(ch, "g") == 0)) return g;
+    if (ch && (strstr(ch, "blue") || strcmp(ch, "b") == 0)) return b;
+    if (ch && (strstr(ch, "white") || strcmp(ch, "w") == 0)) return w;
+    if (ch && strstr(ch, "raw")) return w;
+    return w; /* uncompensated clear/white channel; use r/g/b for colour */
+}
+
+/* Sensirion SGP30, I2C 0x58, IAQ_INIT 0x2003, MEASURE_IAQ 0x0208.
+ * Response: CO2eq (2B + CRC8), TVOC (2B + CRC8), CRC8 poly 0x31 init 0xFF. */
+static int bsp_gas_sgp30_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char w[2], d[6];
+    static int inited = 0;
+    int co2, tvoc;
+    if (addr <= 0 || addr == 0x61) addr = 0x58;
+    if (!inited) {
+        w[0] = 0x20; w[1] = 0x03;
+        bsp_i2c_write_raw(bus, addr, w, 2);
+        bsp_delay_ms(15);
+        inited = 1;
+    }
+    w[0] = 0x02; w[1] = 0x08;
+    bsp_i2c_write_raw(bus, addr, w, 2);
+    bsp_delay_ms(15);
+    if (bsp_i2c_read_bytes(bus, addr, d, 6) != 6) return 0;
+    if (bsp_gap_crc8(d, 2) != d[2]) return 0;
+    if (bsp_gap_crc8(d + 3, 2) != d[5]) return 0;
+    co2 = ((int)d[0] << 8) | d[1];
+    tvoc = ((int)d[3] << 8) | d[4];
+    if (ch && (strstr(ch, "co2") || strstr(ch, "eco2"))) return co2;
+    return tvoc;
+}
+
+/* ScioSense ENS160, I2C 0x52 (ADDR low) / 0x53 (ADDR high), PART_ID 0x0160.
+ * OPMODE 0x10: 0x01 idle then 0x02 standard; AQI 0x21, TVOC 0x22..23,
+ * ECO2 0x24..25 (little-endian). First valid data after warm-up (typ. 1 h). */
+static int bsp_gas_ens160_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char id[2], d[5];
+    int mode;
+    if (addr <= 0 || addr == 0x61) addr = 0x52;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, id, 2) != 2) return 0;
+    if (id[0] != 0x60 || id[1] != 0x01) return 0;
+    mode = bsp_gap_i2c_reg8(bus, addr, 0x10);
+    if (mode != 0x02) {
+        bsp_gap_i2c_wreg(bus, addr, 0x10, 0x01); /* idle */
+        bsp_delay_ms(20);
+        bsp_gap_i2c_wreg(bus, addr, 0x10, 0x02); /* standard */
+        bsp_delay_ms(1200);
+    }
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x21, d, 5) != 5) return 0;
+    if (ch && strstr(ch, "tvoc")) return (int)d[1] | ((int)d[2] << 8);
+    if (ch && (strstr(ch, "co2") || strstr(ch, "eco2"))) return (int)d[3] | ((int)d[4] << 8);
+    return (int)d[0]; /* AQI 1..5, 0 when invalid/warm-up */
+}
+/* === END COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block2) === */
+
+
+/* === 2026-12-28 block3-fork: MYSENTECH 1-Wire/I2C + GX/GXT/LM73/TMP432 temperature sensors === */
+static int bsp_temp_ow_mys_x100(const char *pin, int offset_c, int read_cmd)
+{
+    unsigned char sp[9];
+    int raw, i, n;
+    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
+    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
+    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
+    if (bsp_gpio_read(pin)) return 0;
+    bsp_ow_write_byte(pin, 0xCC);
+    bsp_ow_write_byte(pin, 0x44);
+    bsp_gpio_write(pin, 1); bsp_delay_ms(25);
+    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
+    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
+    if (bsp_gpio_read(pin)) return 0;
+    bsp_ow_write_byte(pin, 0xCC);
+    bsp_ow_write_byte(pin, (unsigned char)read_cmd);
+    n = (read_cmd == 0xBC) ? 3 : 9;
+    for (i = 0; i < n; ++i) sp[i] = bsp_ow_read_byte(pin);
+    if (bsp_ow_crc8(sp, n - 1) != sp[n - 1]) return 0;
+    raw = (int)(int16_t)(((unsigned int)sp[1] << 8) | sp[0]);
+    return offset_c * 100 + raw * 25 / 64;
+}
+
+static int bsp_temp_mts4_i2c_x100(const char *bus, int addr, const char *md)
+{
+    unsigned char c[2], b[3];
+    int cand[5], n = 0, i, j, a, raw;
+    if (!md) md = "";
+    if (strstr(md, "T117")) {
+        if (addr >= 0x40 && addr <= 0x43) cand[n++] = addr;
+        for (i = 0x40; i <= 0x43; ++i) {
+            for (j = 0; j < n && cand[j] != i; ++j) { }
+            if (j == n) cand[n++] = i;
+        }
+    } else {
+        cand[n++] = 0x41;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        c[0] = 0x04; c[1] = 0x03;
+        bsp_i2c_write_raw(bus, a, c, 2);
+        bsp_delay_ms(25);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, b, 3) != 3) continue;
+        if (bsp_ow_crc8(b, 2) != b[2]) continue;
+        raw = (int)(int16_t)(((unsigned int)b[1] << 8) | b[0]);
+        return 2500 + raw * 25 / 64;
+    }
+    return 0;
+}
+
+static int bsp_temp_gx103_x100(const char *bus, int addr)
+{
+    unsigned char v = 0;
+    int cand[4], n = 0, i, j, a;
+    if (addr >= 0x70 && addr <= 0x72) cand[n++] = addr;
+    for (i = 0x70; i <= 0x72; ++i) {
+        for (j = 0; j < n && cand[j] != i; ++j) { }
+        if (j == n) cand[n++] = i;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &v, 1) == 1)
+            return (int)(signed char)v * 100;
+    }
+    return 0;
+}
+
+static int bsp_temp_gxt310_x100(const char *bus, int addr)
+{
+    unsigned char b[2];
+    int cand[9], n = 0, i, j, a, raw;
+    if (addr >= 0x48 && addr <= 0x4F) cand[n++] = addr;
+    for (i = 0x48; i <= 0x4F; ++i) {
+        for (j = 0; j < n && cand[j] != i; ++j) { }
+        if (j == n) cand[n++] = i;
+    }
+    bsp_delay_ms(80);
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, b, 2) != 2) continue;
+        raw = (int)(int16_t)(((unsigned int)b[0] << 8) | b[1]);
+        return raw * 25 / 32;
+    }
+    return 0;
+}
+
+static int bsp_temp_lm73_x100(const char *bus, int addr)
+{
+    unsigned char b[2];
+    int all[6] = {0x48, 0x49, 0x4A, 0x4C, 0x4D, 0x4E};
+    int cand[7], n = 0, i, j, a, raw;
+    if (addr >= 0x48 && addr <= 0x4E) cand[n++] = addr;
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < n && cand[j] != all[i]; ++j) { }
+        if (j == n) cand[n++] = all[i];
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, b, 2) != 2) continue;
+        raw = (int)(int16_t)(((unsigned int)b[0] << 8) | b[1]);
+        return raw * 25 / 32;
+    }
+    return 0;
+}
+
+static int bsp_temp_ti_remote_x100(const char *bus, int addr)
+{
+    unsigned char c[2], hi = 0, lo = 0;
+    int all[8] = {0x4C, 0x4D, 0x4E, 0x4F, 0x48, 0x49, 0x4A, 0x4B};
+    int cand[9], n = 0, i, j, a;
+    if (addr >= 0x48 && addr <= 0x4F) cand[n++] = addr;
+    for (i = 0; i < 8; ++i) {
+        for (j = 0; j < n && cand[j] != all[i]; ++j) { }
+        if (j == n) cand[n++] = all[i];
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        c[0] = 0x09; c[1] = 0x04; /* config write ptr 0x09: RANGE=1 extended (-64..191C) */
+        bsp_i2c_write_raw(bus, a, c, 2);
+        bsp_delay_ms(150);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &hi, 1) != 1) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x15, &lo, 1) != 1) continue;
+        return ((int)hi - 64) * 100 + ((int)(lo >> 4) * 625) / 100;
+    }
+    return 0;
+}
+
+/* === COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block4) ===
+ * Complementary ports for models not covered by block1/block2/block3-fork:
+ *   - LiteOn LTR-308ALS-01 / LTR-F216A + Broadcom APDS-9306-065 (shared
+ *     register map, Linux drivers/iio/light/ltrf216a.c & apds9306.c)
+ *   - Aosong AGS02MA TVOC (Linux drivers/iio/chemical/ags02ma.c)
+ *   - TI TMAG5273A1/A2/B1/B2 3D Hall (Linux drivers/iio/magnetometer/tmag5273.c)
+ *   - Bosch BMM150 3D magnetometer (Zephyr drivers/sensor/bosch/bmm150/)
+ */
+static int bsp_light_ltrf216a_read(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char id, st = 0, rawb[3];
+    int i, raw, part;
+    long lux100;
+    int is_apds = 0, is_f216 = 0;
+    if (!md) md = "";
+    if (strstr(md, "APDS-9306") || strstr(md, "APDS9306")) is_apds = 1;
+    if (strstr(md, "F216")) is_f216 = 1;
+    if (addr <= 0 || addr == 0x23 || addr == 0x44 || addr == 0x29)
+        addr = is_apds ? 0x52 : 0x53;
+    /* Soft reset; chip may NAK the reset write, ignore it. */
+    bsp_gap_i2c_wreg(bus, addr, 0x00, 0x10);
+    bsp_delay_ms(2);
+    id = (unsigned char)bsp_gap_i2c_reg8(bus, addr, 0x06);
+    part = (int)id;
+    if (part <= 0 || part == 0xFF) return 0;
+    if (is_apds && !(part == 0xB1 || part == 0xB3)) return 0;
+    if (!is_apds && (part == 0xB1 || part == 0xB3)) return 0;
+    if (is_apds && strstr(md, "065") && part != 0xB3) return 0;
+    if (is_apds && !strstr(md, "065") && part != 0xB1) return 0;
+    /* 100ms integration (bits 6:4 = 2), 10Hz repeat (bits 2:0 = 2). */
+    bsp_gap_i2c_wreg(bus, addr, 0x04, 0x22);
+    bsp_gap_i2c_wreg(bus, addr, 0x05, 0x01); /* 3x hardware gain */
+    bsp_gap_i2c_wreg(bus, addr, 0x00, 0x02); /* ALS enable */
+    bsp_delay_ms(120);
+    for (i = 0; i < 20; ++i) {
+        st = (unsigned char)bsp_gap_i2c_reg8(bus, addr, 0x07);
+        if (st & 0x08) break;
+        bsp_delay_ms(20);
+    }
+    if (!(st & 0x08)) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0D, rawb, 3) != 3) return 0;
+    raw = (int)rawb[0] | ((int)rawb[1] << 8) | ((int)rawb[2] << 16);
+    if (ch && strstr(ch, "raw")) return raw;
+    if (is_apds) {
+        if (part == 0xB3) lux100 = (long)raw * 14685L / 1000L;
+        else lux100 = (long)raw * 17L;
+    } else if (is_f216) {
+        lux100 = (long)raw * 15L;
+    } else {
+        lux100 = (long)raw * 20L;
+    }
+    return (int)lux100;
+}
+
+static int bsp_gas_ags02ma_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char cmd, d[5];
+    int tvoc;
+    static int inited = 0;
+    if (addr <= 0 || addr == 0x61) addr = 0x1A;
+    if (!inited) {
+        cmd = 0x11;
+        bsp_i2c_write_raw(bus, addr, &cmd, 1);
+        bsp_delay_ms(30);
+        if (bsp_i2c_read_bytes(bus, addr, d, 5) != 5) return 0;
+        if (bsp_gap_crc8(d, 4) != d[4]) return 0;
+        inited = 1;
+    }
+    cmd = 0x00;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
+    bsp_delay_ms(1500);
+    if (bsp_i2c_read_bytes(bus, addr, d, 5) != 5) return 0;
+    if (bsp_gap_crc8(d, 4) != d[4]) return 0;
+    tvoc = ((int)d[0] << 24) | ((int)d[1] << 16) | ((int)d[2] << 8) | d[3];
+    (void)ch;
+    return tvoc; /* ppb */
+}
+
+static int bsp_mag_tmag5273_read(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char d[8], mfg[2], rawb[2];
+    int id, version, i, st = 0;
+    short t, x, y, z;
+    if (!md) md = "";
+    if (addr <= 0 || addr == 0x1E || addr == 0x68) {
+        /* Factory I2C address by device version (datasheet Table 6-2):
+         * A1/A2=0x35, B1/B2=0x22, C1/C2=0x78, D1/D2=0x44. */
+        if (strstr(md, "TMAG5273B")) addr = 0x22;
+        else if (strstr(md, "TMAG5273C")) addr = 0x78;
+        else if (strstr(md, "TMAG5273D")) addr = 0x44;
+        else addr = 0x35;
+    }
+    /* Wake from sleep with dummy read, then verify TI manufacturer ID "TI". */
+    bsp_gap_i2c_reg8(bus, addr, 0x0D);
+    bsp_delay_ms(1);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0E, mfg, 2) != 2) return 0;
+    if (mfg[0] != 0x49 || mfg[1] != 0x54) return 0;
+    id = bsp_gap_i2c_reg8(bus, addr, 0x0D);
+    if (id < 0) return 0;
+    version = id & 0x03;
+    if (version != 1 && version != 2) return 0;
+    /* AVG=32, continuous conversion, XYZ + temperature channels, low range. */
+    bsp_gap_i2c_wreg(bus, addr, 0x00, 0x14);
+    bsp_gap_i2c_wreg(bus, addr, 0x01, 0x02);
+    bsp_gap_i2c_wreg(bus, addr, 0x02, 0x70);
+    bsp_gap_i2c_wreg(bus, addr, 0x03, 0x00);
+    bsp_gap_i2c_wreg(bus, addr, 0x07, 0x01);
+    bsp_delay_ms(3);
+    for (i = 0; i < 20; ++i) {
+        st = bsp_gap_i2c_reg8(bus, addr, 0x18);
+        if (st >= 0 && (st & 0x01)) break;
+        bsp_delay_ms(1);
+    }
+    if (st < 0 || !(st & 0x01)) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x10, d, 8) != 8) return 0;
+    t = (short)(((int)d[0] << 8) | d[1]);
+    x = (short)(((int)d[2] << 8) | d[3]);
+    y = (short)(((int)d[4] << 8) | d[5]);
+    z = (short)(((int)d[6] << 8) | d[7]);
+    if (ch && strstr(ch, "temp")) {
+        return (int)(2500L + ((long)t - 17508L) * 1000L / 601L);
+    }
+    if (ch && strcmp(ch, "x") == 0) return (int)x;
+    if (ch && strcmp(ch, "y") == 0) return (int)y;
+    if (ch && strcmp(ch, "z") == 0) return (int)z;
+    if (ch && strstr(ch, "angle")) {
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x19, rawb, 2) != 2) return 0;
+        id = ((int)rawb[0] << 8) | rawb[1];
+        return (int)((long)id * 25L / 4L); /* degrees * 100 (Q12 angle) */
+    }
+    if (ch && strstr(ch, "magnitude")) {
+        id = bsp_gap_i2c_reg8(bus, addr, 0x1B);
+        return id < 0 ? 0 : id;
+    }
+    if (ch && strstr(ch, "raw")) return (int)x;
+    /* Sensitivity: A1 (v1) 1.22 uT/LSB (+/-40 mT range), A2 (v2) 4.06 uT/LSB (+/-133 mT range). */
+    if (ch && strstr(ch, "ut")) {
+        return version == 2 ? (int)((long)x * 406L) : (int)((long)x * 122L);
+    }
+    return version == 2 ? (int)x * 406 : (int)x * 122;
+}
+
+static int bsp_mag_bmm150_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char d[8], trim[21];
+    int id, rhall;
+    short raw_x, raw_y, raw_z;
+    signed char x1, y1, x2, y2;
+    short z1, z2, z3, z4, xy1, xy2, xyz1;
+    long long val, temp1, corr, comp_x, comp_y, comp_z;
+    if (addr <= 0 || addr == 0x1E || addr == 0x68 || addr == 0x0C) addr = 0x10;
+    /* Full POR sequence per Zephyr bmm150.c & datasheet 5.6. */
+    bsp_gap_i2c_wreg(bus, addr, 0x4B, 0x01);
+    bsp_delay_ms(3);
+    bsp_gap_i2c_wreg(bus, addr, 0x4B, 0x83); /* soft reset */
+    bsp_delay_ms(2);
+    bsp_gap_i2c_wreg(bus, addr, 0x4B, 0x00); /* suspend */
+    bsp_delay_ms(2);
+    bsp_gap_i2c_wreg(bus, addr, 0x4B, 0x01); /* back to sleep */
+    bsp_delay_ms(3);
+    id = bsp_gap_i2c_reg8(bus, addr, 0x40);
+    if (id != 0x32) return 0;
+    /* Regular preset: 10Hz ODR, XY rep=9 (reg 4), Z rep=15 (reg 14), normal. */
+    bsp_gap_i2c_wreg(bus, addr, 0x4C, 0x00);
+    bsp_gap_i2c_wreg(bus, addr, 0x51, 0x04);
+    bsp_gap_i2c_wreg(bus, addr, 0x52, 0x0E);
+    bsp_delay_ms(10);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x42, d, 8) != 8) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x5D, trim, 21) != 21) return 0;
+    raw_x = (short)(((int)d[0] | ((int)d[1] << 8))) >> 3;
+    raw_y = (short)(((int)d[2] | ((int)d[3] << 8))) >> 3;
+    raw_z = (short)(((int)d[4] | ((int)d[5] << 8))) >> 1;
+    rhall = (((int)d[6] | ((int)d[7] << 8)) >> 2); /* RHALL_LSB bits 7:2, bit0=DRDY */
+    /* Trim registers 0x5D..0x71 (Bosch BMM150 datasheet / bmm150.c). */
+    x1 = (signed char)trim[0]; y1 = (signed char)trim[1];
+    z4 = (short)(trim[5] | (trim[6] << 8));
+    x2 = (signed char)trim[7]; y2 = (signed char)trim[8];
+    z2 = (short)(trim[11] | (trim[12] << 8));
+    z1 = (short)(trim[13] | (trim[14] << 8));
+    xy1 = (signed char)trim[20];
+    xy2 = (signed char)trim[19];
+    z3 = (short)(trim[17] | (trim[18] << 8));
+    xyz1 = (short)(((trim[16] & 0x7F) << 8) | trim[15]);
+    if (rhall == 0) rhall = xyz1;
+    comp_x = 0; comp_y = 0; comp_z = 0;
+    if (raw_x != -4096 && raw_y != -4096 && rhall > 0 && xyz1 > 0) {
+        long long t;
+        t = ((long long)xyz1 << 14) / rhall;
+        val = (short)((unsigned short)(t - 0x4000));
+        temp1 = (long long)xy2 * ((val * val) / 128) + val * ((long long)xy1 * 128);
+        corr = ((temp1 / 512) + 0x100000) * ((long long)x2 + 0xA0) / 4096;
+        comp_x = (((long long)raw_x * corr) / 8192 + ((long long)x1 * 8)) / 16;
+        temp1 = (long long)xy2 * ((val * val) / 128) + val * ((long long)xy1 * 128);
+        corr = ((temp1 / 512) + 0x100000) * ((long long)y2 + 0xA0) / 4096;
+        comp_y = (((long long)raw_y * corr) / 8192 + ((long long)y1 * 8)) / 16;
+    }
+    if (raw_z != -16384 && z2 != 0 && z1 != 0 && xyz1 != 0 && rhall != 0) {
+        long long pz0 = (short)(rhall - xyz1);
+        long long pz1 = ((long long)z3 * pz0) / 4;
+        long long pz2 = ((long long)raw_z - z4) * 32768;
+        long long pz3 = (long long)z1 * (short)(rhall * 2);
+        long long pz4 = (short)((pz3 + 32768) / 65536);
+        long long den = (long long)z2 + pz4;
+        if (den != 0) {
+            long long rz = (pz2 - pz1) / den;
+            if (rz > 32767) rz = 32767;
+            if (rz < -32768) rz = -32768;
+            comp_z = rz / 16;
+        }
+    }
+    if (ch && strcmp(ch, "raw") == 0) return (int)raw_x;
+    if (ch && strcmp(ch, "x") == 0) return (int)comp_x;
+    if (ch && strcmp(ch, "y") == 0) return (int)comp_y;
+    if (ch && strcmp(ch, "z") == 0) return (int)comp_z;
+    if (ch && strstr(ch, "ut")) return (int)(comp_x * 100L);
+    return (int)comp_x;
+}
+/* === END COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block4) === */
+/* === COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block5) ===
+ * Melexis MLX90393 tri-axis magnetometer (I2C).
+ * Datasheet REV 007 (MLX90393) + Melexis ordering-code address map:
+ *   ABA-011: I2C 00011xx (0x0C..0x0F), ABA-012: 00100xx (0x10..0x13),
+ *   ABA-013: 00101xx (0x14..0x17), ABA-014: 00110xx (0x18..0x1B).
+ * Protocol per Adafruit_MLX90393_Library (MIT): EX, RT, RR/WR CONF1,
+ * single measurement SM|0x0E, read measurement RM|0x0E (status + 6 data bytes).
+ * GAIN_SEL=7 (1x) and reset-default 16-bit resolution: typical sensitivity
+ * 0.161 uT/LSB X/Y and 0.294 uT/LSB Z (HALLCONF=0xC datasheet table).
+ * x/y/z return signed raw counts; ut/utesla return 0.01 uT.
+ */
+static int bsp_mag_mlx90393_read(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char c[4], r[8], s;
+    int xi, yi, zi, ux, uy, uz;
+    unsigned int conf1;
+    if (!md) md = "";
+    if (addr <= 0 || addr == 0x1E || addr == 0x68) {
+        if (strstr(md, "ABA-012")) addr = 0x10;
+        else if (strstr(md, "ABA-013")) addr = 0x14;
+        else if (strstr(md, "ABA-014")) addr = 0x18;
+        else addr = 0x0C;
+    }
+    c[0] = 0x80; /* EX: exit mode */
+    bsp_i2c_write_raw(bus, addr, c, 1);
+    bsp_delay_ms(1);
+    if (bsp_i2c_read_bytes(bus, addr, &s, 1) != 1) return 0;
+    c[0] = 0xF0; /* RT: reset */
+    bsp_i2c_write_raw(bus, addr, c, 1);
+    bsp_delay_ms(3);
+    if (bsp_i2c_read_bytes(bus, addr, &s, 1) != 1) return 0;
+    /* Read CONF1 (0x00), set GAIN_SEL=7 (1x): bits 6:4 = 0x70. */
+    c[0] = 0x50; c[1] = 0x00;
+    bsp_i2c_write_raw(bus, addr, c, 2);
+    if (bsp_i2c_read_bytes(bus, addr, r, 3) != 3) return 0;
+    conf1 = ((unsigned int)r[1] << 8) | r[2];
+    conf1 = (conf1 & ~0x0070u) | 0x0070u;
+    c[0] = 0x60; c[1] = (unsigned char)(conf1 >> 8); c[2] = (unsigned char)conf1; c[3] = 0x00;
+    bsp_i2c_write_raw(bus, addr, c, 4);
+    bsp_delay_ms(1);
+    if (bsp_i2c_read_bytes(bus, addr, &s, 1) != 1) return 0;
+    if ((s & 0xFC) != 0) return 0;
+    /* Single measurement on XYZ (SM | 0x0E); wait conversion time. */
+    c[0] = 0x3E;
+    bsp_i2c_write_raw(bus, addr, c, 1);
+    bsp_delay_ms(20);
+    /* Read measurement XYZ (RM | 0x0E): status + X/Y/Z MSB/LSB. */
+    c[0] = 0x4E;
+    bsp_i2c_write_raw(bus, addr, c, 1);
+    if (bsp_i2c_read_bytes(bus, addr, r, 7) != 7) return 0;
+    if ((r[0] & 0xFC) != 0) return 0;
+    xi = (short)(((int)r[1] << 8) | r[2]);
+    yi = (short)(((int)r[3] << 8) | r[4]);
+    zi = (short)(((int)r[5] << 8) | r[6]);
+    if (ch && (strstr(ch, "ut") || strstr(ch, "utesla"))) {
+        ux = (int)((long)xi * 161L / 10L);
+        uy = (int)((long)yi * 161L / 10L);
+        uz = (int)((long)zi * 294L / 10L);
+        return bsp_cp_axis_pick(ch, ux, uy, uz);
+    }
+    return bsp_cp_axis_pick(ch, xi, yi, zi);
+}
+/* === END COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block5) === */
+
+/* === 2026-12-28 block4-fork-light: Lite-On LTR-303/329/507/553 ambient light === */
+static int bsp_light_ltr30x_read_lux(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char d[4];
+    long ch0, ch1;
+    int a = addr, mid, lux = 0;
+    double ratio;
+    if (!md) md = "";
+    if (a <= 0 || a == 0x23 || a == 0x29 || a == 0x3C) {
+        if (strstr(md, "LTR-553") || strstr(md, "LTR-556") || strstr(md, "LTR-559") || strstr(md, "LTR-507")) a = 0x23;
+        else a = 0x29;
+    }
+    mid = bsp_gap_i2c_reg8(bus, a, 0x87);
+    if (mid != 0x05) return 0; /* Lite-On manufacturer ID */
+    if (strstr(md, "LTR-507")) {
+        /* LTR-507: single ALS channel; 0x88/0x89 16-bit LE value is illuminance in lux directly */
+        bsp_gap_i2c_wreg(bus, a, 0x80, 0x01); /* active, gain 1x */
+        bsp_delay_ms(150);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x88, d, 2) != 2) return 0;
+        lux = (int)d[0] | ((int)d[1] << 8);
+        return lux;
+    }
+    bsp_gap_i2c_wreg(bus, a, 0x80, 0x01); /* ALS_CONTR: active, gain 1x */
+    bsp_gap_i2c_wreg(bus, a, 0x85, 0x03); /* MEAS_RATE: 100ms integration, 500ms repeat */
+    bsp_delay_ms(120);
+    if (bsp_i2c_read_reg_bytes(bus, a, 0x88, d, 4) != 4) return 0;
+    ch1 = (long)d[0] | ((long)d[1] << 8);
+    ch0 = (long)d[2] | ((long)d[3] << 8);
+    if (ch0 <= 0) return 0;
+    if (ch && strstr(ch, "ch0")) return (int)ch0;
+    if (ch && strstr(ch, "ch1")) return (int)ch1;
+    if (ch && strstr(ch, "raw")) return (int)ch0;
+    ratio = (double)ch1 / (double)(ch0 + ch1);
+    if (ratio < 0.45) lux = (int)(1.7743 * (double)ch0 + 1.1059 * (double)ch1);
+    else if (ratio < 0.64) lux = (int)(4.2785 * (double)ch0 - 1.9548 * (double)ch1);
+    else if (ratio < 0.85) lux = (int)(0.5926 * (double)ch0 + 0.1185 * (double)ch1);
+    if (lux < 0) lux = 0;
+    return lux;
+}
+
+
+/* === 2026-12-28 block5-fork-imu: QMI8658A / QMA6100P / SC7A20H / STK8321 / LIS2DW12 family === */
+static int bsp_imu_qmi8658_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[3], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x6A || addr == 0x6B) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x6A : 0x6B;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &wai, 1) != 1 || wai != 0x05) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x02, 0x40); /* CTRL1: ADDR_AI + little endian */
+        bsp_gap_i2c_wreg(bus, a, 0x03, 0x06); /* CTRL2: +/-2g, aODR=112Hz */
+        bsp_gap_i2c_wreg(bus, a, 0x08, 0x01); /* CTRL7: accelerometer enable */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x35, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_qma6100_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[3], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x12 || addr == 0x13) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x12 : 0x13;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &wai, 1) != 1 || wai != 0x90) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x36, 0xB6);
+        bsp_delay_ms(10);
+        bsp_gap_i2c_wreg(bus, a, 0x36, 0x00);
+        bsp_gap_i2c_wreg(bus, a, 0x0F, 0x01); /* RANGE +/-2g, 4096 LSB/g */
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x05);
+        bsp_gap_i2c_wreg(bus, a, 0x11, 0x84); /* active mode, MCLK 51.2kHz */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x01, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 2;
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 2;
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 2;
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_sc7a20_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[3], n = 0, i, j, a, k;
+    int16_t ax, ay, az;
+    if (addr == 0x18 || addr == 0x19) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x19 : 0x18;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x0F, &wai, 1) != 1 || wai != 0x11) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x20, 0x07); /* CTRL1 power down */
+        bsp_gap_i2c_wreg(bus, a, 0x1F, 0x01); /* MODE: high resolution */
+        bsp_gap_i2c_wreg(bus, a, 0x21, 0x00); /* CTRL2: HP filter */
+        bsp_gap_i2c_wreg(bus, a, 0x22, 0x00); /* CTRL3: INT disabled */
+        bsp_gap_i2c_wreg(bus, a, 0x23, 0x80); /* CTRL4: BDU, +/-2g */
+        bsp_gap_i2c_wreg(bus, a, 0x24, 0x00);
+        bsp_gap_i2c_wreg(bus, a, 0x25, 0x00);
+        bsp_gap_i2c_wreg(bus, a, 0x20, 0x57); /* CTRL1: 100Hz XYZ high performance */
+        bsp_delay_ms(50);
+        for (k = 0; k < 6; ++k) {
+            if (bsp_i2c_read_reg_bytes(bus, a, 0x28 + k, &d[k], 1) != 1) break;
+        }
+        if (k != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 4;
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 4;
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 4;
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_stk8321_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[3], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x0F || addr == 0x1F) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x0F : 0x1F;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &wai, 1) != 1 || wai != 0x23) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x14, 0xB6);
+        bsp_delay_ms(10);
+        bsp_gap_i2c_wreg(bus, a, 0x0F, 0x03); /* RANGE +/-2g, 0.98mg/LSB */
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x0B);
+        bsp_gap_i2c_wreg(bus, a, 0x11, 0x00); /* power mode normal */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x02, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 4;
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 4;
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 4;
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_lis2dw12_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[3], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x18 || addr == 0x19) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x19 : 0x18;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x0F, &wai, 1) != 1 || wai != 0x44) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x21, 0x0C); /* CTRL2: BDU + IF_ADD_INC */
+        bsp_gap_i2c_wreg(bus, a, 0x25, 0x00); /* CTRL6: +/-2g */
+        bsp_gap_i2c_wreg(bus, a, 0x20, 0x44); /* CTRL1: 50Hz, MODE=high-performance, LP_MODE=00 */
+        bsp_delay_ms(100);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x28, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 2;
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 2;
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 2;
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+
+/* === 2026-12-28 block6-fork-th: STTS22H / STTS751 / ENS210 / GXHTV4 / Aosong I2C (AM2108/DHT30) === */
+static unsigned char bsp_crc8_31_ff(const unsigned char *m, int n)
+{
+    unsigned char crc = 0xFF;
+    int i, b;
+    for (i = 0; i < n; ++i) {
+        crc ^= m[i];
+        for (b = 0; b < 8; ++b) crc = (unsigned char)((crc & 0x80) ? ((crc << 1) ^ 0x31) : (crc << 1));
+    }
+    return crc;
+}
+
+static int bsp_th_stts22h_x100(const char *bus, int addr)
+{
+    unsigned char wai = 0, st = 0, lo = 0, hi = 0;
+    int cand[4], n = 0, i, j, a, tries;
+    cand[n++] = 0x3C; cand[n++] = 0x3E; cand[n++] = 0x38; cand[n++] = 0x3F;
+    if (addr == 0x3C || addr == 0x3E || addr == 0x38 || addr == 0x3F) {
+        j = addr; cand[0] = j; n = 1;
+        for (i = 0; i < 4; ++i) { int x = (i == 0) ? 0x3C : (i == 1) ? 0x3E : (i == 2) ? 0x38 : 0x3F; if (x != j) cand[n++] = x; }
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x01, &wai, 1) != 1 || wai != 0xA0) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x04, 0x09); /* IF_ADD_INC + ONE_SHOT */
+        for (tries = 0; tries < 20; ++tries) {
+            bsp_delay_ms(10);
+            if (bsp_i2c_read_reg_bytes(bus, a, 0x05, &st, 1) != 1) break;
+            if ((st & 0x01) == 0) break;
+        }
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x06, &lo, 1) != 1) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x07, &hi, 1) != 1) continue;
+        return (int)(int16_t)(((unsigned int)hi << 8) | lo); /* 0.01 degC/LSB */
+    }
+    return 0;
+}
+
+static int bsp_th_stts751_x100(const char *bus, int addr)
+{
+    unsigned char mfg = 0, pid = 0, hi = 0, lo = 0;
+    int cand[4], n = 0, i, j, a;
+    int16_t raw;
+    cand[n++] = 0x3B; cand[n++] = 0x3A; cand[n++] = 0x4A; cand[n++] = 0x4B;
+    if (addr == 0x3B || addr == 0x3A || addr == 0x4A || addr == 0x4B) {
+        j = addr; cand[0] = j; n = 1;
+        for (i = 0; i < 4; ++i) { int x = (i == 0) ? 0x3B : (i == 1) ? 0x3A : (i == 2) ? 0x4A : 0x4B; if (x != j) cand[n++] = x; }
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0xFE, &mfg, 1) != 1 || mfg != 0x53) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0xFD, &pid, 1) != 1 || (pid & 0x7F) != 0x01) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x03, 0x4C); /* STOP=1, 12-bit resolution */
+        bsp_delay_ms(5);
+        bsp_gap_i2c_wreg(bus, a, 0x03, 0x0C); /* RUN=1, 12-bit resolution */
+        bsp_delay_ms(200);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &hi, 1) != 1) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x02, &lo, 1) != 1) continue;
+        raw = (int16_t)(((unsigned int)hi << 8) | (lo & 0xF0));
+        return ((int)raw * 100) / 256;
+    }
+    return 0;
+}
+
+static int bsp_th_ens210_x100(const char *bus, int addr, const char *ch)
+{
+    unsigned char id[2] = {0, 0}, st = 0, d[6] = {0};
+    int cand[2], n = 0, i, j, a, tries;
+    int want_h = (ch && (strstr(ch, "hum") || strstr(ch, "Hum") || strstr(ch, "RH") || strstr(ch, "rh")));
+    cand[n++] = 0x43; cand[n++] = 0x44;
+    if (addr == 0x43 || addr == 0x44) {
+        j = addr; cand[0] = j; cand[1] = (j == 0x43) ? 0x44 : 0x43;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x00); /* active, low power off so PART_ID readable */
+        bsp_delay_ms(5);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, id, 2) != 2) continue;
+        if ((unsigned)(id[0] | ((unsigned)id[1] << 8)) != 0x0210u) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x21, 0x00); /* single-shot mode */
+        bsp_gap_i2c_wreg(bus, a, 0x22, 0x03); /* start T and H */
+        for (tries = 0; tries < 20; ++tries) {
+            bsp_delay_ms(15);
+            if (bsp_i2c_read_reg_bytes(bus, a, 0x24, &st, 1) != 1) break;
+            if ((st & 0x03) == 0) break;
+        }
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x30, d, 6) != 6) continue;
+        if (want_h) {
+            if (d[5] & 0x01) {
+                unsigned hdata = (unsigned)d[3] | ((unsigned)d[4] << 8) | ((unsigned)d[5] << 16);
+                return (int)(((hdata & 0xFFFFu) * 25u) / 128u); /* %RH x100 = raw*100/512 */
+            }
+        } else if (d[2] & 0x01) {
+            unsigned tdata = (unsigned)d[0] | ((unsigned)d[1] << 8) | ((unsigned)d[2] << 16);
+            return (int)(((tdata & 0xFFFFu) * 25u) / 16u - 27315u); /* (raw/64 K - 273.15) x100 */
+        }
+    }
+    return 0;
+}
+
+static int bsp_th_gxht4x_x100(const char *bus, int addr, const char *ch)
+{
+    unsigned char d[6] = {0};
+    int cand[2], n = 0, i, a;
+    unsigned st, sh;
+    int want_h = (ch && (strstr(ch, "hum") || strstr(ch, "Hum") || strstr(ch, "RH") || strstr(ch, "rh")));
+    cand[n++] = 0x44; cand[n++] = 0x45;
+    if (addr == 0x44 || addr == 0x45) {
+        a = addr; cand[0] = a; cand[1] = (a == 0x44) ? 0x45 : 0x44;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        { unsigned char cmd = 0xFD; bsp_i2c_write_raw(bus, a, &cmd, 1); }
+        bsp_delay_ms(12);
+        if (bsp_i2c_read_bytes(bus, a, d, 6) != 6) continue;
+        if (bsp_crc8_31_ff(&d[0], 2) == d[2] && bsp_crc8_31_ff(&d[3], 2) == d[5]) {
+            st = ((unsigned)d[0] << 8) | d[1];
+            sh = ((unsigned)d[3] << 8) | d[4];
+            if (want_h) return (int)((sh * 12500u) / 65535u) - 600;
+            return (int)((st * 17500u) / 65535u) - 4500;
+        }
+    }
+    return 0;
+}
+
+static int bsp_th_aosong_i2c_x100(const char *bus, int addr, const char *ch)
+{
+    unsigned char d[8] = {0}, status = 0;
+    unsigned char cmd[3] = {0xAC, 0x33, 0x00};
+    int a = 0x38, tries;
+    unsigned sr, st;
+    int want_h = (ch && (strstr(ch, "hum") || strstr(ch, "Hum") || strstr(ch, "RH") || strstr(ch, "rh")));
+    (void)addr;
+    (void)status;
+    bsp_i2c_write_raw(bus, a, cmd, 3);
+    for (tries = 0; tries < 8; ++tries) {
+        bsp_delay_ms(15);
+        if (bsp_i2c_read_bytes(bus, a, d, 8) == 8) {
+            if ((d[0] & 0x80) == 0) break;
+        }
+    }
+    if (d[0] & 0x80) return 0;
+    if (bsp_crc8_31_ff(d, 7) != d[7]) return 0;
+    sr = ((unsigned)d[1] << 16) | ((unsigned)d[2] << 8) | d[3];
+    st = ((unsigned)d[4] << 16) | ((unsigned)d[5] << 8) | d[6];
+    sr &= 0xFFFFFu; st &= 0xFFFFFu;
+    if (want_h) return (int)((sr * 625u) / 65536u); /* %RH x100 = raw*10000/2^20 */
+    return (int)((st * 625u) / 32768u) - 5000;       /* degC x100 = raw*20000/2^20 - 50C */
+}
+
+/* === COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block7) === */
+/* TDK InvenSense ICM-42688-P / ICM-42631 / ICM-42607-C/P / ICM-42670-P/L 6-axis IMU.
+ * Sources: Linux drivers/iio/imu/inv_icm42600/inv_icm42600.h + datasheets
+ *   - ICM-42688-P / ICM-42631 bank0: WHO_AM_I@0x75 = 0x47/0x5C; PWR_MGMT0@0x4E=0x0F
+ *     (gyro+accel low-noise); GYRO_CONFIG0@0x4F=0x08 (+/-2000dps, 100Hz);
+ *     ACCEL_CONFIG0@0x50=0x68 (+/-2g, 100Hz); data burst from 0x1D (TEMP,ACCEL XYZ,GYRO XYZ,
+ *     14 bytes, big-endian); temp C = raw/132.48 + 25.
+ *   - ICM-42607-C (WHO_AM_I=0x61) / ICM-42607-P (0x60) / ICM-42670-P/L (0x67):
+ *     SIGNAL_PATH_RESET@0x02=0x10; GYRO_CONFIG0@0x20=0x09 (+/-2000dps, 100Hz);
+ *     ACCEL_CONFIG0@0x21=0x69 (+/-2g, 100Hz); PWR_MGMT0@0x1F=0x0F; data burst from 0x09
+ *     (TEMP,ACCEL XYZ,GYRO XYZ, 14 bytes, big-endian); temp C = raw/128 + 25.
+ * I2C address 0x68 (AP_AD0=GND) or 0x69 (VDDIO); probe both. Returns signed raw LSB
+ * (accel 16384 LSB/g, gyro 16.4 LSB/dps) or temperature C*100 for temp channel. */
+static int bsp_imu_icm426xx_read_raw(const char *bus, int addr, const char *md, const char *ch)
+{
+    unsigned char wai = 0, d[14];
+    int16_t raw[7];
+    int a = (addr == 0x69) ? 0x69 : 0x68;
+    int i, found = 0;
+    (void)md;
+    for (i = 0; i < 2 && !found; i++) {
+        int cand = (i == 0) ? a : ((a == 0x68) ? 0x69 : 0x68);
+        if (bsp_i2c_read_reg_bytes(bus, cand, 0x75, &wai, 1) == 1 &&
+            (wai == 0x60 || wai == 0x61 || wai == 0x67 || wai == 0x47 || wai == 0x5C)) {
+            a = cand;
+            found = 1;
+        }
+    }
+    if (!found) return 0;
+    bsp_i2c_write_reg(bus, a, 0x76, 0x00); /* BANK_SEL: user bank 0 */
+    if (wai == 0x47 || wai == 0x5C) {
+        bsp_i2c_write_reg(bus, a, 0x4F, 0x08); /* GYRO_CONFIG0: +/-2000dps, 100Hz */
+        bsp_i2c_write_reg(bus, a, 0x50, 0x68); /* ACCEL_CONFIG0: +/-2g, 100Hz */
+        bsp_i2c_write_reg(bus, a, 0x4E, 0x0F); /* PWR_MGMT0: gyro+accel low-noise */
+        bsp_delay_ms(60);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x1D, d, 14) != 14) return 0;
+    } else {
+        bsp_i2c_write_reg(bus, a, 0x02, 0x10); /* SIGNAL_PATH_RESET: soft reset */
+        bsp_delay_ms(10);
+        bsp_i2c_write_reg(bus, a, 0x20, 0x09); /* GYRO_CONFIG0: +/-2000dps, 100Hz */
+        bsp_i2c_write_reg(bus, a, 0x21, 0x69); /* ACCEL_CONFIG0: +/-2g, 100Hz */
+        bsp_i2c_write_reg(bus, a, 0x1F, 0x0F); /* PWR_MGMT0: gyro+accel low-noise */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x09, d, 14) != 14) return 0;
+    }
+    for (i = 0; i < 7; i++) raw[i] = (int16_t)(((int)d[i * 2] << 8) | d[i * 2 + 1]);
+    if (raw[1] == -32768) raw[1] = 0;
+    if (raw[2] == -32768) raw[2] = 0;
+    if (raw[3] == -32768) raw[3] = 0;
+    if (raw[4] == -32768) raw[4] = 0;
+    if (raw[5] == -32768) raw[5] = 0;
+    if (raw[6] == -32768) raw[6] = 0;
+    if (ch && (strstr(ch, "temp") || strstr(ch, "TEMP"))) {
+        if (raw[0] == -32768) return 2500;
+        if (wai == 0x47 || wai == 0x5C) return 2500 + (int)raw[0] * 100 / 132;
+        return 2500 + (int)raw[0] * 100 / 128;
+    }
+    return bsp_cp_imu_pick(ch, (int)raw[1], (int)raw[2], (int)raw[3], (int)raw[4], (int)raw[5], (int)raw[6]);
+}
+/* === END COMMUNITY-PORTED SENSOR DRIVERS 2026-12-28 (block7) === */
+
+
+/* === 2026-12-28 block8-fork-imu2: LIS2HH12 / KX134 / MXC6655 / MXC4005 / BMA253 === */
+static int bsp_imu_lis2hh12_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x1D || addr == 0x1E) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x1D : 0x1E;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x0F, &wai, 1) != 1 || wai != 0x41) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x22, 0x00); /* CTRL3: INT1 disabled */
+        bsp_gap_i2c_wreg(bus, a, 0x23, 0x04); /* CTRL4: IF_ADD_INC, +/-2g */
+        bsp_gap_i2c_wreg(bus, a, 0x20, 0x3F); /* CTRL1: 100Hz, BDU, XYZ enable */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x28, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_kx134_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x1E || addr == 0x1F) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x1E : 0x1F;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x13, &wai, 1) != 1 || wai != 0x46) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x1B, 0x00); /* CNTL1: standby */
+        bsp_gap_i2c_wreg(bus, a, 0x21, 0x06); /* ODCNTL: 50Hz */
+        bsp_gap_i2c_wreg(bus, a, 0x1B, 0xC0); /* CNTL1: PC1+RES full power, +/-8g */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x08, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_memsic_mxc_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char st = 0, d[6];
+    int a = 0x15, tries;
+    int16_t ax, ay, az;
+    (void)addr;
+    bsp_gap_i2c_wreg(bus, a, 0x0D, 0x00); /* CONTROL: power-up, +/-2g */
+    bsp_delay_ms(20);
+    for (tries = 0; tries < 20; ++tries) {
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x01, &st, 1) != 1) return 0;
+        if (st & 0x01) break;
+        bsp_delay_ms(5);
+    }
+    if (bsp_i2c_read_reg_bytes(bus, a, 0x03, d, 6) != 6) return 0;
+    ax = (int16_t)(((unsigned int)d[0] << 8) | d[1]) >> 4;
+    ay = (int16_t)(((unsigned int)d[2] << 8) | d[3]) >> 4;
+    az = (int16_t)(((unsigned int)d[4] << 8) | d[5]) >> 4;
+    return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+}
+
+static int bsp_imu_bma253_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x19 || addr == 0x18) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x19 : 0x18;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &wai, 1) != 1 || wai != 0xFA) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x0B); /* PMU_BW: 62.5Hz */
+        bsp_gap_i2c_wreg(bus, a, 0x0F, 0x03); /* PMU_RANGE: +/-2g, 0.98mg/LSB */
+        bsp_gap_i2c_wreg(bus, a, 0x11, 0x00); /* PMU_LPW: normal mode */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x82, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 4;
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 4;
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 4;
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+
+/* === 2026-12-28 block9-fork-imu3: AIS2IH / LSM6DSV16X / ADXL312 / LSM303AGR === */
+static int bsp_imu_lsm6dsv_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x6A || addr == 0x6B) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x6A : 0x6B;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x0F, &wai, 1) != 1 || wai != 0x70) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x12, 0x44); /* CTRL3: BDU + IF_INC */
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x06); /* CTRL1: high-perf, 208Hz, FS_XL default +/-2g */
+        bsp_delay_ms(50);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x28, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_adxl312_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char id = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x53 || addr == 0x1D) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x53 : 0x1D;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &id, 1) != 1 || id != 0xE5) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x2C, 0x0A); /* BW_RATE: 100Hz */
+        bsp_gap_i2c_wreg(bus, a, 0x31, 0x0B); /* DATA_FORMAT: FULL_RES, +/-12g, right justified */
+        bsp_gap_i2c_wreg(bus, a, 0x2D, 0x08); /* POWER_CTL: measure */
+        bsp_delay_ms(30);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x32, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+
+/* === 2026-12-28 block10-fork-imu4: LIS2DUX12 / ADXL355 === */
+static int bsp_imu_lis2dux12_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char wai = 0, d[6];
+    int cand[2], n = 0, i, j, a;
+    int16_t ax, ay, az;
+    if (addr == 0x19 || addr == 0x18) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x19 : 0x18;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x0F, &wai, 1) != 1 || wai != 0x47) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x10, 0x10); /* CTRL1: IF_ADD_INC=1 */
+        bsp_gap_i2c_wreg(bus, a, 0x12, 0x04); /* CTRL3: HP_EN=1 high-performance */
+        bsp_gap_i2c_wreg(bus, a, 0x13, 0x20); /* CTRL4: BDU=1 */
+        bsp_gap_i2c_wreg(bus, a, 0x14, 0x70); /* CTRL5: ODR=50Hz, BW=00, FS=+/-2g */
+        bsp_delay_ms(100);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x28, d, 6) != 6) continue;
+        ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]);
+        ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]);
+        az = (int16_t)(((unsigned int)d[5] << 8) | d[4]);
+        return bsp_cp_axis_pick(ch, (int)ax, (int)ay, (int)az);
+    }
+    return 0;
+}
+
+static int bsp_imu_adxl355_read_raw(const char *bus, int addr, const char *ch)
+{
+    unsigned char id0 = 0, id2 = 0, d[9];
+    int cand[2], n = 0, i, j, a;
+    int32_t x24, y24, z24, ax, ay, az;
+    if (addr == 0x1D || addr == 0x53) cand[n++] = addr;
+    for (i = 0; i < 2; ++i) {
+        j = (i == 0) ? 0x1D : 0x53;
+        if (n == 0 || cand[0] != j) cand[n++] = j;
+    }
+    for (i = 0; i < n; ++i) {
+        a = cand[i];
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x00, &id0, 1) != 1 || id0 != 0xAD) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x02, &id2, 1) != 1 || id2 != 0xED) continue;
+        bsp_gap_i2c_wreg(bus, a, 0x2D, 0x01); /* POWER_CTL: standby */
+        bsp_gap_i2c_wreg(bus, a, 0x2C, 0x01); /* RANGE: +/-2g, fast I2C */
+        bsp_gap_i2c_wreg(bus, a, 0x2D, 0x00); /* POWER_CTL: measurement, temp enabled */
+        bsp_delay_ms(30);
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x08, d, 9) != 9) continue;
+        x24 = (int32_t)(((unsigned int)d[0] << 16) | ((unsigned int)d[1] << 8) | d[2]);
+        y24 = (int32_t)(((unsigned int)d[3] << 16) | ((unsigned int)d[4] << 8) | d[5]);
+        z24 = (int32_t)(((unsigned int)d[6] << 16) | ((unsigned int)d[7] << 8) | d[8]);
+        ax = ((x24 << 8) >> 12);
+        ay = ((y24 << 8) >> 12);
+        az = ((z24 << 8) >> 12);
+        return bsp_cp_axis_pick(ch, (int32_t)ax, (int32_t)ay, (int32_t)az);
+    }
+    return 0;
+}
+
+
+/* 2026-12-28 block13-fork-light1: BH1721FVC / BH1730FVC / VEML6031X00 / APDS-9253-001 */
+static int bsp_light_bh1721_read(const char *bus, int addr, const char *ch)
+{
+    unsigned char cmd = 0x10, d[2] = {0, 0};
+    int raw;
+    if (addr <= 0) addr = 0x23;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
+    bsp_delay_ms(180);
+    if (bsp_i2c_read_bytes(bus, addr, d, 2) != 2) return 0;
+    raw = ((int)d[0] << 8) | d[1];
+    return strstr(ch, "raw") ? raw : raw * 1000 / 12;
+}
+
+static int bsp_light_bh1730_read(const char *bus, int addr, const char *ch)
+{
+    static unsigned char inited[128];
+    unsigned char w[2], lo, hi;
+    int d0, d1;
+    long lux100;
+    if (addr <= 0) addr = 0x29;
+    if (!inited[addr & 0x7F]) {
+        w[0] = 0x81; w[1] = 0xDA; bsp_i2c_write_raw(bus, addr, w, 2); /* TIMING=102.6ms */
+        w[0] = 0x87; w[1] = 0x00; bsp_i2c_write_raw(bus, addr, w, 2); /* GAIN=x1 */
+        w[0] = 0x80; w[1] = 0x03; bsp_i2c_write_raw(bus, addr, w, 2); /* POWER+ADC enable */
+        inited[addr & 0x7F] = 1;
+        bsp_delay_ms(120);
+    }
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x94, &lo, 1) != 1) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x95, &hi, 1) != 1) return 0;
+    d0 = ((int)hi << 8) | lo;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x96, &lo, 1) != 1) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x97, &hi, 1) != 1) return 0;
+    d1 = ((int)hi << 8) | lo;
+    if (strstr(ch, "ir")) return d1;
+    if (strstr(ch, "raw") || strstr(ch, "visible")) return d0;
+    if (d0 == 0) return 0;
+    /* ROHM BH1730FVC lux formula (no window), gain x1, ITIME=102.6ms -> lux x100 = coeff/10 */
+    if (d1 * 100 < d0 * 26) lux100 = (1290L * d0 - 2733L * d1) / 10;
+    else if (d1 * 100 < d0 * 55) lux100 = (795L * d0 - 859L * d1) / 10;
+    else if (d1 * 100 < d0 * 109) lux100 = (510L * d0 - 345L * d1) / 10;
+    else if (d1 * 100 < d0 * 213) lux100 = (276L * d0 - 130L * d1) / 10;
+    else lux100 = 0;
+    if (lux100 < 0) lux100 = 0;
+    return (int)lux100;
+}
+
+static int bsp_light_veml6031_read(const char *bus, int addr, const char *ch)
+{
+    static unsigned char inited[128];
+    unsigned char idl = 0, d[2];
+    int raw;
+    if (addr <= 0) addr = 0x29;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x14, &idl, 1) != 1 || idl != 0x01) return 0;
+    if (!inited[addr & 0x7F]) {
+        /* Block write: CMD 0x00 ALS_CONF_0=0x50 (IT=100ms, ON_0=0), CMD 0x01 ALS_CONF_1=0x01 (gain x1, ON_1=0, CAL=1) */
+        unsigned char w[3] = {0x00, 0x50, 0x01};
+        bsp_i2c_write_raw(bus, addr, w, 3);
+        inited[addr & 0x7F] = 1;
+        bsp_delay_ms(120);
+    }
+    if (strstr(ch, "ir")) {
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x12, d, 2) != 2) return 0;
+        raw = ((int)d[1] << 8) | d[0];
+        return strstr(ch, "raw") ? raw : (raw * 272) / 100;
+    }
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x10, d, 2) != 2) return 0;
+    raw = ((int)d[1] << 8) | d[0];
+    /* IT=100ms, GAIN=x1, PD=4/4: 0.0272 lx/count -> lux x100 = raw * 2.72 */
+    return strstr(ch, "raw") ? raw : (raw * 272) / 100;
+}
+
+static int bsp_light_apds9253_read(const char *bus, int addr, const char *ch)
+{
+    static unsigned char inited[128];
+    unsigned char id = 0, d[3];
+    int raw;
+    if (addr <= 0) addr = 0x52;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x06, &id, 1) != 1 || (id & 0xF0) != 0xC0) return 0;
+    if (!inited[addr & 0x7F]) {
+        bsp_i2c_write_reg(bus, addr, 0x05, 0x01); /* LS_GAIN: 3x default */
+        bsp_i2c_write_reg(bus, addr, 0x04, 0x22); /* LS_MEAS_RATE: 18-bit, 100ms */
+        bsp_i2c_write_reg(bus, addr, 0x00, 0x02); /* MAIN_CTRL: LS_EN=1, ALS+IR */
+        inited[addr & 0x7F] = 1;
+        bsp_delay_ms(120);
+    }
+    if (strstr(ch, "ir")) {
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x0A, d, 3) != 3) return 0;
+        raw = (d[0] | ((int)d[1] << 8) | ((int)d[2] << 16)) & 0x3FFFF;
+        return strstr(ch, "raw") ? raw : raw * 18;
+    }
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0D, d, 3) != 3) return 0;
+    raw = (d[0] | ((int)d[1] << 8) | ((int)d[2] << 16)) & 0x3FFFF;
+    /* 3x gain, 100ms, 18-bit: 0.180 lx/count -> lux x100 = raw * 18 */
+    return strstr(ch, "raw") ? raw : raw * 18;
+}
+
+
+/* 2026-12-28 block14-fork-mag2: MMC3630KJ 3-axis AMR magnetometer (I2C 0x30, ID 0x2F=0x0A) */
+static int bsp_mag_mmc3630_read(const char *bus, int addr, const char *ch)
+{
+    static unsigned char inited[128];
+    unsigned char st = 0, d[6], id = 0;
+    int i, x, y, z;
+    if (addr <= 0) addr = 0x30;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x2F, &id, 1) != 1 || id != 0x0A) return 0;
+    if (!inited[addr & 0x7F]) {
+        bsp_i2c_write_reg(bus, addr, 0x09, 0x00); /* BW=00: 16-bit, 10ms, 100Hz */
+        bsp_i2c_write_reg(bus, addr, 0x08, 0x20); /* Refill Cap (single supply) */
+        bsp_delay_ms(50);
+        bsp_i2c_write_reg(bus, addr, 0x08, 0x08); /* SET coil */
+        bsp_delay_ms(5);
+        inited[addr & 0x7F] = 1;
+    }
+    if (strstr(ch, "temp")) {
+        bsp_i2c_write_reg(bus, addr, 0x08, 0x02); /* TM_T */
+        bsp_delay_ms(10);
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x06, &st, 1) != 1) return 0;
+        return (int)st * 8 - 750; /* 0.8 degC/LSB, 0x00 = -75 degC -> degC x10 */
+    }
+    bsp_i2c_write_reg(bus, addr, 0x08, 0x01); /* TM_M: take magnetic measurement */
+    for (i = 0; i < 15; i++) {
+        bsp_delay_ms(2);
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x07, &st, 1) == 1 && (st & 0x01)) break;
+    }
+    if (!(st & 0x01)) return 0;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x00, d, 6) != 6) return 0;
+    x = (((int)d[1] << 8) | d[0]) - 32768;
+    y = (((int)d[3] << 8) | d[2]) - 32768;
+    z = (((int)d[5] << 8) | d[4]) - 32768;
+    if (strstr(ch, "y")) return y;
+    if (strstr(ch, "z")) return z;
+    return x;
+}
+
+
+/* 2026-12-28 block15-fork-mag3: ALPS HSCDTD008A 3-axis magnetometer (I2C 0x0C, WHO 0x0F=0x49) */
+static int bsp_mag_hscdtd008a_read(const char *bus, int addr, const char *ch)
+{
+    static unsigned char inited[128];
+    unsigned char id = 0, d[6];
+    short x, y, z;
+    if (addr <= 0) addr = 0x0C;
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x0F, &id, 1) != 1 || id != 0x49) return 0;
+    if (!inited[addr & 0x7F]) {
+        bsp_i2c_write_reg(bus, addr, 0x1B, 0x80); /* CTRL1: PC=1 active, FS=1 force state */
+        inited[addr & 0x7F] = 1;
+        bsp_delay_ms(5);
+    }
+    if (strstr(ch, "temp")) {
+        bsp_i2c_write_reg(bus, addr, 0x1D, 0x02); /* CTRL3: TCS temperature measurement */
+        bsp_delay_ms(5);
+        if (bsp_i2c_read_reg_bytes(bus, addr, 0x31, &id, 1) != 1) return 0;
+        return (int)(signed char)id;
+    }
+    bsp_i2c_write_reg(bus, addr, 0x1D, 0x40); /* CTRL3: FRC start force-state measurement */
+    bsp_delay_ms(6);
+    if (bsp_i2c_read_reg_bytes(bus, addr, 0x10, d, 6) != 6) return 0;
+    x = (short)(((unsigned short)d[1] << 8) | d[0]);
+    y = (short)(((unsigned short)d[3] << 8) | d[2]);
+    z = (short)(((unsigned short)d[5] << 8) | d[4]);
+    if (strstr(ch, "y")) return (int)y;
+    if (strstr(ch, "z")) return (int)z;
+    return (int)x;
+}
+
 static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
 {
     if (!out) return 0;
     if (!md) md = "";
+    /* 2026-12-28 block16-fork-temp1: LMT85LP analog temperature (V=1569mV-8.20mV/C*T) */
+    if (bsp_gap_has(md, "LMT85")) {
+        long lmt_mv = (long)bsp_adc_read(g_comp_bus, 0) * 3300 / 4095;
+        *out = (int)((1569L - lmt_mv) * 10000L / 820L);
+        return 1;
+    }
+    /* 2026-12-28 block15-fork-mag3: HSCDTD008A */
+    if (bsp_gap_has(md, "HSCDTD008A")) { *out = bsp_mag_hscdtd008a_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block14-fork-mag2: MMC3630KJ */
+    if (bsp_gap_has(md, "MMC3630")) { *out = bsp_mag_mmc3630_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block13-fork-light1: BH1721/BH1730/VEML6031X/APDS-9253 */
+    if (bsp_gap_has(md, "BH1721")) { *out = bsp_light_bh1721_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "BH1730")) { *out = bsp_light_bh1730_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "VEML6031")) { *out = bsp_light_veml6031_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "APDS-9253")) { *out = bsp_light_apds9253_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block3-fork: MYSENTECH / GX / LM73 / TMP432 temp sensors */
+    if (bsp_gap_has(md, "MTS4") && bsp_gap_has(md, "-OW")) { *out = bsp_temp_ow_mys_x100(g_comp_pin, 25, 0xBC); return 1; }
+    if (bsp_gap_has(md, "T117") && bsp_gap_has(md, "-OW")) { *out = bsp_temp_ow_mys_x100(g_comp_pin, 25, 0xBC); return 1; }
+    if (bsp_gap_has(md, "M601") || bsp_gap_has(md, "M1601") || bsp_gap_has(md, "T1601")) { *out = bsp_temp_ow_mys_x100(g_comp_pin, 40, 0xBE); return 1; }
+    if (bsp_gap_has(md, "T117") || bsp_gap_has(md, "MTS4")) { *out = bsp_temp_mts4_i2c_x100(g_comp_bus, g_comp_addr, md); return 1; }
+    if (bsp_gap_has(md, "M117")) { *out = 0; return 1; }
+    if (bsp_gap_has(md, "GX103")) { *out = bsp_temp_gx103_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "GXT310")) { *out = bsp_temp_gxt310_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "LM73")) { *out = bsp_temp_lm73_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "TMP432") || bsp_gap_has(md, "TMP461") || bsp_gap_has(md, "TMP43")) { *out = bsp_temp_ti_remote_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "TMP236")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 400, 1950); return 1; }
+    if (bsp_gap_has(md, "TC1046")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 424, 625); return 1; }
+    if (bsp_gap_has(md, "SGM452") || bsp_gap_has(md, "NST175") || bsp_gap_has(md, "GX21M15")) { *out = bsp_th_i2c_read_x100(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    /* 2026-12-28 block4-fork-light: LTR-303/329/507/553 + BH1715/BH1751 */
+    if (bsp_gap_has(md, "LTR-303") || bsp_gap_has(md, "LTR-329") || bsp_gap_has(md, "LTR-507") || bsp_gap_has(md, "LTR-553")) { *out = bsp_light_ltr30x_read_lux(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "BH1715") || bsp_gap_has(md, "BH1751")) { int a = (g_comp_addr <= 0 || g_comp_addr == 0x3C || g_comp_addr == 0x29) ? 0x23 : g_comp_addr; *out = bsp_bh1750_read_lux(g_comp_bus, a); return 1; }
+    /* 2026-12-28 block10-fork-imu4: LIS2DUX12 / ADXL355 */
+    if (bsp_gap_has(md, "LIS2DUX12")) { *out = bsp_imu_lis2dux12_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "ADXL355")) { *out = bsp_imu_adxl355_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block11-fork-imu5: LSM6DSV / LSM6DSV32X reuses lsm6dsv helper */
+    if (bsp_gap_has(md, "LSM6DSVTR") || bsp_gap_has(md, "LSM6DSV32X")) { *out = bsp_imu_lsm6dsv_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block9-fork-imu3: AIS2IH / LSM6DSV16X / ADXL312 / LSM303AGR */
+    if (bsp_gap_has(md, "AIS2IH")) { *out = bsp_imu_lis2dw12_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "LSM6DSV16X")) { *out = bsp_imu_lsm6dsv_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "ADXL312")) { *out = bsp_imu_adxl312_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "LSM303AGR")) { *out = bsp_imu_lis2dh_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block8-fork-imu2: LIS2HH12/IIS2DLPC/KX134/MXC6655/MXC4005/BMA253 */
+    if (bsp_gap_has(md, "LIS2HH12")) { *out = bsp_imu_lis2hh12_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "IIS2DLPC")) { *out = bsp_imu_lis2dw12_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "KX134")) { *out = bsp_imu_kx134_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "MXC6655") || bsp_gap_has(md, "MXC4005")) { *out = bsp_imu_memsic_mxc_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "BMA253-HXY")) { *out = bsp_imu_sc7a20_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "BMA253") && !bsp_gap_has(md, "-MS") && !bsp_gap_has(md, "-HXY")) { *out = bsp_imu_bma253_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block5-fork-imu: QMI8658/QMA6100P/SC7A20/STK8321/LIS2DW12 */
+    if (bsp_gap_has(md, "QMI8658")) { *out = bsp_imu_qmi8658_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "QMA6100")) { *out = bsp_imu_qma6100_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "SC7A20")) { *out = bsp_imu_sc7a20_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "STK8321")) { *out = bsp_imu_stk8321_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "LIS2DW12") || bsp_gap_has(md, "LIS2DTW12")) { *out = bsp_imu_lis2dw12_read_raw(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block6-fork-th: STTS22H/STTS751/ENS210/GXHTV4/AM2108/DHT30 */
+    if (bsp_gap_has(md, "STTS22H")) { *out = bsp_th_stts22h_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "STTS751")) { *out = bsp_th_stts751_x100(g_comp_bus, g_comp_addr); return 1; }
+    if (bsp_gap_has(md, "ENS210")) { *out = bsp_th_ens210_x100(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "GXHTV4") || bsp_gap_has(md, "GXHT4")) { *out = bsp_th_gxht4x_x100(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "AM2108") || bsp_gap_has(md, "DHT30")) { *out = bsp_th_aosong_i2c_x100(g_comp_bus, g_comp_addr, ch); return 1; }
+    /* 2026-12-28 block1: datasheet/community verified protocol ports */
+    if (bsp_gap_has(md, "BMP384") || bsp_gap_has(md, "BMP388") || bsp_gap_has(md, "BMP390")) { *out = bsp_pressure_bmp3_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "LPS22") || bsp_gap_has(md, "LPS25H") || bsp_gap_has(md, "LPS27HHW") || bsp_gap_has(md, "LPS28DFW") || bsp_gap_has(md, "LPS33HW") || bsp_gap_has(md, "LPS35HW")) { int a = (g_comp_addr == 0x76 || g_comp_addr <= 0) ? 0x5C : g_comp_addr; *out = bsp_pressure_lps2x_read_pa(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "OPT3001") || bsp_gap_has(md, "OPT3002") || bsp_gap_has(md, "OPT3004")) { int a = (g_comp_addr == 0x23 || g_comp_addr <= 0) ? 0x44 : g_comp_addr; *out = bsp_opt_opt30xx_read(g_comp_bus, a, md, ch); return 1; }
+    if (bsp_gap_has(md, "HLK-LD2410")) { *out = bsp_radar_ld2410_read(g_comp_bus, ch); return 1; }
+    if (bsp_gap_has(md, "LSM6DS3") || bsp_gap_has(md, "LSM6DSL") || bsp_gap_has(md, "LSM6DSM") || bsp_gap_has(md, "LSM6DSO") || bsp_gap_has(md, "LSM6DSR") || bsp_gap_has(md, "ASM330LHH") || bsp_gap_has(md, "ISM330DHCX")) { int a = (g_comp_addr == 0x68 || g_comp_addr <= 0) ? 0x6A : g_comp_addr; *out = bsp_imu_lsm6dsx_read_raw(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "LIS2DH")) { int a = (g_comp_addr == 0x68 || g_comp_addr <= 0) ? 0x18 : g_comp_addr; *out = bsp_imu_lis2dh_read_raw(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "ADXL345") || bsp_gap_has(md, "ADXL343")) { int a = (g_comp_addr == 0x68 || g_comp_addr <= 0) ? 0x53 : g_comp_addr; *out = bsp_imu_adxl345_read_raw(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "KXTJ3")) { int a = (g_comp_addr == 0x68 || g_comp_addr <= 0) ? 0x0E : g_comp_addr; *out = bsp_imu_kxtj3_read_raw(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "TLV493D")) { int a = (g_comp_addr == 0x1E || g_comp_addr <= 0) ? 0x3E : g_comp_addr; *out = bsp_mag_tlv493d_read_raw(g_comp_bus, a, ch); return 1; }
+    if (bsp_gap_has(md, "AK09918")) { int a = (g_comp_addr == 0x1E || g_comp_addr <= 0) ? 0x0C : g_comp_addr; *out = bsp_mag_ak09918_read_raw(g_comp_bus, a, ch); return 1; }
+            /* 2026-12-28 block2: complementary community-ported sensors */
+    if (bsp_gap_has(md, "HTS221")) { *out = bsp_th_hts221_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "MS5607") || bsp_gap_has(md, "MS5611") || bsp_gap_has(md, "MS5637") || bsp_gap_has(md, "MS5803") || bsp_gap_has(md, "MS5837")) { *out = bsp_pressure_ms56xx_read(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "MPL3115")) { *out = bsp_pressure_mpl3115_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "MMA8451") || bsp_gap_has(md, "MMA8452")) { *out = bsp_accel_mma845x_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "VEML6040")) { *out = bsp_light_veml6040_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "SGP30")) { *out = bsp_gas_sgp30_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "ENS160")) { *out = bsp_gas_ens160_read(g_comp_bus, g_comp_addr, ch); return 1; }
+            /* 2026-12-28 block5: Melexis MLX90393 3D magnetometer */
+    if (bsp_gap_has(md, "MLX90393")) { *out = bsp_mag_mlx90393_read(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    /* 2026-12-28 block7: TDK ICM-42688/42631/42607/42670 IMU */
+    if (bsp_gap_has(md, "ICM-42688") || bsp_gap_has(md, "ICM42688") || bsp_gap_has(md, "ICM-42631") || bsp_gap_has(md, "ICM-42607") || bsp_gap_has(md, "ICM-42670")) { int a = (g_comp_addr == 0x69) ? 0x69 : 0x68; *out = bsp_imu_icm426xx_read_raw(g_comp_bus, a, md, ch); return 1; }
+    /* 2026-12-28 block4: LTR-308/F216A/APDS-9306, AGS02MA, TMAG5273, BMM150 */
+    if (bsp_gap_has(md, "LTR-308") || bsp_gap_has(md, "LTR-F216A") || bsp_gap_has(md, "APDS-9306")) { *out = bsp_light_ltrf216a_read(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "AGS02MA")) { *out = bsp_gas_ags02ma_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "TMAG5273")) { *out = bsp_mag_tmag5273_read(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "BMM150")) { *out = bsp_mag_bmm150_read(g_comp_bus, g_comp_addr, ch); return 1; }
     /* 单总线温度 */
-    if (bsp_gap_has(md, "DS18B20") || bsp_gap_has(md, "18B20") || bsp_gap_has(md, "MY18") ||
+    if (bsp_gap_has(md, "DS18B20") || bsp_gap_has(md, "18B20") || bsp_gap_has(md, "DS28EA00") || bsp_gap_has(md, "MY18") ||
         bsp_gap_has(md, "M1820") || bsp_gap_has(md, "GX18B20") || bsp_gap_has(md, "MTS0")) { *out = bsp_ds18b20_read_x100(g_comp_pin); return 1; }
     /* Sensirion 差压/流量 */
     if (bsp_gap_has(md, "SDP8") || bsp_gap_has(md, "SDP810") || bsp_gap_has(md, "SDP800")) { *out = bsp_pressure_sdp8xx_read_pa(g_comp_bus, g_comp_addr, bsp_gap_has(md, "810") ? 1 : 0); return 1; }
@@ -6602,7 +8940,8 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
         return 1;
     }
     /* 光谱/环境光/接近/UV/ToF: 各芯片独立协议，不跨协议套用 */
-    if (bsp_gap_has(md, "AS7343")) { *out = bsp_opt_as7343_channel_x100(g_comp_bus, g_comp_addr, ch, g_comp_threshold); return 1; }
+    /* AS7343: official DATA registers are 0x95..0xB8 (ENABLE 0x80, ATIME 0x81, CFG1 0xC6, ID 0x5A=0x81); the old 0x13..0x27 helper was fabricated and has been removed. PON/SP_EN/SMUX/AGC init + 20-bit read not ported yet -> honest 0. */
+    if (bsp_gap_has(md, "AS7343")) { *out = 0; return 1; }
     if (bsp_gap_has(md, "AS7341") || bsp_gap_has(md, "AS735") || bsp_gap_has(md, "AS742") || bsp_gap_has(md, "AS732") || bsp_gap_has(md, "AS733")) { *out = 0; return 1; } /* 寄存器映射与 AS7343 不同 */
     if (bsp_gap_has(md, "TCS34")) { *out = bsp_opt_tcs34xx_read(g_comp_bus, g_comp_addr, ch); return 1; }
     if (bsp_gap_has(md, "AS7265")) { *out = bsp_opt_as7265x_read_channel(g_comp_bus, g_comp_addr, ch); return 1; }
@@ -6622,11 +8961,22 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
     if (bsp_gap_has(md, "ATM90E26") || bsp_gap_has(md, "ADE9000") || bsp_gap_has(md, "MCP39F511") || bsp_gap_has(md, "MCP39F521") ||
         bsp_gap_has(md, "HLW8110") || bsp_gap_has(md, "HLW8112") || bsp_gap_has(md, "RN8302")) { *out = bsp_gap_energy(md, ch); return 1; }
     if (bsp_gap_has(md, "ADE") || bsp_gap_has(md, "ATM90E") || bsp_gap_has(md, "RN82") || bsp_gap_has(md, "MCP39F") || bsp_gap_has(md, "HLW811")) { *out = 0; return 1; }
-    if (bsp_gap_has(md, "ACS712") || bsp_gap_has(md, "ACS723") || bsp_gap_has(md, "ACS724") || bsp_gap_has(md, "ACS71240")) {
-        int sens = bsp_gap_acs_sensitivity(md);
-        *out = sens > 0 ? bsp_energy_hall_current_ma(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 1650, sens) : 0;
+    if (bsp_gap_has(md, "CC690") || bsp_gap_has(md, "CC692") || bsp_gap_has(md, "GT712") || bsp_gap_has(md, "CH701") ||
+        bsp_gap_has(md, "ACS71") || bsp_gap_has(md, "ACS72") || bsp_gap_has(md, "ACS758") || bsp_gap_has(md, "ACS772") ||
+        bsp_gap_has(md, "JSM690") || bsp_gap_has(md, "JSM692") || bsp_gap_has(md, "NSM2012") || bsp_gap_has(md, "CA-IS230") ||
+        bsp_gap_has(md, "TMCS1108") || bsp_gap_has(md, "MT9223")) {
+        *out = bsp_gap_hall_current_read(md, ch);
         return 1;
     }
+    /* 第二批 66 款电流传感器中的 63 款：真实 ADC 电压->电流换算 */
+    if (bsp_gap_has(md, "CC69") || bsp_gap_has(md, "ACS711") || bsp_gap_has(md, "ACS713") ||
+        bsp_gap_has(md, "ACS725") || bsp_gap_has(md, "GT712") || bsp_gap_has(md, "JSM69") ||
+        bsp_gap_has(md, "CH701") || bsp_gap_has(md, "MT9223") || bsp_gap_has(md, "NSM2012") ||
+        bsp_gap_has(md, "CA-IS230") || bsp_gap_has(md, "TMCS1108")) {
+        *out = bsp_gap_current_ma_from_md(md, ch);
+        return 1;
+    }
+    if (bsp_gap_has(md, "CHA611")) { *out = 0; return 1; }
     /* 力/称重应变桥 */
     if (bsp_gap_has(md, "ADS1248")) { *out = bsp_force_ads1248_read24(g_comp_bus, g_comp_pin); return 1; }
     if (bsp_gap_has(md, "ADS1231")) {
@@ -6649,7 +8999,8 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
         bsp_gap_has(md, "QMA") || bsp_gap_has(md, "QMI") || bsp_gap_has(md, "MMA") || bsp_gap_has(md, "SC7A") || bsp_gap_has(md, "IIM-") ||
         bsp_gap_has(md, "ASM330") || bsp_gap_has(md, "IIS2") || bsp_gap_has(md, "IS3DH") || bsp_gap_has(md, "ADXL100") || bsp_gap_has(md, "ADIS16") || bsp_gap_has(md, "TLI")) { *out = 0; return 1; }
     /* 磁角度: AS5600 是 I2C；其余角度芯片未移植前返回 0 */
-    if (bsp_gap_has(md, "AS5600")) { *out = bsp_mag_as5600_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "AS5600") || bsp_gap_has(md, "AS5601")) { *out = bsp_mag_as5600_read(g_comp_bus, g_comp_addr, ch); return 1; }
+    if (bsp_gap_has(md, "MT6701")) { *out = bsp_mag_mt6701_read(g_comp_bus, g_comp_addr, ch); return 1; }
     if (bsp_gap_has(md, "MT67") || bsp_gap_has(md, "MT65") || bsp_gap_has(md, "MT68") || bsp_gap_has(md, "AS504") || bsp_gap_has(md, "TLE501") || bsp_gap_has(md, "TLE50") ||
         bsp_gap_has(md, "MA7") || bsp_gap_has(md, "MA6") || bsp_gap_has(md, "TMAG5170") || bsp_gap_has(md, "KTH7") || bsp_gap_has(md, "KTH5") || bsp_gap_has(md, "KTH4") ||
         bsp_gap_has(md, "MLX9037") || bsp_gap_has(md, "MLX9036") || bsp_gap_has(md, "SC60") || bsp_gap_has(md, "SC69")) { *out = 0; return 1; }
@@ -6662,11 +9013,30 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
     if (bsp_gap_has(md, "AD823") || bsp_gap_has(md, "ADAS1") || bsp_gap_has(md, "SFH7")) { *out = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch); return 1; }
     if (bsp_gap_has(md, "MAX86") || bsp_gap_has(md, "MAX300") || bsp_gap_has(md, "ADS129") || bsp_gap_has(md, "ADS131") || bsp_gap_has(md, "AFE4")) { *out = 0; return 1; }
     /* 温度 IC: 模拟输出走 ADC，数字 I2C 走真实寄存器，不把 MCP9700/LM35/KTY 当 I2C */
-    if (bsp_gap_has(md, "MCP9700") || bsp_gap_has(md, "TMP235") || bsp_gap_has(md, "LM50") || bsp_gap_has(md, "TC1047")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 500, 1000); return 1; }
-    if (bsp_gap_has(md, "LM35")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 0, 1000); return 1; }
+    /* 模拟输出温度 IC（官方传输函数）：TMP235/TMP36=500mV+10mV/C；TMP35/LM35=10mV/C；
+     * TMP37=20mV/C；LM61=600mV+10mV/C；LM335/LM235=10mV/K；LM20=1.4736V-11.77mV/C。 */
+    if (bsp_gap_has(md, "MCP9700") || bsp_gap_has(md, "TMP235") || bsp_gap_has(md, "TMP36") || bsp_gap_has(md, "LM50") || bsp_gap_has(md, "TC1047")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 500, 1000); return 1; }
+    if (bsp_gap_has(md, "TMP35") || bsp_gap_has(md, "LM35")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 0, 1000); return 1; }
+    if (bsp_gap_has(md, "TMP37")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 0, 2000); return 1; }
+    if (bsp_gap_has(md, "LM61")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 600, 1000); return 1; }
+    if (bsp_gap_has(md, "LM335") || bsp_gap_has(md, "LM235")) {
+        long mv = (long)bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 3300L / 4095L;
+        *out = (int)(mv * 10L - 27315L); /* Vout/10mV = Kelvin; C*100 = mV*10 - 27315 */
+        return 1;
+    }
+    if (bsp_gap_has(md, "LM20")) {
+        long mv = (long)bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 3300L / 4095L;
+        *out = (int)((14736L - mv * 10L) * 100L / 1177L); /* (1.4736V - V)/11.77mV/C */
+        return 1;
+    }
     if (bsp_gap_has(md, "LM60")) { *out = bsp_adc_temp_c_to_x100(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), 3300, 4095, 424, 625); return 1; }
-    if (bsp_gap_has(md, "KTY") || bsp_gap_has(md, "STS40") || bsp_gap_has(md, "LM20")) { *out = 0; return 1; }
-    if (bsp_gap_has(md, "TMP1") || bsp_gap_has(md, "LM75") || bsp_gap_has(md, "ADT74") || bsp_gap_has(md, "STLM75") || bsp_gap_has(md, "NCT75") || bsp_gap_has(md, "MAX317")) { *out = bsp_th_i2c_read_x100(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "KTY")) { *out = 0; return 1; }
+    if (bsp_gap_has(md, "STS40") || bsp_gap_has(md, "SHT4") || bsp_gap_has(md, "SHT3") || bsp_gap_has(md, "SHT85") || bsp_gap_has(md, "SHT2") ||
+        bsp_gap_has(md, "SHTC3") || bsp_gap_has(md, "Si70") || bsp_gap_has(md, "SI70") || bsp_gap_has(md, "HTU21") ||
+        bsp_gap_has(md, "GXHT3") || bsp_gap_has(md, "GXHT4") || bsp_gap_has(md, "GXHTC3") || bsp_gap_has(md, "FHT3") || bsp_gap_has(md, "FHT4") || bsp_gap_has(md, "FHTC3") ||
+        bsp_gap_has(md, "HPP845") || bsp_gap_has(md, "HDC1") || bsp_gap_has(md, "HDC2") || bsp_gap_has(md, "HDC3")) { *out = bsp_th_i2c_read_x100(g_comp_bus, g_comp_addr, md, ch); return 1; }
+    if (bsp_gap_has(md, "TMP1") || bsp_gap_has(md, "LM75") || bsp_gap_has(md, "ADT74") || bsp_gap_has(md, "STLM75") || bsp_gap_has(md, "NCT75") ||
+        bsp_gap_has(md, "MAX317") || bsp_gap_has(md, "TMP75") || bsp_gap_has(md, "TMP175") || bsp_gap_has(md, "TMP275") || bsp_gap_has(md, "PCT2075")) { *out = bsp_th_i2c_read_x100(g_comp_bus, g_comp_addr, md, ch); return 1; }
     /* 指纹/人脸: 不是 GPIO 开关，未移植专用 SDK 前返回 0 */
     if (bsp_gap_has(md, "FPC") || bsp_gap_has(md, "指纹") || bsp_gap_has(md, "人脸")) { *out = 0; return 1; }
     if (bsp_gap_has(md, "BME68") || bsp_gap_has(md, "BME69")) { *out = 0; return 1; }
@@ -6740,11 +9110,12 @@ static int bsp_gap_family_base(int driver_id, const char *md, const char *ch)
     case BSP_COMP_ID_GAP_PARTS_S30: return bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch); /* linear hall analog voltage */
     case BSP_COMP_ID_GAP_PARTS_S31: return bsp_i2c_gap_unsupported(ch);
     case BSP_COMP_ID_GAP_PARTS_S32: return bsp_i2c_gap_unsupported(ch);
-    /* ===== 第二批 4 个真实模拟/GPIO 传感器族 (gap2_s_*) ===== */
+    /* ===== 第二批 5 个真实模拟/GPIO 传感器族 (gap2_s_*) ===== */
     case BSP_COMP_ID_GAP2_S_NTC:   return bsp_gap_ntc(ch);
     case BSP_COMP_ID_GAP2_S_PTC:   return bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
     case BSP_COMP_ID_GAP2_S_PHOTO: return bsp_gap_soil_weather(bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch), "light");
     case BSP_COMP_ID_GAP2_S_HALL:  return bsp_gap_switch(ch);
+    case BSP_COMP_ID_GAP2_S_HALL_ANALOG: return bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
     default: return 0;
     }
 }
@@ -6754,7 +9125,8 @@ static int bsp_gap_sensor_read(int driver_id, const char *md, const char *ch)
 {
     int out = 0;
     if (driver_id == BSP_COMP_ID_GAP2_S_NTC || driver_id == BSP_COMP_ID_GAP2_S_PTC ||
-        driver_id == BSP_COMP_ID_GAP2_S_PHOTO || driver_id == BSP_COMP_ID_GAP2_S_HALL)
+        driver_id == BSP_COMP_ID_GAP2_S_PHOTO || driver_id == BSP_COMP_ID_GAP2_S_HALL ||
+        driver_id == BSP_COMP_ID_GAP2_S_HALL_ANALOG)
         return bsp_gap_family_base(driver_id, md, ch);
     if (bsp_gap_model_refine(md, ch, &out)) return out;
     return bsp_gap_family_base(driver_id, md, ch);
@@ -6768,7 +9140,7 @@ static void bsp_gap_sensor_init(int driver_id)
         bsp_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin);
     } else if (strstr(g_comp_bus, "USART") || strstr(g_comp_bus, "UART")) {
         bsp_uart_init(g_comp_bus,
-            (strstr(g_comp_model, "SEN5") || strstr(g_comp_model, "LD")) ? 115200 : 9600,
+            strstr(g_comp_model, "LD24") ? 256000 : ((strstr(g_comp_model, "SEN5") || strstr(g_comp_model, "LD")) ? 115200 : 9600),
             "PA9", "PA10");
     } else if (strstr(g_comp_bus, "I2C")) {
         bsp_i2c_init(g_comp_bus, 100000, g_comp_cur->scl, g_comp_cur->sda);
@@ -6793,6 +9165,20 @@ static void bsp_gap_sensor_init(int driver_id)
  * (for example SHT3x ADDR-high 0x45 or BH1750 ADDR-high 0x5C) is preserved. */
 static int bsp_gap_fix_i2c_addr(const char *md, int addr)
 {
+    if (strstr(md, "PCF8563") || strstr(md, "BM8563") || strstr(md, "PCF8523") || strstr(md, "PCF85163") || strstr(md, "BM85163") || strstr(md, "8563")) {
+        if (addr == 0 || addr == 0x68) return 0x51;
+    }
+    if (strstr(md, "ISL1208")) {
+        if (addr == 0 || addr == 0x68) return 0x6F;
+    }
+    if (strstr(md, "DS3231") || strstr(md, "DS1307") || strstr(md, "DS1337") || strstr(md, "DS1339") || strstr(md, "MCP7940")) {
+        if (addr == 0) return 0x68;
+    }
+    if (strstr(md, "ADS1115") || strstr(md, "ADS1110")) { if (addr == 0) return 0x48; }
+    if (strstr(md, "MCP4725A1")) { if (addr == 0 || addr == 0x60) return 0x62; }
+    if (strstr(md, "MCP4725A2")) { if (addr == 0 || addr == 0x60) return 0x64; }
+    if (strstr(md, "MCP4725")) { if (addr == 0) return 0x60; }
+    if (strstr(md, "SC16IS7")) { if (addr == 0) return 0x4D; }
     if (!md) md = "";
     if (strstr(md, "AHT10") || strstr(md, "AHT20") || strstr(md, "AHT21") || strstr(md, "DHT20")) {
         if (addr == 0 || addr == 0x44) return 0x38;
@@ -6806,6 +9192,15 @@ static int bsp_gap_fix_i2c_addr(const char *md, int addr)
     }
     if (strstr(md, "HTS221")) {
         if (addr == 0 || addr == 0x44) return 0x5F;
+    }
+    if (strstr(md, "STS40-CD") || strstr(md, "STS40-CD1B")) {
+        if (addr == 0 || addr == 0x44) return 0x46;
+    }
+    if (strstr(md, "STS40-BD") || strstr(md, "STS40-BD1B")) {
+        if (addr == 0 || addr == 0x44) return 0x45;
+    }
+    if (strstr(md, "STS40")) {
+        if (addr == 0) return 0x44;
     }
     if (strstr(md, "SHT4") || strstr(md, "SHT3") || strstr(md, "SHT85") || strstr(md, "HDC302")) {
         if (addr == 0) return 0x44;
@@ -6850,20 +9245,44 @@ static int bsp_gap_fix_i2c_addr(const char *md, int addr)
     if (strstr(md, "TMF88") || strstr(md, "TMF8")) {
         if (addr == 0 || addr == 0x60 || addr == 0x29) return 0x41;
     }
+    if (strstr(md, "SFM3505")) {
+        if (addr == 0 || addr == 0x40) return 0x2E;
+    }
     if (strstr(md, "SDP3")) {
         if (addr == 0 || addr == 0x40) return 0x21;
     }
+    if (strstr(md, "SDP811") || strstr(md, "SDP801")) {
+        if (addr == 0 || addr == 0x25) return 0x26;
+    }
     if (strstr(md, "SDP8")) {
-        if (addr == 0) return 0x40;
+        if (addr == 0) return 0x25;
     }
     if (strstr(md, "SFM3")) {
         if (addr == 0) return 0x40;
     }
-    if (strstr(md, "AS5600")) {
+    if (strstr(md, "AS5600") || strstr(md, "AS5601")) {
         if (addr == 0 || addr == 0x3C) return 0x36;
+    }
+    if (strstr(md, "HSCDTD008A")) {
+        if (addr == 0) return 0x0C;
+    }
+    if (strstr(md, "MMC3630")) {
+        if (addr == 0) return 0x30;
+    }
+    if (strstr(md, "MT6701")) {
+        if (addr == 0) return 0x06;
     }
     if (strstr(md, "BH1750") || strstr(md, "BH1721") || strstr(md, "BH1751")) {
         if (addr == 0 || addr == 0x3C) return 0x23;
+    }
+    if (strstr(md, "BH1730")) {
+        if (addr == 0) return 0x29;
+    }
+    if (strstr(md, "VEML6031")) {
+        if (addr == 0) return 0x29;
+    }
+    if (strstr(md, "APDS-9253")) {
+        if (addr == 0) return 0x52;
     }
     if (strstr(md, "LIS2MDL")) {
         if (addr == 0) return 0x1E;
@@ -6904,6 +9323,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     bsp_pin_copy(g_comp_cur->scl, sizeof(g_comp_cur->scl), scl);
     bsp_pin_copy(g_comp_cur->sda, sizeof(g_comp_cur->sda), sda);
     g_comp_cur->analog = 0;
+    g_comp_cur->mq_baseline = 0;
+    g_comp_cur->mq_auto_zero = 0;
     if (driver_id == BSP_COMP_ID_SOIL && g_comp_model &&
         (strstr(g_comp_model, "电容") || strstr(g_comp_model, "capacitive") || strstr(g_comp_model, "Capacitive"))) {
         g_comp_cal_low = 1200;   /* 默认湿土 ADC，可用 component.write 的 cal_wet 修改 */
@@ -6994,6 +9415,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
         }
         break;
     case BSP_COMP_ID_PIR:
+        /* HC-SR501 高电平有效；内部下拉避免模块未接/上电瞬间被上拉拉成“有人” */
+        bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLDOWN); break;
     case BSP_COMP_ID_HALL:
     case BSP_COMP_ID_TOUCH:
     case BSP_COMP_ID_INPUT_HID:
@@ -7084,8 +9507,28 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_GAP2_S_PTC:
     case BSP_COMP_ID_GAP2_S_PHOTO:
     case BSP_COMP_ID_GAP2_S_HALL:
+    case BSP_COMP_ID_GAP2_S_HALL_ANALOG:
         bsp_gap_sensor_init(driver_id);
         break;
+    /* T7 active-chip families: wired to bsp_t7_active_chip_init */
+    case BSP_COMP_ID_T7_EEPROM:
+        bsp_t7_active_chip_init("reg_eeprom_i2c", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_SPI_NOR:
+        bsp_t7_active_chip_init("reg_spi_flash", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_IO_EXPAND:
+        bsp_t7_active_chip_init("reg_io_expand", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_RTC:
+        bsp_t7_active_chip_init("reg_rtc", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_ADC:
+        bsp_t7_active_chip_init("reg_adc_i2c_spi", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_DAC:
+        bsp_t7_active_chip_init("reg_dac_i2c_spi", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_CAN:
+        bsp_t7_active_chip_init("reg_can_spi", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_UART_BRIDGE:
+        bsp_t7_active_chip_init("reg_uart_bridge", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
+    case BSP_COMP_ID_T7_SEVENSEG:
+        bsp_t7_active_chip_init("reg_sevenseg", g_comp_model, g_comp_bus, g_comp_addr, g_comp_pin); break;
     default:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP); break;
     }
@@ -7213,7 +9656,7 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     case BSP_COMP_ID_CO2_UART: {
         if (md && strstr(md, "JW01")) {
             uint8_t buf[32] = {0};
-            int n = bsp_uart_recv(g_comp_bus, buf, (int)sizeof(buf));
+            int n = bsp_uart_recv_wait(g_comp_bus, buf, (int)sizeof(buf), 1, 50);
             int co2 = 0, tvoc = 0, hcho = 0, found = 0;
             int k, j;
             for (k = 0; k + 5 < n; ++k) {
@@ -7250,7 +9693,7 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
             uint8_t req[9] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79};
             uint8_t resp[9] = {0};
             bsp_uart_send_bytes(g_comp_bus, req, 9);
-            bsp_uart_recv(g_comp_bus, resp, 9);
+            (void)bsp_uart_recv_wait(g_comp_bus, resp, 9, 9, 200);
             if (resp[0] == 0xFF && resp[1] == 0x86) return ((int)resp[2] << 8) | resp[3];
             return 0;
         }
@@ -7296,8 +9739,24 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
             }
             return bsp_mq135_ppm_est(ratio_x100);
         }
-        if (strstr(ch, "ppm")) return (adc > 4095 ? 4095 : adc) * 5000 / 4095;
-        return (adc > 4095 ? 4095 : adc) * 5000 / 4095;
+        if (strstr(ch, "ppm")) {
+            int ppm_adc = adc > 4095 ? 4095 : adc;
+            if (g_comp_cur->mq_auto_zero && g_comp_cur->mq_baseline > 0 && g_comp_cur->mq_baseline < 4095) {
+                int span = 4095 - g_comp_cur->mq_baseline;
+                if (ppm_adc <= g_comp_cur->mq_baseline) ppm_adc = 0;
+                else ppm_adc = (ppm_adc - g_comp_cur->mq_baseline) * 4095 / span;
+            }
+            return ppm_adc * 5000 / 4095;
+        }
+        {
+            int ppm_adc = adc > 4095 ? 4095 : adc;
+            if (g_comp_cur->mq_auto_zero && g_comp_cur->mq_baseline > 0 && g_comp_cur->mq_baseline < 4095) {
+                int span = 4095 - g_comp_cur->mq_baseline;
+                if (ppm_adc <= g_comp_cur->mq_baseline) ppm_adc = 0;
+                else ppm_adc = (ppm_adc - g_comp_cur->mq_baseline) * 4095 / span;
+            }
+            return ppm_adc * 5000 / 4095;
+        }
     }
     case BSP_COMP_ID_SOIL: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
@@ -7352,7 +9811,7 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         uint8_t cmd[4] = {0xFF, 0x01, 0x86, 0x00};
         uint8_t resp[32] = {0};
         bsp_uart_send_bytes(g_comp_bus, cmd, 4);
-        bsp_uart_recv(g_comp_bus, resp, 32);
+        (void)bsp_uart_recv_wait(g_comp_bus, resp, 32, 32, 200);
         return ((int)resp[4] << 8) | resp[5];
     }
     case BSP_COMP_ID_PHOTO_LM393: {
@@ -7457,9 +9916,11 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     }
     case BSP_COMP_ID_FLAME: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
-        if (strstr(ch, "state")) return (adc > g_comp_threshold) ? 1 : 0;
+        int inv = 4095 - bsp_clamp(adc, 0, 4095);
+        /* YG1006 反相输出：无明火 AO 接近 3.3V，有明火电压拉低 */
+        if (strstr(ch, "state") || strstr(ch, "alarm")) return (inv > g_comp_threshold) ? 1 : 0;
         if (strstr(ch, "raw")) return adc;
-        return adc * 100 / 4095;
+        return inv * 100 / 4095;
     }
     case BSP_COMP_ID_SOUND: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
@@ -7556,7 +10017,26 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     case BSP_COMP_ID_GAP2_S_PTC:
     case BSP_COMP_ID_GAP2_S_PHOTO:
     case BSP_COMP_ID_GAP2_S_HALL:
+    case BSP_COMP_ID_GAP2_S_HALL_ANALOG:
         return bsp_gap_sensor_read(driver_id, md, ch);
+    /* T7 active-chip families: wired to bsp_t7_active_chip_read */
+    case BSP_COMP_ID_T7_EEPROM:
+        return bsp_t7_active_chip_read("reg_eeprom_i2c", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_SPI_NOR:
+        return bsp_t7_active_chip_read("reg_spi_flash", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_IO_EXPAND:
+        return bsp_t7_active_chip_read("reg_io_expand", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_RTC:
+        return bsp_t7_active_chip_read("reg_rtc", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_ADC:
+        return bsp_t7_active_chip_read("reg_adc_i2c_spi", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_CAN:
+        return bsp_t7_active_chip_read("reg_can_spi", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_UART_BRIDGE:
+        return bsp_t7_active_chip_read("reg_uart_bridge", md, g_comp_bus, g_comp_addr, g_comp_pin, 0, ch);
+    case BSP_COMP_ID_T7_DAC:
+    case BSP_COMP_ID_T7_SEVENSEG:
+        return -1;
     default:
         return bsp_gpio_read(g_comp_pin);
     }
@@ -7735,6 +10215,27 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
         bsp_uart_send_bytes(g_comp_bus, (const uint8_t *)wcmd, (int)strlen(wcmd));
         break;
     }
+    case BSP_COMP_ID_MQ_GAS: {
+        if (strstr(ch, "auto") || strstr(ch, "clean_air") || strstr(ch, "zero")) {
+            int enable = !(strcmp(val, "0") == 0 || strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0 || strcmp(val, "false") == 0);
+            if (enable && g_comp_cur->analog) {
+                int i, sum = 0;
+                for (i = 0; i < 16; ++i) {
+                    sum += bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
+                    if (i < 15) bsp_delay_ms(2);
+                }
+                g_comp_cur->mq_baseline = sum / 16;
+            }
+            if (!enable) g_comp_cur->mq_baseline = 0;
+            g_comp_cur->mq_auto_zero = enable;
+        } else if (strstr(ch, "baseline")) {
+            g_comp_cur->mq_baseline = bsp_clamp(iv, 0, 4095);
+            g_comp_cur->mq_auto_zero = iv > 0 ? 1 : 0;
+        } else if (strstr(ch, "threshold")) {
+            g_comp_threshold = iv;
+        }
+        break;
+    }
     case BSP_COMP_ID_SERVO:
         if (strstr(ch, "release")) {
             bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
@@ -7749,6 +10250,25 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
             bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
         }
         break;
+    /* T7 active-chip families: wired to bsp_t7_active_chip_write */
+    case BSP_COMP_ID_T7_EEPROM:
+        bsp_t7_active_chip_write("reg_eeprom_i2c", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_SPI_NOR:
+        bsp_t7_active_chip_write("reg_spi_flash", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_IO_EXPAND:
+        bsp_t7_active_chip_write("reg_io_expand", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_RTC:
+        bsp_t7_active_chip_write("reg_rtc", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_ADC:
+        bsp_t7_active_chip_write("reg_adc_i2c_spi", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_DAC:
+        bsp_t7_active_chip_write("reg_dac_i2c_spi", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_CAN:
+        bsp_t7_active_chip_write("reg_can_spi", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_UART_BRIDGE:
+        bsp_t7_active_chip_write("reg_uart_bridge", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_T7_SEVENSEG:
+        bsp_t7_active_chip_write("reg_sevenseg", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
     case BSP_COMP_ID_PH:
     default:
         if (strstr(ch, "threshold")) {
@@ -8029,6 +10549,11 @@ void bsp_mcu_wake(void)
  *   reg_energy_meter, reg_stepper_stepdir, reg_dc_motor_gpio, reg_shift_register
  */
 
+/* ---- T7 active-chip runtime v2 ----
+ * Protocol audited against vendor datasheets and community drivers
+ * (Linux at24/spi-nor/gpio-pca953x/rtc/mcp251x/sc16is7xx, Adafruit MCP4725).
+ * Every SPI command frame owns CS explicitly (low for command+address+data).
+ */
 static int bsp_t7_has(const char *s, const char *tok)
 {
     return (s != NULL && tok != NULL && tok[0] != '\0' && strstr(s, tok) != NULL);
@@ -8050,87 +10575,192 @@ static int bsp_t7_family(const char *family)
     if (strstr(family, "reg_stepper_stepdir")) return 11;
     if (strstr(family, "reg_dc_motor_gpio")) return 12;
     if (strstr(family, "reg_shift_register")) return 13;
+    if (strstr(family, "reg_rf_sx126x")) return 14;
+    if (strstr(family, "reg_rf_sx127x")) return 15;
+    if (strstr(family, "reg_rf_sx128x")) return 16;
+    if (strstr(family, "reg_rf_si446x")) return 17;
+    if (strstr(family, "reg_rf_nrf24")) return 18;
+    if (strstr(family, "reg_rf_cc2500")) return 19;
+    if (strstr(family, "reg_rf_cc1101")) return 20;
     return 0;
 }
 
-/* ---- Family 1: I2C EEPROM (AT24C/M24C/24Cxx) ----
- * 0x9F JEDEC-like not used; random read: write word address, read data.
- */
-static int bsp_t7_eeprom_read(const char *bus, int addr, int reg)
+/* SPI chip-select context for T7 families (SPI1/SPI2). */
+static char g_t7_spi_cs[2][16];
+static void bsp_t7_spi_setup(const char *bus, const char *pin)
 {
-    int a = addr ? addr : 0x50;
-    unsigned char ptr[2];
-    if (reg < 0) reg = 0;
-    if (reg > 0xFFFF) return -1;
-    ptr[0] = (unsigned char)((reg >> 8) & 0xFF);
-    ptr[1] = (unsigned char)(reg & 0xFF);
-    bsp_i2c_write_bytes(bus, a, 0x00, ptr, 2);
-    return bsp_i2c_read_reg(bus, a, reg & 0xFF);
+    int idx = (bus && strstr(bus, "SPI2")) ? 1 : 0;
+    const char *cs = (pin && pin[0]) ? pin : "PA4";
+    strncpy(g_t7_spi_cs[idx], cs, 15);
+    g_t7_spi_cs[idx][15] = '\0';
+    bsp_gpio_init(g_t7_spi_cs[idx], BSP_GPIO_OUT_PP);
+    bsp_gpio_write(g_t7_spi_cs[idx], 1);
+    bsp_spi_init(bus, "PA5", "PA7", "PA6", g_t7_spi_cs[idx]);
 }
-static void bsp_t7_eeprom_write(const char *bus, int addr, int reg, int value)
+static void bsp_t7_spi_begin(const char *bus)
 {
-    int a = addr ? addr : 0x50;
-    int page = (reg >= 0 && reg <= 0xFFFF) ? reg : 0;
-    unsigned char buf[3];
-    buf[0] = (unsigned char)((page >> 8) & 0xFF);
-    buf[1] = (unsigned char)(page & 0xFF);
-    buf[2] = (unsigned char)(value & 0xFF);
-    /* 24C02 uses 1-byte address; >=24C16 uses 2-byte address */
-    if (bsp_t7_has(g_comp_model, "24C02") || bsp_t7_has(g_comp_model, "24C01") ||
-        bsp_t7_has(g_comp_model, "M24C02") || bsp_t7_has(g_comp_model, "AT24C02")) {
-        unsigned char one[2];
-        one[0] = (unsigned char)(page & 0xFF);
-        one[1] = buf[2];
-        bsp_i2c_write_bytes(bus, a, 0x00, one, 2);
-    } else {
-        bsp_i2c_write_bytes(bus, a, 0x00, buf, 3);
-    }
+    int idx = (bus && strstr(bus, "SPI2")) ? 1 : 0;
+    if (g_t7_spi_cs[idx][0]) bsp_gpio_write(g_t7_spi_cs[idx], 0);
+}
+static void bsp_t7_spi_end(const char *bus)
+{
+    int idx = (bus && strstr(bus, "SPI2")) ? 1 : 0;
+    if (g_t7_spi_cs[idx][0]) bsp_gpio_write(g_t7_spi_cs[idx], 1);
 }
 
-/* ---- Family 2: SPI NOR Flash (W25Q/GD25Q/MX25L) ----
- * 0x9F JEDEC ID, 0x05 read status, 0x06 WREN, 0x20 sector erase, 0x02 page program.
+/* ---- Family 1: I2C EEPROM (AT24C / M24C / 24LC / BR24G / BL24C / P24C / CAT24C) ----
+ * 24C01/02: A2 A1 A0 device address + 1-byte word address.
+ * 24C04: 1010 A2 A1 B0, word addr low 8 bits, B0=bit8 (A0 is NC).
+ * 24C08/BR24G08: 1010 A2 P1 P0, word addr low 8 bits, P1:P0=addr bits 9:8.
+ * 24C16/24LC16: 1010 B2 B1 B0, 3 page bits in device address.
+ * 24C32..24C512/M24256/M24512: 2-byte word address.
+ * Random read: write word address then read; no repeated-start helper in bsp API.
  */
+static int bsp_t7_eeprom_blocks(const char *model)
+{
+    if (!model) return -1;
+    if (bsp_t7_has(model, "24C16") || bsp_t7_has(model, "24LC16")) return 3;
+    if (bsp_t7_has(model, "24C08") || bsp_t7_has(model, "BR24G08")) return 2;
+    if (bsp_t7_has(model, "24C04")) return 1;
+    if (bsp_t7_has(model, "24C01") || bsp_t7_has(model, "24C02")) return 0;
+    return -1; /* two-byte word address family */
+}
+static int bsp_t7_eeprom_limit(const char *model)
+{
+    int blocks = bsp_t7_eeprom_blocks(model);
+    if (blocks == 3) return 0x7FF;
+    if (blocks == 2) return 0x3FF;
+    if (blocks == 1) return 0x1FF;
+    if (blocks == 0) return bsp_t7_has(model, "24C01") ? 0x7F : 0xFF;
+    return 0xFFFF;
+}
+static int bsp_t7_eeprom_dev(const char *model, int addr, int reg)
+{
+    int a = addr ? addr : 0x50;
+    int blocks = bsp_t7_eeprom_blocks(model);
+    if (blocks == 3) return 0x50 | ((reg >> 8) & 0x07);
+    if (blocks == 2) return 0x50 | (a & 0x04) | ((reg >> 8) & 0x03);
+    if (blocks == 1) return 0x50 | (a & 0x06) | ((reg >> 8) & 0x01);
+    return a;
+}
+static int bsp_t7_eeprom_read(const char *bus, int addr, const char *model, int reg)
+{
+    int blocks = bsp_t7_eeprom_blocks(model);
+    int a;
+    unsigned char val = 0;
+    int limit = bsp_t7_eeprom_limit(model);
+    if (reg < 0 || reg > limit) return -1;
+    a = bsp_t7_eeprom_dev(model, addr, reg);
+    if (blocks >= 0) {
+        bsp_i2c_read_reg_bytes(bus, a, reg & 0xFF, &val, 1);
+        return (int)val;
+    }
+    {
+        unsigned char ptr[2];
+        ptr[0] = (unsigned char)((reg >> 8) & 0xFF);
+        ptr[1] = (unsigned char)(reg & 0xFF);
+        bsp_i2c_write_raw(bus, a, ptr, 2);
+        bsp_i2c_read_bytes(bus, a, &val, 1);
+    }
+    return (int)val;
+}
+static void bsp_t7_eeprom_write(const char *bus, int addr, const char *model, int reg, int value)
+{
+    int blocks = bsp_t7_eeprom_blocks(model);
+    int a;
+    unsigned char d = (unsigned char)(value & 0xFF);
+    int limit = bsp_t7_eeprom_limit(model);
+    if (reg < 0 || reg > limit) return;
+    a = bsp_t7_eeprom_dev(model, addr, reg);
+    if (blocks >= 0) {
+        /* one-byte word address family: [word address][data] */
+        bsp_i2c_write_bytes(bus, a, (int)(reg & 0xFF), &d, 1);
+    } else {
+        /* 24C32+ : [word address high][word address low][data] */
+        unsigned char data[3];
+        data[0] = (unsigned char)((reg >> 8) & 0xFF);
+        data[1] = (unsigned char)(reg & 0xFF);
+        data[2] = d;
+        bsp_i2c_write_raw(bus, a, data, 3);
+    }
+    bsp_delay_ms(10); /* self-timed write cycle max 5 ms for 24Cxx; 10 ms margin */
+}
+
+/* ---- Family 2: SPI NOR Flash (W25Q/GD25Q/MX25L/BY25Q/P25Q/IS25LP/FM25Q/ZD25) ----
+ * 0x9F JEDEC ID, 0x05 status, 0x06 WREN, 0x20 4KB sector erase, 0x02 page program.
+ */
+static int bsp_t7_nor_status(const char *bus)
+{
+    int v;
+    bsp_t7_spi_begin(bus);
+    bsp_spi_transfer(bus, 0x05);
+    v = bsp_spi_transfer(bus, 0x00);
+    bsp_t7_spi_end(bus);
+    return v;
+}
 static int bsp_t7_nor_read(const char *bus, const char *model, const char *ch)
 {
-    (void)model;
     unsigned char b0, b1, b2;
-    if (strstr(ch, "status")) {
-        bsp_spi_transfer(bus, 0x05);
-        return (int)bsp_spi_transfer(bus, 0x00);
-    }
+    (void)model;
+    if (strstr(ch, "status")) return bsp_t7_nor_status(bus);
+    bsp_t7_spi_begin(bus);
     bsp_spi_transfer(bus, 0x9F);
     b0 = bsp_spi_transfer(bus, 0x00);
     b1 = bsp_spi_transfer(bus, 0x00);
     b2 = bsp_spi_transfer(bus, 0x00);
+    bsp_t7_spi_end(bus);
     if (strstr(ch, "manufacturer")) return (int)b0;
     if (strstr(ch, "memory_type")) return (int)b1;
     return ((int)b0 << 16) | ((int)b1 << 8) | (int)b2;
 }
 static void bsp_t7_nor_write(const char *bus, const char *model, const char *ch, int value)
 {
+    int guard = 0;
+    int issued = 0;
     (void)model;
-    bsp_spi_transfer(bus, 0x06); /* WREN */
+    if (!strstr(ch, "erase") && !strstr(ch, "byte")) return;
+    bsp_t7_spi_begin(bus);
+    bsp_spi_transfer(bus, 0x06); /* WREN frame */
+    bsp_t7_spi_end(bus);
     if (strstr(ch, "erase")) {
+        bsp_t7_spi_begin(bus);
         bsp_spi_transfer(bus, 0x20); /* 4KB sector erase */
         bsp_spi_transfer(bus, (unsigned char)((value >> 16) & 0xFF));
         bsp_spi_transfer(bus, (unsigned char)((value >> 8) & 0xFF));
         bsp_spi_transfer(bus, (unsigned char)(value & 0xFF));
-    } else if (strstr(ch, "byte")) {
-        bsp_spi_transfer(bus, 0x02); /* page program */
-        bsp_spi_transfer(bus, 0x00); bsp_spi_transfer(bus, 0x00);
+        bsp_t7_spi_end(bus);
+        issued = 1;
+    } else {
+        bsp_t7_spi_begin(bus);
+        bsp_spi_transfer(bus, 0x02); /* page program at address 0x000000 */
+        bsp_spi_transfer(bus, 0x00);
+        bsp_spi_transfer(bus, 0x00);
         bsp_spi_transfer(bus, 0x00);
         bsp_spi_transfer(bus, (unsigned char)(value & 0xFF));
+        bsp_t7_spi_end(bus);
+        issued = 1;
+    }
+    if (!issued) return;
+    bsp_delay_ms(1);
+    while (guard++ < 4000) {
+        if ((bsp_t7_nor_status(bus) & 0x01) == 0) break;
+        bsp_delay_ms(1);
     }
 }
 
-/* ---- Family 3: I2C I/O expander (PCA9555/PCA9535/TCA9535/MCP23017) ----
- * PCA95xx: 0x00 input0, 0x01 input1, 0x02/0x03 output, 0x04/0x05 polarity,
- * 0x06/0x07 direction (1=input). MCP23017: 0x12/0x13 GPIO, 0x00/0x01 IODIR.
+/* ---- Family 3: I2C I/O expander (PCA9555/PCA9535/PCA9539/TCA9535/TCA9539/TCA9555/TCA6416/MCP23017) ----
+ * PCA95xx/TCA64xx: 0x00/0x01 input, 0x02/0x03 output, 0x04/0x05 polarity, 0x06/0x07 config (1=input).
+ * TCA6408: 0x00 input, 0x01 output, 0x02 polarity, 0x03 config.
+ * MCP23017 (IOCON.BANK=0): 0x00/0x01 IODIR, 0x02/0x03 IPOL, 0x12/0x13 GPIO.
  */
 static int bsp_t7_io_read(const char *bus, int addr, const char *model, const char *ch)
 {
     int a = addr ? addr : 0x20;
-    if (bsp_t7_has(model, "MCP23017") || bsp_t7_has(model, "MCP23S17")) {
+    if (bsp_t7_has(model, "TCA6408")) {
+        if (strstr(ch, "portb") || strstr(ch, "directionb")) return -1;
+        return bsp_i2c_read_reg(bus, a, 0x00);
+    }
+    if (bsp_t7_has(model, "MCP23017")) {
         return bsp_i2c_read_reg(bus, a, strstr(ch, "b") ? 0x13 : 0x12);
     }
     return bsp_i2c_read_reg(bus, a, strstr(ch, "b") ? 0x01 : 0x00);
@@ -8138,36 +10768,73 @@ static int bsp_t7_io_read(const char *bus, int addr, const char *model, const ch
 static void bsp_t7_io_write(const char *bus, int addr, const char *model, const char *ch, int value)
 {
     int a = addr ? addr : 0x20;
-    int mcp = bsp_t7_has(model, "MCP23017") || bsp_t7_has(model, "MCP23S17");
+    int mcp = bsp_t7_has(model, "MCP23017");
+    if (bsp_t7_has(model, "TCA6408")) {
+        int reg;
+        if (strstr(ch, "portb") || strstr(ch, "directionb")) return;
+        if (strstr(ch, "direction")) reg = 0x03;
+        else if (strstr(ch, "polarity")) reg = 0x02;
+        else reg = 0x01;
+        bsp_i2c_write_reg(bus, a, reg, value & 0xFF);
+        return;
+    }
     if (strstr(ch, "direction")) {
         int reg = mcp ? (strstr(ch, "b") ? 0x01 : 0x00) : (strstr(ch, "b") ? 0x07 : 0x06);
         bsp_i2c_write_reg(bus, a, reg, value & 0xFF);
-    } else if (strstr(ch, "polarity") && !mcp) {
-        bsp_i2c_write_reg(bus, a, strstr(ch, "b") ? 0x05 : 0x04, value & 0xFF);
+    } else if (strstr(ch, "polarity")) {
+        int reg = mcp ? (strstr(ch, "b") ? 0x03 : 0x02) : (strstr(ch, "b") ? 0x05 : 0x04);
+        bsp_i2c_write_reg(bus, a, reg, value & 0xFF);
     } else {
         int reg = mcp ? (strstr(ch, "b") ? 0x13 : 0x12) : (strstr(ch, "b") ? 0x03 : 0x02);
         bsp_i2c_write_reg(bus, a, reg, value & 0xFF);
     }
 }
 
-/* ---- Family 4: RTC (DS1302 3-wire, DS3231/PCF8563 I2C BCD) ----
- * DS1302 is a custom 3-wire protocol, NOT standard SPI: command 0x81 read sec,
- * 0x80 write sec; the HAL has no 3-wire primitive so init logs and read returns -1
- * (blocked from fake SPI), while DS3231/PCF8563 read real BCD registers.
+/* ---- Family 4: I2C RTC ----
+ * 8563/85163 family (PCF8563/BM8563/AIP8563/GC8563/GM8563/JSM8563/LK8563/TD8563/PCF85163/BM85163):
+ *   Control_1=0x00, sec=0x02, min=0x03, hour=0x04, day=0x05, month=0x07, year=0x08, addr=0x51.
+ * PCF8523: sec=0x03, min=0x04, hour=0x05, day=0x06, month=0x08, year=0x09, addr=0x51.
+ * DS1307/DS3231/DS1337/DS1339/MCP7940: sec=0x00..year=0x06, addr=0x68.
+ * ISL1208: sec=0x00, min=0x01, hour=0x02(MIL bit7), date=0x03, month=0x04, year=0x05, weekday=0x06,
+ *   SR=0x07 (WRTC bit4 must be set before time writes), addr=0x6F.
  */
+static int bsp_t7_rtc_is_8563(const char *model)
+{
+    return bsp_t7_has(model, "8563") || bsp_t7_has(model, "85163");
+}
 static int bsp_t7_rtc_read(const char *bus, int addr, const char *model, const char *ch)
 {
     int a = addr ? addr : 0x68;
-    if (bsp_t7_has(model, "DS1302")) return -1; /* 3-wire, no HAL primitive */
-    if (bsp_t7_has(model, "PCF8563") || bsp_t7_has(model, "BM8563") || bsp_t7_has(model, "PCF8523")) {
-        a = addr ? addr : 0x51;
-        if (strstr(ch, "year")) return bsp_i2c_read_reg(bus, a, 0x08) & 0xFF;
-        if (strstr(ch, "month")) return bsp_i2c_read_reg(bus, a, 0x07) & 0x1F;
-        if (strstr(ch, "day")) return bsp_i2c_read_reg(bus, a, 0x05) & 0x3F;
-        if (strstr(ch, "hour")) return bsp_i2c_read_reg(bus, a, 0x04) & 0x3F;
-        if (strstr(ch, "min")) return bsp_i2c_read_reg(bus, a, 0x03) & 0x7F;
-        return bsp_i2c_read_reg(bus, a, 0x02) & 0x7F;
+    if (bsp_t7_has(model, "DS1302")) return -1; /* 3-wire, not I2C */
+    if (bsp_t7_has(model, "PCF8523")) {
+        int r = addr ? addr : 0x51;
+        if (strstr(ch, "year")) return bsp_i2c_read_reg(bus, r, 0x09) & 0xFF;
+        if (strstr(ch, "month")) return bsp_i2c_read_reg(bus, r, 0x08) & 0x1F;
+        if (strstr(ch, "day")) return bsp_i2c_read_reg(bus, r, 0x06) & 0x3F;
+        if (strstr(ch, "hour")) return bsp_i2c_read_reg(bus, r, 0x05) & 0x3F;
+        if (strstr(ch, "min")) return bsp_i2c_read_reg(bus, r, 0x04) & 0x7F;
+        return bsp_i2c_read_reg(bus, r, 0x03) & 0x7F;
     }
+    if (bsp_t7_rtc_is_8563(model)) {
+        int r = addr ? addr : 0x51;
+        if (strstr(ch, "year")) return bsp_i2c_read_reg(bus, r, 0x08) & 0xFF;
+        if (strstr(ch, "month")) return bsp_i2c_read_reg(bus, r, 0x07) & 0x1F;
+        if (strstr(ch, "day")) return bsp_i2c_read_reg(bus, r, 0x05) & 0x3F;
+        if (strstr(ch, "hour")) return bsp_i2c_read_reg(bus, r, 0x04) & 0x3F;
+        if (strstr(ch, "min")) return bsp_i2c_read_reg(bus, r, 0x03) & 0x7F;
+        return bsp_i2c_read_reg(bus, r, 0x02) & 0x7F;
+    }
+    if (bsp_t7_has(model, "ISL1208")) {
+        int r = addr ? addr : 0x6F;
+        if (strstr(ch, "year")) return bsp_i2c_read_reg(bus, r, 0x05) & 0xFF;
+        if (strstr(ch, "month")) return bsp_i2c_read_reg(bus, r, 0x04) & 0x1F;
+        if (strstr(ch, "day")) return bsp_i2c_read_reg(bus, r, 0x03) & 0x3F;
+        if (strstr(ch, "hour")) return bsp_i2c_read_reg(bus, r, 0x02) & 0x3F;
+        if (strstr(ch, "min")) return bsp_i2c_read_reg(bus, r, 0x01) & 0x7F;
+        if (strstr(ch, "week") || strstr(ch, "dow")) return bsp_i2c_read_reg(bus, r, 0x06) & 0x07;
+        return bsp_i2c_read_reg(bus, r, 0x00) & 0x7F;
+    }
+    /* DS1307/DS3231/DS1337/DS1339/MCP7940 */
     if (strstr(ch, "year")) return bsp_i2c_read_reg(bus, a, 0x06) & 0xFF;
     if (strstr(ch, "month")) return bsp_i2c_read_reg(bus, a, 0x05) & 0x1F;
     if (strstr(ch, "day")) return bsp_i2c_read_reg(bus, a, 0x04) & 0x3F;
@@ -8177,106 +10844,152 @@ static int bsp_t7_rtc_read(const char *bus, int addr, const char *model, const c
 }
 static void bsp_t7_rtc_write(const char *bus, int addr, const char *model, const char *ch, int value)
 {
-    int a = addr ? addr : 0x68;
+    int v = value & 0xFF;
     int reg;
-    if (bsp_t7_has(model, "DS1302")) return; /* never fake with I2C */
-    if (bsp_t7_has(model, "PCF8563") || bsp_t7_has(model, "BM8563") || bsp_t7_has(model, "PCF8523")) {
-        a = addr ? addr : 0x51;
+    if (bsp_t7_has(model, "DS1302")) return;
+    if (bsp_t7_has(model, "PCF8523")) {
+        int a = addr ? addr : 0x51;
+        reg = strstr(ch, "year") ? 0x09 : strstr(ch, "month") ? 0x08 :
+              strstr(ch, "day") ? 0x06 : strstr(ch, "hour") ? 0x05 :
+              strstr(ch, "min") ? 0x04 : 0x03;
+        if (reg == 0x03 || reg == 0x04) v &= 0x7F;
+        else if (reg == 0x05) v &= 0x3F;
+        else if (reg == 0x06) v &= 0x3F;
+        else if (reg == 0x08) v &= 0x1F;
+        bsp_i2c_write_reg(bus, a, reg, v);
+        return;
+    }
+    if (bsp_t7_rtc_is_8563(model)) {
+        int a = addr ? addr : 0x51;
         reg = strstr(ch, "year") ? 0x08 : strstr(ch, "month") ? 0x07 :
               strstr(ch, "day") ? 0x05 : strstr(ch, "hour") ? 0x04 :
               strstr(ch, "min") ? 0x03 : 0x02;
-    } else {
-        reg = strstr(ch, "year") ? 0x06 : strstr(ch, "month") ? 0x05 :
-              strstr(ch, "day") ? 0x04 : strstr(ch, "hour") ? 0x02 :
-              strstr(ch, "min") ? 0x01 : 0x00;
+        if (reg == 0x02 || reg == 0x03) v &= 0x7F;
+        else if (reg == 0x04 || reg == 0x05) v &= 0x3F;
+        else if (reg == 0x07) v &= 0x1F;
+        bsp_i2c_write_reg(bus, a, reg, v);
+        return;
     }
-    bsp_i2c_write_reg(bus, a, reg, value & 0x7F);
+    if (bsp_t7_has(model, "ISL1208")) {
+        int a = addr ? addr : 0x6F;
+        int sr;
+        reg = strstr(ch, "year") ? 0x05 : strstr(ch, "month") ? 0x04 :
+              strstr(ch, "day") ? 0x03 : strstr(ch, "hour") ? 0x02 :
+              strstr(ch, "min") ? 0x01 : 0x00;
+        if (reg <= 0x02) {
+            /* ISL1208 requires SR.WRTC=1 before any time-register write; XTOSCB=0 enables crystal. */
+            sr = bsp_i2c_read_reg(bus, a, 0x07);
+            bsp_i2c_write_reg(bus, a, 0x07, (sr | 0x10) & ~0x40);
+        }
+        if (reg == 0x00 || reg == 0x01) v &= 0x7F;
+        else if (reg == 0x02) v = (v & 0x3F) | 0x80; /* MIL=1: 24-hour mode */
+        bsp_i2c_write_reg(bus, a, reg, v);
+        return;
+    }
+    /* DS1307/DS3231/DS1337/DS1339/MCP7940 */
+    reg = strstr(ch, "year") ? 0x06 : strstr(ch, "month") ? 0x05 :
+          strstr(ch, "day") ? 0x04 : strstr(ch, "hour") ? 0x02 :
+          strstr(ch, "min") ? 0x01 : 0x00;
+    if (reg == 0x00) {
+        if (bsp_t7_has(model, "MCP7940")) v = (v & 0x7F) | 0x80; /* ST=1 start oscillator */
+        else v &= 0x7F; /* DS1307 CH=0; DS3231/DS1337/DS1339 bit7 reserved 0 */
+    } else if (reg == 0x01) {
+        v &= 0x7F;
+    } else if (reg == 0x02 || reg == 0x04) {
+        v &= 0x3F;
+    } else if (reg == 0x05) {
+        v &= 0x1F;
+    }
+    bsp_i2c_write_reg(bus, addr ? addr : 0x68, reg, v);
 }
 
-/* ---- Family 5: 7-segment / LED matrix drivers ----
- * MAX7219 SPI: 0x09 decode, 0x0A intensity, 0x0C shutdown, 0x01..0x08 digits.
- * TM1637 two-wire (CLK/DIO) and HT16K33 I2C need dedicated timing; only
- * MAX7219-compatible SPI register writes are emitted here, others are blocked.
- */
+/* ---- Family 5: MAX7219/MAX7221 7-segment / LED matrix (SPI mode 0, CS per 16-bit frame) ---- */
+static void bsp_t7_max_write(const char *bus, unsigned char reg, unsigned char data)
+{
+    bsp_t7_spi_begin(bus);
+    bsp_spi_transfer(bus, reg);
+    bsp_spi_transfer(bus, data);
+    bsp_t7_spi_end(bus);
+}
 static void bsp_t7_sevenseg_write(const char *bus, const char *model, const char *ch, int value)
 {
+    int d;
     if (!bsp_t7_has(model, "MAX7219") && !bsp_t7_has(model, "MAX7221")) return;
     if (strstr(ch, "brightness")) {
-        bsp_spi_transfer(bus, 0x0A);
-        bsp_spi_transfer(bus, (unsigned char)(value & 0x0F));
+        bsp_t7_max_write(bus, 0x0A, (unsigned char)(value & 0x0F));
     } else if (strstr(ch, "clear")) {
-        int d;
-        for (d = 1; d <= 8; ++d) {
-            bsp_spi_transfer(bus, (unsigned char)d);
-            bsp_spi_transfer(bus, 0x00);
-        }
+        for (d = 1; d <= 8; ++d) bsp_t7_max_write(bus, (unsigned char)d, 0x00);
     } else {
-        int d;
-        bsp_spi_transfer(bus, 0x09); bsp_spi_transfer(bus, 0xFF);
-        bsp_spi_transfer(bus, 0x0C); bsp_spi_transfer(bus, 0x01);
+        if (value < 0) value = -value;
+        value %= 100000000;
+        bsp_t7_max_write(bus, 0x09, 0xFF); /* BCD decode all digits */
+        bsp_t7_max_write(bus, 0x0C, 0x01); /* normal operation */
         for (d = 1; d <= 8; ++d) {
             unsigned int div = 1u;
             int k;
             for (k = 1; k < d; ++k) div *= 10u;
-            bsp_spi_transfer(bus, (unsigned char)d);
-            bsp_spi_transfer(bus, (unsigned char)((value / (int)div) % 10));
+            bsp_t7_max_write(bus, (unsigned char)d, (unsigned char)((value / (int)div) % 10));
         }
     }
 }
 
-/* ---- Family 6: I2C/SPI ADC ----
- * ADS1115 (I2C 0x48): 0x01 config (0xC383 single-shot MUX0 ±4.096V 128SPS),
- *   0x00 conversion result (16-bit BE), channel 0..3 via MUX bits 14:12.
- * MCP3421 (I2C 0x68): 0x08/0x18/0x38 conversion config + 3-byte EB data.
- * CS1237 / ADS1231 / HX711: 2/3-wire custom timing, handled by existing
- *   bsp_force_* helpers in bsp_platform.c, not by generic I2C/SPI here.
+/* ---- Family 6: I2C ADC ----
+ * ADS1115: 0x01 config, 0x00 conversion (16-bit BE). Single-shot, PGA=+-4.096V, 128SPS, comparator off.
+ *   ch0..ch3 = AIN0..AIN3 single-ended (MUX 4..7); value = AIN0 single-ended; diff = AIN0-AIN1.
+ * ADS1110: 3-byte read with no register pointer (MSB/LSB/config); config write raw 1 byte.
  */
+static int bsp_t7_ads1115_mux(const char *ch)
+{
+    if (!ch) return 4;
+    if (strstr(ch, "ch1")) return 5;
+    if (strstr(ch, "ch2")) return 6;
+    if (strstr(ch, "ch3")) return 7;
+    if (strstr(ch, "diff")) return 0;
+    return 4;
+}
 static int bsp_t7_adc_read(const char *bus, int addr, const char *model, const char *ch)
 {
     int a = addr ? addr : 0x48;
     if (bsp_t7_has(model, "ADS1115")) {
-        int mux = strstr(ch, "ch1") ? 1 : strstr(ch, "ch2") ? 2 : strstr(ch, "ch3") ? 3 : 0;
-        unsigned char cfg[2];
-        unsigned char hi, lo;
-        cfg[0] = (unsigned char)(0xC0 | (mux << 4));
+        int mux = bsp_t7_ads1115_mux(ch);
+        unsigned char cfg[2], buf[2];
+        cfg[0] = (unsigned char)(0x80 | ((mux & 7) << 4) | 0x03);
         cfg[1] = 0x83;
         bsp_i2c_write_bytes(bus, a, 0x01, cfg, 2);
-        hi = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x00) & 0xFF);
-        lo = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x01) & 0xFF);
-        return (int)((short)(((unsigned int)hi << 8) | lo));
+        bsp_delay_ms(10);
+        bsp_i2c_read_reg_bytes(bus, a, 0x00, buf, 2);
+        return (int)((short)(((unsigned int)buf[0] << 8) | buf[1]));
     }
-    if (bsp_t7_has(model, "MCP3421")) {
-        unsigned char b0, b1, b2;
-        bsp_i2c_write_reg(bus, a, 0x00, 0x18); /* 12-bit one-shot */
-        b0 = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x00) & 0xFF);
-        b1 = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x01) & 0xFF);
-        b2 = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x02) & 0xFF);
-        return (int)((short)(((unsigned int)b0 << 8) | b1)) | ((b2 & 0x03) << 16);
-    }
-    /* ADS1110 16-bit I2C conversion register at 0x00/0x01 */
     if (bsp_t7_has(model, "ADS1110")) {
-        unsigned char hi = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x00) & 0xFF);
-        unsigned char lo = (unsigned char)(bsp_i2c_read_reg(bus, a, 0x01) & 0xFF);
-        return (int)((short)(((unsigned int)hi << 8) | lo));
+        unsigned char buf[3] = {0, 0, 0};
+        bsp_i2c_read_bytes(bus, a, buf, 3);
+        return (int)((short)(((unsigned int)buf[0] << 8) | buf[1]));
     }
-    return -1; /* CS1237/ADS1231/HX711 require dedicated 2/3-wire timing */
+    return -1;
 }
 static void bsp_t7_adc_write(const char *bus, int addr, const char *model, const char *ch, int value)
 {
     int a = addr ? addr : 0x48;
     if (bsp_t7_has(model, "ADS1115")) {
         unsigned char cfg[2];
-        cfg[0] = (unsigned char)(0xC0 | ((value & 0x07) << 4));
-        cfg[1] = 0x83;
+        if (strstr(ch, "config")) {
+            cfg[0] = (unsigned char)((value >> 8) & 0xFF);
+            cfg[1] = (unsigned char)(value & 0xFF);
+        } else {
+            /* value[2:0] = MUX code 0..7 */
+            cfg[0] = (unsigned char)(0x80 | ((value & 7) << 4) | 0x03);
+            cfg[1] = 0x83;
+        }
         bsp_i2c_write_bytes(bus, a, 0x01, cfg, 2);
-    } else {
-        bsp_i2c_write_reg(bus, a, strstr(ch, "config") ? 0x01 : 0x00, value & 0xFF);
+    } else if (bsp_t7_has(model, "ADS1110")) {
+        unsigned char cfg = (unsigned char)(value & 0xFF);
+        bsp_i2c_write_raw(bus, a, &cfg, 1);
     }
 }
 
 /* ---- Family 7: I2C/SPI DAC ----
- * MCP4725 (I2C 0x60): 0x40 write DAC (12-bit in 0x0FFF), 0x60 write DAC+EEPROM.
- * DAC7311 (SPI): 16-bit frame [0001 | DB11..DB0 | 00] (write DAC register).
+ * MCP4725: 3-byte Write DAC Register command 0x40 + D11..D4 + D3..D0<<4
+ *          (0x60 = same plus EEPROM); 12-bit code 0..4095.
  */
 static void bsp_t7_dac_write(const char *bus, int addr, const char *model, const char *ch, int value)
 {
@@ -8289,60 +11002,98 @@ static void bsp_t7_dac_write(const char *bus, int addr, const char *model, const
         bsp_i2c_write_bytes(bus, a, strstr(ch, "eeprom") ? 0x60 : 0x40, d, 2);
     } else if (bsp_t7_has(model, "DAC7311") || bsp_t7_has(model, "DAC7512")) {
         unsigned int frame = (0x1u << 12) | ((unsigned int)value & 0x0FFFu);
+        bsp_t7_spi_begin(bus);
         bsp_spi_transfer(bus, (unsigned char)((frame >> 8) & 0xFF));
         bsp_spi_transfer(bus, (unsigned char)(frame & 0xFF));
+        bsp_t7_spi_end(bus);
     }
 }
 
-/* ---- Family 8: SPI CAN controller (MCP2515 / MCP2518FD) ----
- * MCP2515 SPI commands: 0x03 read, 0x02 write, 0x05 bit modify, 0x0A reset.
- * 0x0F CANSTAT (0x80..0xE0), 0x0E CANCTRL, 0x2A..0x2D CNF1/2/3/CTRL.
+/* ---- Family 8: MCP2515 SPI CAN controller ----
+ * READ 0x03 + addr (+ sequential data), WRITE 0x02 + addr + data, RESET 0xC0.
+ * CANSTAT=0x0E, CANCTRL=0x0F, CNF1=0x2A, RXB0SIDH=0x61, RXB0SIDL=0x62.
  */
+static int bsp_t7_can_read_reg(const char *bus, unsigned char reg)
+{
+    int v;
+    bsp_t7_spi_begin(bus);
+    bsp_spi_transfer(bus, 0x03);
+    bsp_spi_transfer(bus, reg);
+    v = bsp_spi_transfer(bus, 0x00);
+    bsp_t7_spi_end(bus);
+    return v;
+}
+static void bsp_t7_can_write_reg(const char *bus, unsigned char reg, unsigned char val)
+{
+    bsp_t7_spi_begin(bus);
+    bsp_spi_transfer(bus, 0x02);
+    bsp_spi_transfer(bus, reg);
+    bsp_spi_transfer(bus, val);
+    bsp_t7_spi_end(bus);
+}
 static int bsp_t7_can_read(const char *bus, const char *model, const char *ch)
 {
     if (!bsp_t7_has(model, "MCP2515")) return -1;
-    if (strstr(ch, "id")) return bsp_spi_transfer(bus, 0x03), bsp_spi_transfer(bus, 0x00);
-    bsp_spi_transfer(bus, 0x03);
-    bsp_spi_transfer(bus, strstr(ch, "ctrl") ? 0x0E : 0x0F);
-    return (int)bsp_spi_transfer(bus, 0x00);
+    if (strstr(ch, "id")) {
+        int sidh, sidl;
+        bsp_t7_spi_begin(bus);
+        bsp_spi_transfer(bus, 0x03);
+        bsp_spi_transfer(bus, 0x61); /* RXB0SIDH, then sequential RXB0SIDL */
+        sidh = bsp_spi_transfer(bus, 0x00);
+        sidl = bsp_spi_transfer(bus, 0x00);
+        bsp_t7_spi_end(bus);
+        return ((sidh << 3) | ((sidl >> 5) & 0x07)) & 0x7FF;
+    }
+    if (strstr(ch, "ctrl")) return bsp_t7_can_read_reg(bus, 0x0F);
+    return bsp_t7_can_read_reg(bus, 0x0E); /* CANSTAT */
 }
 static void bsp_t7_can_write(const char *bus, const char *model, const char *ch, int value)
 {
     if (!bsp_t7_has(model, "MCP2515")) return;
-    if (strstr(ch, "reset")) { bsp_spi_transfer(bus, 0x0A); return; }
-    bsp_spi_transfer(bus, 0x02);
-    bsp_spi_transfer(bus, strstr(ch, "ctrl") ? 0x0E : 0x2A);
-    bsp_spi_transfer(bus, (unsigned char)(value & 0xFF));
+    if (strstr(ch, "reset")) {
+        bsp_t7_spi_begin(bus);
+        bsp_spi_transfer(bus, 0xC0);
+        bsp_t7_spi_end(bus);
+        bsp_delay_ms(2);
+        return;
+    }
+    if (strstr(ch, "ctrl")) bsp_t7_can_write_reg(bus, 0x0F, (unsigned char)(value & 0xFF));
+    else bsp_t7_can_write_reg(bus, 0x2A, (unsigned char)(value & 0xFF)); /* CNF1 */
 }
 
-/* ---- Family 9: SPI/I2C UART bridge (SC16IS750/752) ----
- * I2C 0x4D (SC16IS750 A0=0): 0x00 RHR/THR, 0x02 IIR/FCR, 0x03 LCR,
- * 0x00/0x01 DLL/DLM when LCR bit7=1.
+/* ---- Family 9: SC16IS7xx I2C UART bridge ----
+ * I2C subaddress byte (datasheet Table 33): bit7=0, bits6:3=A[3:0], bits2:1=CH[1:0], bit0=0.
+ * LCR(0x03) -> subaddress 0x18 for UART A; FCR(0x02) -> 0x10; RHR/THR(0x00) -> 0x00.
  */
+static int bsp_t7_sc_reg(unsigned char reg, int channel)
+{
+    return ((int)(reg & 0x0F) << 3) | ((channel & 0x03) << 1);
+}
 static int bsp_t7_uart_bridge_read(const char *bus, int addr, const char *model, const char *ch)
 {
     int a = addr ? addr : 0x4D;
     if (!bsp_t7_has(model, "SC16IS7")) return -1;
-    return bsp_i2c_read_reg(bus, a, strstr(ch, "lcr") ? 0x03 : 0x00);
+    if (strstr(ch, "lcr")) return bsp_i2c_read_reg(bus, a, bsp_t7_sc_reg(0x03, 0));
+    if (strstr(ch, "lsr")) return bsp_i2c_read_reg(bus, a, bsp_t7_sc_reg(0x05, 0));
+    if (strstr(ch, "rx") || strstr(ch, "value")) return bsp_i2c_read_reg(bus, a, bsp_t7_sc_reg(0x00, 0));
+    return bsp_i2c_read_reg(bus, a, bsp_t7_sc_reg(0x00, 0));
 }
 static void bsp_t7_uart_bridge_write(const char *bus, int addr, const char *model, const char *ch, int value)
 {
     int a = addr ? addr : 0x4D;
     if (!bsp_t7_has(model, "SC16IS7")) return;
-    if (strstr(ch, "lcr")) bsp_i2c_write_reg(bus, a, 0x03, value & 0xFF);
-    else bsp_i2c_write_reg(bus, a, 0x00, value & 0xFF);
+    if (strstr(ch, "lcr")) bsp_i2c_write_reg(bus, a, bsp_t7_sc_reg(0x03, 0), value & 0xFF);
+    else bsp_i2c_write_reg(bus, a, bsp_t7_sc_reg(0x00, 0), value & 0xFF);
 }
 
-/* ---- Family 10: Energy metering (existing bsp_gap_energy dispatcher) ---- */
+/* ---- Family 10: Energy metering (existing verified energy dispatcher) ---- */
 static int bsp_t7_energy_read(const char *bus, const char *model, const char *ch)
 {
-    /* Delegate to the already-verified bsp_gap_energy register dispatcher;
-     * returns 0 for unknown models so unsupported parts stay blocked. */
     (void)bus;
     return bsp_gap_energy(model, ch);
 }
 
-/* ---- Families 11/12: STEP/DIR & DC motor (existing PWM/GPIO boundary) ---- */
+/* ---- Families 11/12: STEP/DIR & DC motor ---- */
 static void bsp_t7_motor_write(const char *pin, const char *ch, int value)
 {
     if (strstr(ch, "step")) {
@@ -8354,15 +11105,15 @@ static void bsp_t7_motor_write(const char *pin, const char *ch, int value)
     }
 }
 
-/* ---- Family 13: 74HC595 / 74HC165 shift register (bit-banged timing) ---- */
+/* ---- Family 13: 74HC595 / 74HC165 shift register ---- */
 static int bsp_t7_shift_read(const char *pin, int value)
 {
     int i, out = 0;
-    bsp_gpio_write(pin, 1); /* SH/LD high = parallel load */
+    bsp_gpio_write(pin, 1);
     for (i = 0; i < 8; ++i) {
         out = (out << 1) | (bsp_gpio_read(pin) ? 1 : 0);
-        bsp_gpio_write(pin, 0); /* CP low */
-        bsp_gpio_write(pin, 1); /* CP high */
+        bsp_gpio_write(pin, 0);
+        bsp_gpio_write(pin, 1);
     }
     (void)value;
     return out;
@@ -8371,50 +11122,788 @@ static void bsp_t7_shift_write(const char *pin, int value)
 {
     int i;
     for (i = 7; i >= 0; --i) {
-        bsp_gpio_write(pin, (value >> i) & 1); /* DS */
-        bsp_gpio_write(pin, 1);                /* SHCP rising */
+        bsp_gpio_write(pin, (value >> i) & 1);
+        bsp_gpio_write(pin, 1);
         bsp_gpio_write(pin, 0);
     }
-    bsp_gpio_write(pin, 1);                    /* STCP latch */
+    bsp_gpio_write(pin, 1);
     bsp_gpio_write(pin, 0);
+}
+
+/* ---- T7 RF transceiver runtime (families 14..20) macros ---- */
+#define T7RF_SPI_SETUP(bus, cs) bsp_t7_spi_setup((bus), (cs))
+#define T7RF_CS(bus, high) do { if (high) bsp_t7_spi_end(bus); else bsp_t7_spi_begin(bus); } while (0)
+#define T7RF_XFER(bus, v) bsp_spi_transfer((bus), (v))
+#define tile_delay_ms bsp_delay_ms
+/* ---- T7 RF transceiver runtime (families 14..20) ----
+ * Register/command sequences are ported from the audited module drivers in
+ * module_drivers_sub1g_wired.go and assets/lazy/drivers.json templates:
+ *   Semtech SX126x/LLCC68, SX127x, SX128x datasheets;
+ *   TI CC1101 SWRS061I, CC2500 SWRS040C;
+ *   Nordic nRF24L01+ PS v1.0;
+ *   Silicon Labs Si446x API (AN633).
+ */
+static void t7rf_cs(const char *bus, int high) { T7RF_CS(bus, high); }
+static uint8_t t7rf_xfer(const char *bus, uint8_t v) { return T7RF_XFER(bus, v); }
+static uint32_t t7rf_hz_from_val(int val)
+{
+    if (val <= 0) return 0;
+    if (val < 100000) return (uint32_t)val * 1000000UL;
+    return (uint32_t)val;
+}
+
+/* ---- 14: Semtech SX126x / LLCC68 ---- */
+static void t7rf_sx126_cmd(const char *bus, uint8_t op, const uint8_t *p, int n)
+{
+    int i;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, op);
+    for (i = 0; i < n; ++i) (void)t7rf_xfer(bus, p ? p[i] : 0);
+    t7rf_cs(bus, 1);
+}
+static void t7rf_sx126_readc(const char *bus, uint8_t op, uint8_t *out, int n)
+{
+    int i;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, op);
+    (void)t7rf_xfer(bus, 0x00); /* status byte */
+    for (i = 0; i < n; ++i) out[i] = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+}
+static uint8_t t7rf_sx126_readreg(const char *bus, uint16_t addr)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, 0x1D); /* ReadRegister */
+    (void)t7rf_xfer(bus, (uint8_t)(addr >> 8));
+    (void)t7rf_xfer(bus, (uint8_t)(addr & 0xFF));
+    (void)t7rf_xfer(bus, 0x00); /* status/dummy */
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static void t7rf_sx126_writereg(const char *bus, uint16_t addr, uint8_t v)
+{
+    uint8_t p[3] = {(uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF), v};
+    t7rf_sx126_cmd(bus, 0x0D, p, 3); /* WriteRegister */
+}
+static void t7rf_sx126_freq(const char *bus, int val)
+{
+    uint32_t hz = t7rf_hz_from_val(val);
+    uint32_t frf;
+    uint8_t p[4];
+    if (!hz) return;
+    frf = (uint32_t)(((uint64_t)hz << 25) / 32000000ULL);
+    p[0] = (uint8_t)(frf >> 24); p[1] = (uint8_t)(frf >> 16);
+    p[2] = (uint8_t)(frf >> 8);  p[3] = (uint8_t)frf;
+    t7rf_sx126_cmd(bus, 0x86, p, 4); /* SetRfFrequency */
+}
+static void t7rf_sx126_power(const char *bus, int dbm)
+{
+    uint8_t pa[4] = {0x04, 0x07, 0x00, 0x01};
+    uint8_t tx[2];
+    uint8_t clamp;
+    if (dbm > 22) dbm = 22;
+    if (dbm < -9) dbm = -9;
+    /* Official llcc68.c: RegTxClampConfig 0x08D8 |= (0x0F << 1) antenna mismatch protection */
+    clamp = t7rf_sx126_readreg(bus, 0x08D8);
+    t7rf_sx126_writereg(bus, 0x08D8, (uint8_t)(clamp | 0x1E));
+    t7rf_sx126_cmd(bus, 0x95, pa, 4); /* SetPaConfig */
+    tx[0] = (uint8_t)(dbm < 0 ? (256 + dbm) : dbm);
+    tx[1] = 0x04; /* 200us ramp */
+    t7rf_sx126_cmd(bus, 0x8E, tx, 2); /* SetTxParams */
+}
+static void t7rf_sx126_init(const char *bus, const char *md, const char *pin)
+{
+    uint8_t b[1];
+    uint8_t m[4] = {7, 0x04, 0x01, 0x00}; /* SF7, BW125, CR4/5, LDRO off */
+    uint8_t k[6] = {0x00, 0x08, 0x00, 0xFF, 0x01, 0x00};
+    uint8_t irq[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
+    uint8_t clr[2] = {0xFF, 0xFF};
+    int is_llcc68 = (md && (strstr(md, "LLCC68") || strstr(md, "Ra-01SC") || strstr(md, "Ra-03SC"))) ? 1 : 0;
+    (void)is_llcc68; /* LLCC68 SF upper limit 11 is enforced by the module driver; T7 writes fixed SF7 */
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    b[0] = 0x00; t7rf_sx126_cmd(bus, 0x80, b, 1); /* SetStandby STDBY_RC */
+    b[0] = 0x01; t7rf_sx126_cmd(bus, 0x96, b, 1); /* SetRegMode USE_DCDC */
+    b[0] = 0x01; t7rf_sx126_cmd(bus, 0x8A, b, 1); /* SetPacketType LoRa */
+    b[0] = 0x01; t7rf_sx126_cmd(bus, 0x9D, b, 1); /* SetRxTxFallbackMode per audited template */
+    t7rf_sx126_cmd(bus, 0x08, irq, 8);             /* SetDioIrqParams */
+    t7rf_sx126_cmd(bus, 0x02, clr, 2);             /* ClearIrqStatus */
+    t7rf_sx126_freq(bus, is_llcc68 ? 470 : 868);
+    t7rf_sx126_cmd(bus, 0x8B, m, 4);               /* SetModulationParams */
+    t7rf_sx126_cmd(bus, 0x8C, k, 6);               /* SetPacketParams */
+    t7rf_sx126_power(bus, 14);
+    t7rf_sx126_writereg(bus, 0x0740, 0x14);        /* LoRa sync word 0x1424 (private 0x12) */
+    t7rf_sx126_writereg(bus, 0x0741, 0x24);
+}
+static int t7rf_sx126_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "irq")) {
+        uint8_t b[2] = {0, 0};
+        t7rf_sx126_readc(bus, 0x12, b, 2); /* GetIrqStatus */
+        return ((int)b[0] << 8) | b[1];
+    }
+    if (strstr(ch, "rssi")) {
+        uint8_t b[3] = {0, 0, 0};
+        t7rf_sx126_readc(bus, 0x14, b, 3); /* GetPacketStatus: RSSI byte */
+        return -((int)b[0]) / 2;
+    }
+    if (strstr(ch, "status")) {
+        uint8_t v;
+        t7rf_cs(bus, 0);
+        (void)t7rf_xfer(bus, 0xC0); /* GetStatus */
+        v = t7rf_xfer(bus, 0x00);
+        t7rf_cs(bus, 1);
+        return v;
+    }
+    return 0;
+}
+static int t7rf_sx126_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "freq")) { t7rf_sx126_freq(bus, val); return 1; }
+    if (strstr(ch, "power")) { t7rf_sx126_power(bus, val); return 1; }
+    if (strstr(ch, "sync")) {
+        uint16_t sw = (val == 0x34) ? 0x3444 : ((val == 0x12) ? 0x1424 : (uint16_t)val);
+        t7rf_sx126_writereg(bus, 0x0740, (uint8_t)(sw >> 8));
+        t7rf_sx126_writereg(bus, 0x0741, (uint8_t)(sw & 0xFF));
+        return 1;
+    }
+    if (strstr(ch, "mode")) {
+        uint8_t b[3];
+        if (val == 0) {
+            b[0] = 0x00; t7rf_sx126_cmd(bus, 0x80, b, 1);
+            return 1;
+        }
+        if (val == 1) {
+            b[0] = 0xFF; b[1] = 0xFF; b[2] = 0xFF;
+            t7rf_sx126_cmd(bus, 0x82, b, 3); /* SetRx continuous */
+            return 1;
+        }
+        return 0; /* TX requires FIFO payload; do not fake TX */
+    }
+    return 0;
+}
+
+/* ---- 15: Semtech SX127x ---- */
+static uint8_t t7rf_sx127_readreg(const char *bus, uint8_t reg)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(reg & 0x7F));
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static void t7rf_sx127_writereg(const char *bus, uint8_t reg, uint8_t val)
+{
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(reg | 0x80));
+    (void)t7rf_xfer(bus, val);
+    t7rf_cs(bus, 1);
+}
+static void t7rf_sx127_freq(const char *bus, int val)
+{
+    uint32_t hz = t7rf_hz_from_val(val);
+    uint32_t frf;
+    if (!hz) return;
+    frf = (uint32_t)(((uint64_t)hz << 19) / 32000000ULL);
+    t7rf_sx127_writereg(bus, 0x06, (uint8_t)(frf >> 16));
+    t7rf_sx127_writereg(bus, 0x07, (uint8_t)(frf >> 8));
+    t7rf_sx127_writereg(bus, 0x08, (uint8_t)frf);
+}
+static void t7rf_sx127_power(const char *bus, int dbm)
+{
+    if (dbm > 20) dbm = 20;
+    if (dbm < 2) dbm = 2;
+    t7rf_sx127_writereg(bus, 0x09, (uint8_t)(0x80 | (dbm - 2))); /* PA_BOOST */
+    t7rf_sx127_writereg(bus, 0x4D, (dbm >= 20) ? 0x87 : 0x84);   /* PaDac */
+}
+static void t7rf_sx127_init(const char *bus, const char *pin)
+{
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    t7rf_sx127_writereg(bus, 0x01, 0x80); /* SLEEP + LoRa */
+    tile_delay_ms(5);
+    t7rf_sx127_freq(bus, 433);
+    t7rf_sx127_writereg(bus, 0x1D, 0x72); /* BW125 + CR4/5 + explicit header */
+    t7rf_sx127_writereg(bus, 0x1E, 0x74); /* SF7 + CRC on */
+    t7rf_sx127_writereg(bus, 0x1F, 0xFF);
+    t7rf_sx127_writereg(bus, 0x26, 0x04); /* AGC, LDRO off for SF7/BW125 */
+    t7rf_sx127_writereg(bus, 0x31, 0x43); /* RegDetectOptimize */
+    t7rf_sx127_writereg(bus, 0x33, 0x27); /* RegInvertIQ normal */
+    t7rf_sx127_writereg(bus, 0x37, 0x0A); /* RegDetectionThreshold */
+    t7rf_sx127_writereg(bus, 0x39, 0x12); /* RegSyncWord private */
+    t7rf_sx127_writereg(bus, 0x20, 0x00); /* PreambleMsb */
+    t7rf_sx127_writereg(bus, 0x21, 0x08); /* PreambleLsb */
+    t7rf_sx127_power(bus, 14);
+    t7rf_sx127_writereg(bus, 0x0C, 0x23); /* LNA max gain */
+    t7rf_sx127_writereg(bus, 0x12, 0xFF); /* clear IRQ */
+    t7rf_sx127_writereg(bus, 0x01, 0x81); /* STANDBY + LoRa */
+}
+static int t7rf_sx127_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "version")) return t7rf_sx127_readreg(bus, 0x42);
+    if (strstr(ch, "irq")) return t7rf_sx127_readreg(bus, 0x12);
+    if (strstr(ch, "status")) return t7rf_sx127_readreg(bus, 0x12);
+    if (strstr(ch, "freq")) {
+        uint32_t frf = ((uint32_t)t7rf_sx127_readreg(bus, 0x06) << 16) |
+                       ((uint32_t)t7rf_sx127_readreg(bus, 0x07) << 8) |
+                       (uint32_t)t7rf_sx127_readreg(bus, 0x08);
+        return (int)(((uint64_t)frf * 32000000ULL) / 524288ULL / 1000ULL); /* kHz */
+    }
+    return 0;
+}
+static int t7rf_sx127_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "freq")) { t7rf_sx127_freq(bus, val); return 1; }
+    if (strstr(ch, "power")) { t7rf_sx127_power(bus, val); return 1; }
+    if (strstr(ch, "sync")) { t7rf_sx127_writereg(bus, 0x39, (uint8_t)(val & 0xFF)); return 1; }
+    if (strstr(ch, "mode")) {
+        if (val == 0) { t7rf_sx127_writereg(bus, 0x01, 0x80); return 1; }
+        if (val == 1) { t7rf_sx127_writereg(bus, 0x01, 0x81); return 1; }
+        if (val == 2) { t7rf_sx127_writereg(bus, 0x01, 0x85); return 1; }
+        return 0;
+    }
+    return 0;
+}
+
+/* ---- 16: Semtech SX128x ---- */
+static void t7rf_sx128_cmd(const char *bus, uint8_t op, const uint8_t *p, int n)
+{
+    int i;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, op);
+    for (i = 0; i < n; ++i) (void)t7rf_xfer(bus, p ? p[i] : 0);
+    t7rf_cs(bus, 1);
+}
+static void t7rf_sx128_readc(const char *bus, uint8_t op, uint8_t *out, int n)
+{
+    int i;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, op);
+    (void)t7rf_xfer(bus, 0x00); /* status byte */
+    for (i = 0; i < n; ++i) out[i] = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+}
+static uint8_t t7rf_sx128_readreg16(const char *bus, uint16_t addr)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, 0x19); /* ReadRegister */
+    (void)t7rf_xfer(bus, (uint8_t)(addr >> 8));
+    (void)t7rf_xfer(bus, (uint8_t)(addr & 0xFF));
+    (void)t7rf_xfer(bus, 0x00); /* status/dummy */
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static void t7rf_sx128_writereg16(const char *bus, uint16_t addr, uint8_t v)
+{
+    uint8_t p[3] = {(uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF), v};
+    t7rf_sx128_cmd(bus, 0x18, p, 3); /* WriteRegister */
+}
+static void t7rf_sx128_freq(const char *bus, int val)
+{
+    uint32_t hz = t7rf_hz_from_val(val);
+    uint32_t frf;
+    uint8_t p[3];
+    if (!hz) return;
+    frf = (uint32_t)(((uint64_t)hz << 18) / 52000000ULL);
+    p[0] = (uint8_t)(frf >> 16); p[1] = (uint8_t)(frf >> 8); p[2] = (uint8_t)frf;
+    t7rf_sx128_cmd(bus, 0x86, p, 3); /* SetRfFrequency */
+}
+static void t7rf_sx128_power(const char *bus, int dbm)
+{
+    uint8_t tx[2];
+    if (dbm > 13) dbm = 13;
+    if (dbm < -18) dbm = -18;
+    tx[0] = (uint8_t)(dbm + 18);
+    tx[1] = 0xE0;
+    t7rf_sx128_cmd(bus, 0x8E, tx, 2); /* SetTxParams */
+}
+static void t7rf_sx128_init(const char *bus, const char *pin)
+{
+    uint8_t b;
+    uint8_t base[2] = {0x00, 0x00};
+    uint8_t irq[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
+    uint8_t clr[2] = {0xFF, 0xFF};
+    uint8_t mod[3] = {0x70, 0x0A, 0x03}; /* SF7<<4, BW1600k(0x0A), CR4/8(3) */
+    uint8_t pkt[7] = {20, 0x00, 0xFF, 0x20, 0x40, 0x00, 0x00}; /* preamble, explicit, maxlen, CRC on, IQ normal */
+    uint8_t sfc = 0x37; /* SF7 -> 0x37 per SX1280 DS/RadioLib */
+    uint8_t fe;
+    uint8_t pa[2];
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    b = 0x00; t7rf_sx128_cmd(bus, 0x80, &b, 1); /* SetStandby */
+    b = 0x01; t7rf_sx128_cmd(bus, 0x8A, &b, 1); /* SetPacketType LoRa */
+    t7rf_sx128_cmd(bus, 0x8F, base, 2);         /* SetBufferBaseAddress */
+    t7rf_sx128_cmd(bus, 0x8D, irq, 8);          /* SetDioIrqParams */
+    t7rf_sx128_cmd(bus, 0x97, clr, 2);          /* ClearIrqStatus */
+    t7rf_sx128_freq(bus, 2426);
+    t7rf_sx128_cmd(bus, 0x8B, mod, 3);          /* SetModulationParams */
+    t7rf_sx128_writereg16(bus, 0x0925, sfc);
+    fe = t7rf_sx128_readreg16(bus, 0x093C);
+    t7rf_sx128_writereg16(bus, 0x093C, (uint8_t)(fe | 0x01));
+    t7rf_sx128_cmd(bus, 0x8C, pkt, 7);          /* SetPacketParams */
+    pa[0] = (uint8_t)(13 + 18); pa[1] = 0xE0;
+    t7rf_sx128_cmd(bus, 0x8E, pa, 2);           /* SetTxParams 13dBm */
+    t7rf_sx128_cmd(bus, 0x97, clr, 2);
+}
+static int t7rf_sx128_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "irq")) {
+        uint8_t b[2] = {0, 0};
+        t7rf_sx128_readc(bus, 0x15, b, 2); /* GetIrqStatus */
+        return ((int)b[0] << 8) | b[1];
+    }
+    if (strstr(ch, "status")) {
+        uint8_t v;
+        t7rf_cs(bus, 0);
+        (void)t7rf_xfer(bus, 0xC0); /* GetStatus */
+        v = t7rf_xfer(bus, 0x00);
+        t7rf_cs(bus, 1);
+        return v;
+    }
+    return 0;
+}
+static int t7rf_sx128_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "freq")) { t7rf_sx128_freq(bus, val); return 1; }
+    if (strstr(ch, "power")) { t7rf_sx128_power(bus, val); return 1; }
+    if (strstr(ch, "mode")) {
+        uint8_t b[3];
+        if (val == 0) { b[0] = 0x00; t7rf_sx128_cmd(bus, 0x80, b, 1); return 1; }
+        if (val == 1) {
+            b[0] = 0xFF; b[1] = 0xFF; b[2] = 0xFF;
+            t7rf_sx128_cmd(bus, 0x82, b, 3); /* SetRx continuous */
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* ---- 17: Silicon Labs Si446x ---- */
+static int t7rf_si446_waitcts(const char *bus)
+{
+    unsigned guard = 0;
+    uint8_t cts;
+    do {
+        t7rf_cs(bus, 0);
+        (void)t7rf_xfer(bus, 0x44); /* READ_CMD_BUFFER */
+        cts = t7rf_xfer(bus, 0xFF);
+        t7rf_cs(bus, 1);
+        if (cts == 0xFF) return 1;
+        tile_delay_ms(1);
+    } while (guard++ < 100U);
+    return cts == 0xFF;
+}
+static void t7rf_si446_api(const char *bus, const uint8_t *cmd, int len)
+{
+    int i;
+    if (!cmd || len <= 0) return;
+    (void)t7rf_si446_waitcts(bus);
+    t7rf_cs(bus, 0);
+    for (i = 0; i < len; ++i) (void)t7rf_xfer(bus, cmd[i]);
+    (void)t7rf_xfer(bus, 0xFF);
+    t7rf_cs(bus, 1);
+    (void)t7rf_si446_waitcts(bus);
+}
+static void t7rf_si446_powerup(const char *bus)
+{
+    uint8_t cmd[6] = {0x11, 0x01, 0x01, 0x00, 0x00, 0x00}; /* POWER_UP: XO, no TCXO, 30MHz */
+    uint8_t p1[8] = {0x20, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00}; /* INT_CTL_ENABLE=0 */
+    uint8_t p2[8] = {0x20, 0x05, 0x20, 0x00, 0x40, 0x00, 0x00, 0x00}; /* RF_CTRL_CFG=0x40 */
+    t7rf_si446_api(bus, cmd, 6);
+    t7rf_si446_api(bus, p1, 8);
+    t7rf_si446_api(bus, p2, 8);
+}
+static void t7rf_si446_init(const char *bus, const char *pin)
+{
+    uint8_t rx[8] = {0x32, 0x05, 0x00, 0x00, 0x40, 0x08, 0x08, 0x00}; /* START_RX ch0 64B */
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    t7rf_si446_powerup(bus);
+    t7rf_si446_api(bus, rx, 8);
+}
+static int t7rf_si446_part(const char *bus, int idx)
+{
+    uint8_t out[8] = {0};
+    uint8_t cmd[3] = {0x10, 0x00, 0xFF}; /* GET_PART_INFO */
+    int i;
+    (void)t7rf_si446_waitcts(bus);
+    t7rf_cs(bus, 0);
+    for (i = 0; i < 3; ++i) (void)t7rf_xfer(bus, cmd[i]);
+    t7rf_cs(bus, 1);
+    (void)t7rf_si446_waitcts(bus);
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, 0x44); /* READ_CMD_BUFFER */
+    for (i = 0; i < 8; ++i) out[i] = t7rf_xfer(bus, 0xFF);
+    t7rf_cs(bus, 1);
+    if (idx == 0) return out[1]; /* CHIPREV */
+    return out[2];               /* PART[7:0] */
+}
+static int t7rf_si446_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "version")) return t7rf_si446_part(bus, 0);
+    if (strstr(ch, "part")) return t7rf_si446_part(bus, 1);
+    return 0;
+}
+static int t7rf_si446_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "mode")) {
+        uint8_t rx[8] = {0x32, 0x05, 0x00, 0x00, 0x40, 0x08, 0x08, 0x00};
+        if (val == 0) { t7rf_si446_powerup(bus); return 1; }
+        if (val == 1) { t7rf_si446_powerup(bus); t7rf_si446_api(bus, rx, 8); return 1; }
+        return 0;
+    }
+    return 0;
+}
+
+/* ---- 18: Nordic nRF24L01+ ---- */
+static uint8_t t7rf_nrf_readreg(const char *bus, uint8_t reg)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(reg & 0x1F));
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static void t7rf_nrf_writereg(const char *bus, uint8_t reg, uint8_t val)
+{
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(0x20 | (reg & 0x1F)));
+    (void)t7rf_xfer(bus, val);
+    t7rf_cs(bus, 1);
+}
+static void t7rf_nrf_init(const char *bus, const char *pin)
+{
+    const uint8_t addr[5] = {0x0A, 0x01, 0x07, 0x0E, 0x01};
+    int i;
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    tile_delay_ms(5);
+    t7rf_nrf_writereg(bus, 0x00, 0x0E); /* PWR_UP | EN_CRC | CRCO, TX standby */
+    tile_delay_ms(3);
+    t7rf_nrf_writereg(bus, 0x01, 0x01); /* EN_AA pipe0 */
+    t7rf_nrf_writereg(bus, 0x02, 0x01); /* EN_RXADDR pipe0 */
+    t7rf_nrf_writereg(bus, 0x03, 0x03); /* 5-byte address */
+    t7rf_nrf_writereg(bus, 0x04, 0x1F); /* 500us, 15 retries */
+    t7rf_nrf_writereg(bus, 0x05, 40);   /* RF_CH=40 -> 2440MHz */
+    t7rf_nrf_writereg(bus, 0x06, 0x0F); /* 2Mbps, 0dBm */
+    t7rf_nrf_writereg(bus, 0x07, 0x70); /* clear RX_DR|TX_DS|MAX_RT */
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(0x20 | 0x0A));
+    for (i = 0; i < 5; ++i) (void)t7rf_xfer(bus, addr[i]);
+    t7rf_cs(bus, 1);
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(0x20 | 0x10));
+    for (i = 0; i < 5; ++i) (void)t7rf_xfer(bus, addr[i]);
+    t7rf_cs(bus, 1);
+    t7rf_nrf_writereg(bus, 0x11, 32); /* RX_PW_P0 */
+    t7rf_nrf_writereg(bus, 0x1C, 0x00);
+    t7rf_nrf_writereg(bus, 0x1D, 0x00);
+    t7rf_cs(bus, 0); (void)t7rf_xfer(bus, 0xE1); t7rf_cs(bus, 1); /* FLUSH_TX */
+    t7rf_cs(bus, 0); (void)t7rf_xfer(bus, 0xE2); t7rf_cs(bus, 1); /* FLUSH_RX */
+    t7rf_nrf_writereg(bus, 0x07, 0x70);
+    t7rf_nrf_writereg(bus, 0x00, 0x0F); /* PWR_UP | PRIM_RX (CE must be high) */
+}
+static int t7rf_nrf_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "config")) return t7rf_nrf_readreg(bus, 0x00);
+    if (strstr(ch, "status")) return t7rf_nrf_readreg(bus, 0x07);
+    if (strstr(ch, "channel")) return t7rf_nrf_readreg(bus, 0x05);
+    if (strstr(ch, "freq")) return (2400 + (int)t7rf_nrf_readreg(bus, 0x05)) * 1000; /* kHz */
+    return 0;
+}
+static int t7rf_nrf_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "freq")) {
+        int chn = (val >= 2400 && val <= 2525) ? (val - 2400) : ((val >= 0 && val <= 125) ? val : -1);
+        if (chn < 0) return 0;
+        t7rf_nrf_writereg(bus, 0x05, (uint8_t)chn);
+        return 1;
+    }
+    if (strstr(ch, "power")) {
+        uint8_t rs = t7rf_nrf_readreg(bus, 0x06);
+        int bits = (val >= 0) ? 3 : ((val >= -6) ? 2 : ((val >= -13) ? 1 : 0));
+        t7rf_nrf_writereg(bus, 0x06, (uint8_t)((rs & (uint8_t)~0x06u) | (uint8_t)(bits << 1)));
+        return 1;
+    }
+    if (strstr(ch, "mode")) {
+        if (val == 0) { t7rf_nrf_writereg(bus, 0x00, 0x00); return 1; }
+        if (val == 1) { t7rf_nrf_writereg(bus, 0x00, 0x0F); return 1; }
+        if (val == 2) { t7rf_nrf_writereg(bus, 0x00, 0x0E); return 1; }
+        return 0;
+    }
+    return 0;
+}
+
+/* ---- 19/20: TI CC2500 / CC1101 ---- */
+static uint8_t t7rf_cc_readreg(const char *bus, uint8_t reg)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(0x80 | (reg & 0x3F)));
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static void t7rf_cc_writereg(const char *bus, uint8_t reg, uint8_t val)
+{
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(reg & 0x3F));
+    (void)t7rf_xfer(bus, val);
+    t7rf_cs(bus, 1);
+}
+static uint8_t t7rf_cc_readstatus(const char *bus, uint8_t reg)
+{
+    uint8_t v;
+    t7rf_cs(bus, 0);
+    (void)t7rf_xfer(bus, (uint8_t)(0xC0 | (reg & 0x3F)));
+    v = t7rf_xfer(bus, 0x00);
+    t7rf_cs(bus, 1);
+    return v;
+}
+static uint8_t t7rf_cc_strobe(const char *bus, uint8_t cmd)
+{
+    uint8_t s;
+    t7rf_cs(bus, 0);
+    s = t7rf_xfer(bus, cmd);
+    t7rf_cs(bus, 1);
+    return s;
+}
+static void t7rf_cc_freq(const char *bus, int val)
+{
+    uint32_t hz = t7rf_hz_from_val(val);
+    uint64_t f;
+    uint8_t f2, f1, f0;
+    if (!hz) return;
+    f = ((uint64_t)hz * 65536ULL + 13000000ULL) / 26000000ULL;
+    if (f > 0xFFFFFFULL) f = 0xFFFFFFULL;
+    f2 = (uint8_t)((f >> 16) & 0x3F);
+    f1 = (uint8_t)((f >> 8) & 0xFF);
+    f0 = (uint8_t)(f & 0xFF);
+    t7rf_cc_writereg(bus, 0x0D, f2);
+    t7rf_cc_writereg(bus, 0x0E, f1);
+    t7rf_cc_writereg(bus, 0x0F, f0);
+}
+static void t7rf_cc_init(const char *bus, const char *pin, int is1101)
+{
+    uint8_t pa;
+    T7RF_SPI_SETUP(bus, pin);
+    t7rf_cs(bus, 1);
+    (void)t7rf_cc_strobe(bus, 0x30); /* SRES */
+    tile_delay_ms(2);
+    if (is1101) {
+        t7rf_cc_writereg(bus, 0x00, 0x29); /* IOCFG2 */
+        t7rf_cc_writereg(bus, 0x06, 0x3D); /* PKTLEN */
+        t7rf_cc_writereg(bus, 0x08, 0x05); /* PKTCTRL0 variable len + CRC */
+        t7rf_cc_writereg(bus, 0x0A, 0x00); /* CHANNR */
+        t7rf_cc_writereg(bus, 0x10, 0xCA); /* MDMCFG4 */
+        t7rf_cc_writereg(bus, 0x11, 0x83); /* MDMCFG3 */
+        t7rf_cc_writereg(bus, 0x12, 0x93); /* MDMCFG2 GFSK */
+        t7rf_cc_writereg(bus, 0x15, 0x34); /* DEVIATN */
+        t7rf_cc_writereg(bus, 0x21, 0x56); /* FREND1 */
+        t7rf_cc_writereg(bus, 0x22, 0x10); /* FREND0 */
+        t7rf_cc_writereg(bus, 0x04, 0xD3); /* SYNC1 */
+        t7rf_cc_writereg(bus, 0x05, 0x91); /* SYNC0 */
+        t7rf_cc_freq(bus, 433920000);
+        pa = 0xC6; /* +10dBm */
+    } else {
+        t7rf_cc_writereg(bus, 0x00, 0x06); /* IOCFG2 */
+        t7rf_cc_writereg(bus, 0x06, 0x40); /* PKTLEN */
+        t7rf_cc_writereg(bus, 0x07, 0x04); /* PKTCTRL1 */
+        t7rf_cc_writereg(bus, 0x08, 0x05); /* PKTCTRL0 */
+        t7rf_cc_writereg(bus, 0x09, 0x00); /* ADDR */
+        t7rf_cc_writereg(bus, 0x0A, 0x00); /* CHANNR */
+        t7rf_cc_writereg(bus, 0x10, 0x2D); /* MDMCFG4 */
+        t7rf_cc_writereg(bus, 0x11, 0x3B); /* MDMCFG3 */
+        t7rf_cc_writereg(bus, 0x12, 0x33); /* MDMCFG2 */
+        t7rf_cc_writereg(bus, 0x1D, 0xD3); /* SYNC1 */
+        t7rf_cc_writereg(bus, 0x1E, 0x91); /* SYNC0 */
+        t7rf_cc_writereg(bus, 0x18, 0x18); /* MCSM0 */
+        t7rf_cc_writereg(bus, 0x1B, 0x07); /* AGCCTRL2 */
+        t7rf_cc_freq(bus, 2400);
+        pa = 0xFF;
+    }
+    t7rf_cs(bus, 0); (void)t7rf_xfer(bus, 0x3E); (void)t7rf_xfer(bus, pa); t7rf_cs(bus, 1);
+    (void)t7rf_cc_strobe(bus, 0x33); /* SCAL */
+    (void)t7rf_cc_strobe(bus, 0x3A); /* SFRX */
+    (void)t7rf_cc_strobe(bus, 0x3B); /* SFTX */
+    (void)t7rf_cc_strobe(bus, 0x34); /* SRX */
+}
+static int t7rf_cc_read(const char *bus, const char *ch)
+{
+    if (strstr(ch, "part")) return t7rf_cc_readstatus(bus, 0x30);
+    if (strstr(ch, "version")) return t7rf_cc_readstatus(bus, 0x31);
+    if (strstr(ch, "rssi")) return t7rf_cc_readstatus(bus, 0x34);
+    if (strstr(ch, "freq")) {
+        uint32_t f = ((uint32_t)t7rf_cc_readreg(bus, 0x0D) << 16) |
+                     ((uint32_t)t7rf_cc_readreg(bus, 0x0E) << 8) |
+                     (uint32_t)t7rf_cc_readreg(bus, 0x0F);
+        return (int)(((uint64_t)f * 26000000ULL) / 65536ULL / 1000ULL); /* kHz */
+    }
+    if (strstr(ch, "status")) return t7rf_cc_strobe(bus, 0x3D); /* SNOP */
+    return 0;
+}
+static int t7rf_cc_write(const char *bus, const char *ch, int val)
+{
+    if (strstr(ch, "freq")) { t7rf_cc_freq(bus, val); return 1; }
+    if (strstr(ch, "power")) {
+        t7rf_cs(bus, 0);
+        (void)t7rf_xfer(bus, 0x3E); /* PATABLE */
+        (void)t7rf_xfer(bus, (uint8_t)(val & 0xFF));
+        t7rf_cs(bus, 1);
+        return 1;
+    }
+    if (strstr(ch, "mode")) {
+        if (val == 0) { (void)t7rf_cc_strobe(bus, 0x36); return 1; } /* SIDLE */
+        if (val == 1) { (void)t7rf_cc_strobe(bus, 0x34); return 1; } /* SRX */
+        if (val == 2) { (void)t7rf_cc_strobe(bus, 0x39); return 1; } /* SPWD */
+        return 0;
+    }
+    return 0;
+}
+
+static int t7rf_init(int fam, const char *model, const char *bus, const char *pin)
+{
+    const char *md = model ? model : "";
+    const char *b = bus ? bus : "SPI1";
+    if (fam == 14) { t7rf_sx126_init(b, md, pin); return 1; }
+    if (fam == 15) { t7rf_sx127_init(b, pin); return 1; }
+    if (fam == 16) { t7rf_sx128_init(b, pin); return 1; }
+    if (fam == 17) { t7rf_si446_init(b, pin); return 1; }
+    if (fam == 18) { t7rf_nrf_init(b, pin); return 1; }
+    if (fam == 19) { t7rf_cc_init(b, pin, 0); return 1; }
+    if (fam == 20) { t7rf_cc_init(b, pin, 1); return 1; }
+    return 0;
+}
+static int t7rf_read(int fam, const char *model, const char *bus, const char *ch)
+{
+    const char *b = bus ? bus : "SPI1";
+    const char *c = ch ? ch : "status";
+    (void)model;
+    if (fam == 14) return t7rf_sx126_read(b, c);
+    if (fam == 15) return t7rf_sx127_read(b, c);
+    if (fam == 16) return t7rf_sx128_read(b, c);
+    if (fam == 17) return t7rf_si446_read(b, c);
+    if (fam == 18) return t7rf_nrf_read(b, c);
+    if (fam == 19 || fam == 20) return t7rf_cc_read(b, c);
+    return 0;
+}
+static int t7rf_write(int fam, const char *model, const char *bus, int value, const char *ch)
+{
+    const char *b = bus ? bus : "SPI1";
+    const char *c = ch ? ch : "value";
+    (void)model;
+    if (fam == 14) return t7rf_sx126_write(b, c, value);
+    if (fam == 15) return t7rf_sx127_write(b, c, value);
+    if (fam == 16) return t7rf_sx128_write(b, c, value);
+    if (fam == 17) return t7rf_si446_write(b, c, value);
+    if (fam == 18) return t7rf_nrf_write(b, c, value);
+    if (fam == 19 || fam == 20) return t7rf_cc_write(b, c, value);
+    return 0;
 }
 
 int bsp_t7_active_chip_init(const char *family, const char *model, const char *bus, int addr, const char *pin)
 {
     int fam = bsp_t7_family(family);
-    (void)model; (void)addr; (void)pin;
+    const char *md = model ? model : "";
+    (void)pin;
     switch (fam) {
     case 1:  /* I2C EEPROM */
     case 3:  /* I2C I/O expander */
-    case 4:  /* I2C RTC (DS1302 returns -1 on read/write, never SPI-faked) */
-    case 6:  /* I2C/SPI ADC */
-    case 7:  /* I2C/SPI DAC */
-    case 9:  /* I2C UART bridge */
-        bsp_i2c_init(bus, 100000, "", ""); return 0;
-    case 2:  /* SPI NOR */
-    case 5:  /* SPI 7-seg */
-    case 8:  /* SPI CAN */
-        bsp_spi_init(bus, "PA5", "PA7", "PA6", pin); return 0;
-    case 10: /* energy meter */
-        return 0; /* delegate to existing bsp_gap_energy after its own init */
-    case 11: /* stepper */
-    case 12: /* DC motor */
-        bsp_gpio_init(pin, BSP_GPIO_OUT_PP); bsp_gpio_write(pin, 0); return 0;
-    case 13: /* shift register */
-        bsp_gpio_init(pin, BSP_GPIO_OUT_PP); return 0;
+    case 6:  /* I2C ADC */
+    case 7:  /* I2C DAC */
+        bsp_i2c_init(bus, 100000, "", "");
+        return 0;
+    case 4: { /* I2C RTC */
+        int a = addr ? addr : 0x68;
+        bsp_i2c_init(bus, 100000, "", "");
+        if (bsp_t7_has(md, "PCF8523")) {
+            bsp_i2c_write_reg(bus, addr ? addr : 0x51, 0x00, 0x00); /* Control_1: 24h, oscillator on */
+        } else if (bsp_t7_rtc_is_8563(md)) {
+            bsp_i2c_write_reg(bus, addr ? addr : 0x51, 0x00, 0x00); /* Control_1: clear STOP, TEST=0 */
+        } else if (bsp_t7_has(md, "ISL1208")) {
+            int r = addr ? addr : 0x6F;
+            int sr = bsp_i2c_read_reg(bus, r, 0x07);
+            int hr = bsp_i2c_read_reg(bus, r, 0x02);
+            bsp_i2c_write_reg(bus, r, 0x07, (sr | 0x10) & ~0x40); /* WRTC=1, XTOSCB=0 (crystal on) */
+            bsp_i2c_write_reg(bus, r, 0x02, (hr & 0x3F) | 0x80);  /* MIL=1 24-hour mode */
+        } else if (bsp_t7_has(md, "DS1337") || bsp_t7_has(md, "DS1339")) {
+            /* DS1337/DS1339: EOSC is Control(0x0E) bit7 (active-low enable), not seconds bit7 */
+            int ctrl = bsp_i2c_read_reg(bus, a, 0x0E);
+            bsp_i2c_write_reg(bus, a, 0x0E, ctrl & 0x7F);
+        } else if (bsp_t7_has(md, "MCP7940")) {
+            int sec = bsp_i2c_read_reg(bus, a, 0x00);
+            int wd = bsp_i2c_read_reg(bus, a, 0x03);
+            bsp_i2c_write_reg(bus, a, 0x00, (sec & 0x7F) | 0x80); /* ST=1 start oscillator */
+            bsp_i2c_write_reg(bus, a, 0x03, (wd & 0x07) | 0x08);  /* VBATEN=1 backup battery enable */
+        } else { /* DS1307 / DS3231: clear CH bit7 */
+            int sec = bsp_i2c_read_reg(bus, a, 0x00);
+            bsp_i2c_write_reg(bus, a, 0x00, sec & 0x7F);
+        }
+        return 0;
+    }
+    case 9: { /* SC16IS7xx I2C UART bridge: subaddress = reg<<3, UART A */
+        int a = addr ? addr : 0x4D;
+        bsp_i2c_init(bus, 100000, "", "");
+        bsp_i2c_write_reg(bus, a, bsp_t7_sc_reg(0x02, 0), 0x07); /* FCR: FIFO enable + clear */
+        bsp_i2c_write_reg(bus, a, bsp_t7_sc_reg(0x03, 0), 0x03); /* LCR: 8N1 */
+        return 0;
+    }
+    case 2: /* SPI NOR */
+        bsp_t7_spi_setup(bus, pin);
+        return 0;
+    case 5: /* MAX7219/MAX7221: decode all, intensity, scan 8, normal, clear */
+        bsp_t7_spi_setup(bus, pin);
+        bsp_t7_max_write(bus, 0x09, 0xFF);
+        bsp_t7_max_write(bus, 0x0A, 0x08);
+        bsp_t7_max_write(bus, 0x0B, 0x07);
+        bsp_t7_max_write(bus, 0x0C, 0x01);
+        bsp_t7_sevenseg_write(bus, md, "clear", 0);
+        return 0;
+    case 8: /* MCP2515 reset */
+        bsp_t7_spi_setup(bus, pin);
+        bsp_t7_spi_begin(bus);
+        bsp_spi_transfer(bus, 0xC0);
+        bsp_t7_spi_end(bus);
+        bsp_delay_ms(2);
+        return 0;
+    case 10:
+        return 0;
+    case 11:
+    case 12:
+        bsp_gpio_init(pin, BSP_GPIO_OUT_PP);
+        bsp_gpio_write(pin, 0);
+        return 0;
+    case 13:
+        bsp_gpio_init(pin, BSP_GPIO_OUT_PP);
+        return 0;
+    case 14:
+    case 15:
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+        return t7rf_init(fam, md, bus, pin);
     default:
         return -1;
     }
 }
 
 int bsp_t7_active_chip_read(const char *family, const char *model, const char *bus,
-                             int addr, const char *pin, int reg, const char *ch)
+                            int addr, const char *pin, int reg, const char *ch)
 {
     int fam = bsp_t7_family(family);
     const char *md = model ? model : "";
     const char *channel = ch ? ch : "value";
     switch (fam) {
-    case 1:  return bsp_t7_eeprom_read(bus, addr, reg);
+    case 1:  return bsp_t7_eeprom_read(bus, addr, md, reg);
     case 2:  return bsp_t7_nor_read(bus, md, channel);
     case 3:  return bsp_t7_io_read(bus, addr, md, channel);
     case 4:  return bsp_t7_rtc_read(bus, addr, md, channel);
@@ -8423,18 +11912,26 @@ int bsp_t7_active_chip_read(const char *family, const char *model, const char *b
     case 9:  return bsp_t7_uart_bridge_read(bus, addr, md, channel);
     case 10: return bsp_t7_energy_read(bus, md, channel);
     case 13: return bsp_t7_shift_read(pin, reg);
-    default: return -1; /* write-only / unsupported read */
+    case 14:
+    case 15:
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+        return t7rf_read(fam, md, bus, channel);
+    default: return -1;
     }
 }
 
 int bsp_t7_active_chip_write(const char *family, const char *model, const char *bus,
-                              int addr, const char *pin, int value, const char *ch)
+                             int addr, const char *pin, int value, const char *ch)
 {
     int fam = bsp_t7_family(family);
     const char *md = model ? model : "";
     const char *channel = ch ? ch : "value";
     switch (fam) {
-    case 1:  bsp_t7_eeprom_write(bus, addr, value, value); return 0;
+    case 1:  bsp_t7_eeprom_write(bus, addr, md, 0, value); return 0;
     case 2:  bsp_t7_nor_write(bus, md, channel, value); return 0;
     case 3:  bsp_t7_io_write(bus, addr, md, channel, value); return 0;
     case 4:  bsp_t7_rtc_write(bus, addr, md, channel, value); return 0;
@@ -8446,6 +11943,15 @@ int bsp_t7_active_chip_write(const char *family, const char *model, const char *
     case 11:
     case 12: bsp_t7_motor_write(pin, channel, value); return 0;
     case 13: bsp_t7_shift_write(pin, value); return 0;
+    case 14:
+    case 15:
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+        (void)t7rf_write(fam, md, bus, value, channel);
+        return 0;
     default: return -1;
     }
 }
