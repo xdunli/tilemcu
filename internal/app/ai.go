@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strconv"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -280,33 +279,4 @@ func aiBuiltinBrowserProxy(cfg AIConfig) bool {
 // service, so its key lives in the proxy environment instead of client builds.
 func aiNeedsAPIKey(cfg AIConfig) bool {
 	return strings.TrimSpace(cfg.APIKey) == "" && !aiBuiltinProxy(cfg)
-}
-
-func blockDescription(def *BlockDef) string {
-	if def == nil {
-		return ""
-	}
-	return def.Description
-}
-
-func componentHelpText(id string) string {
-	c := ComponentByID(id)
-	if c == nil {
-		return ""
-	}
-	models := len(strings.Split(c.Models, "/"))
-	text := "支持型号（全部 " + strconv.Itoa(models) + " 款）：" + c.Models + "\n接口：" + c.Interface + " · " + c.Summary
-	if c.MountNote != "" {
-		text += "\n直焊装配：" + c.MountNote
-	}
-	return text + "\n读取通道示例：" + c.ReadChannels + "\n写入通道示例：" + c.WriteChannels
-}
-
-func componentIDsForPrompt() string {
-	comps := ListComponents()
-	ids := make([]string, 0, len(comps))
-	for _, cs := range comps {
-		ids = append(ids, cs.ID)
-	}
-	return strings.Join(ids, ", ")
 }

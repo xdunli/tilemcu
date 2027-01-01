@@ -1,0 +1,493 @@
+//go:build !js
+
+package app
+
+// 示例库 21-30：以太网摄像识别、健身房会员终端、红外热成像测温、卧室智能窗帘、心率血氧手环、停车场、服药提醒、二手寄售终端、乌龟养殖图像检测、室内智能通风。
+
+var exampleSpecs03 = []exSpec{
+	{
+		ID: "example-ethernet-camera", Name: "以太网摄像识别", Badge: "摄像识别系统",
+		Desc: "STM32F103C8T6 摄像识别与联网上报系统：MaixCam/K210 视觉模块经 USART2(PA2 TX/PA3 RX) 输出单目测距/目标识别帧 `$D:<距离×100>,W:<像素宽>,H:<像素高>#`，视觉帧解析积木持续解析目标距离与像素宽高，OLED(I2C1 PB6/PB7) 显示目标距离/像素宽高/在线状态；发现目标时 LED(PC13) 指示、蜂鸣器(PB12) 提示，ESP-01S 接 USART3(PB10/PB11) 通过家庭 WiFi/以太网网关把识别结果 TCP 上传到上位机监控平台；USART1 输出调试遥测。",
+		Comps: []exComp{
+			{Component: "wireless_uart", Instance: "cam", Model: "无线模块", Bus: "USART2", TX: "PA2", RX: "PA3", Pin: "-", Label: "MaixCam 视觉模块串口 (USART2 PA2/PA3)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "目标识别提示蜂鸣器 (PB12)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "目标识别指示灯 (PC13)"},
+		},
+		ESP: &exESP{Bus: "USART3", CloudData: "VISION_TARGET"},
+		PreActs: []exAct{
+			actBlock("vision.range_parse", "解析 MaixCam 单目测距/识别帧 (USART2)", map[string]string{
+				"instance": "USART2", "distance_var": "target_cm_x100", "width_var": "obj_w", "height_var": "obj_h", "valid_var": "vision_valid",
+			}),
+		},
+		Conditions: []exCond{
+			{Label: "识别到有效目标？", Condition: "vision_valid == 1 && obj_w > 0",
+				True: []exAct{
+					actWrite("led", "led1", "LED", "on_off", "1", "识别指示灯亮"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "60", "识别提示音"),
+					actTcpSend("USART3", "VISION_TARGET", "上传识别结果到上位机"),
+					actBlock("flow.set", "detect_count = detect_count + 1", map[string]string{"variable": "detect_count", "value": "detect_count + 1"}),
+				}},
+			{Label: "未识别到目标？", Condition: "vision_valid == 0",
+				True: []exAct{
+					actWrite("led", "led1", "LED", "on_off", "0", "熄灭指示灯"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "VISION CAMERA"},
+			{Text: "DIST:%dcm", Args: "(target_cm_x100 / 100)"},
+			{Text: "W:%d H:%d", Args: "obj_w, obj_h"},
+			{Text: "VALID:%d CNT:%d", Args: "vision_valid, detect_count"},
+		},
+		Telemetry: "VALID=%d DIST_X100=%d W=%d H=%d CNT=%d", TelemetryArgs: "vision_valid, target_cm_x100, obj_w, obj_h, detect_count",
+		Vars: []exVar{
+			{Name: "target_cm_x100", Init: "0", Comment: "目标距离 ×100 cm"},
+			{Name: "obj_w", Init: "0", Comment: "目标像素宽"},
+			{Name: "obj_h", Init: "0", Comment: "目标像素高"},
+			{Name: "vision_valid", Init: "0", Comment: "有效识别帧 1/0"},
+			{Name: "detect_count", Init: "0", Comment: "累计识别次数"},
+		},
+	},
+	{
+		ID: "example-gym-member", Name: "健身房会员管理", Badge: "健身房会员终端",
+		Desc: "面向 SpringBoot+Vue 健身房会员管理系统的 STM32 端硬件终端：4x4 矩阵键盘(PB0~PB3 行 / PB4/PB5/PB8/PB9 列) 输入 3 位会员编号（有效编号 123），OLED(I2C1 PB6/PB7) 显示输入编号/签到结果/闸机状态；验证通过后 SG90 舵机(PA6) 抬起闸机、继电器(PB12) 打开储物柜、蜂鸣器(PA8) 提示音，ESP-01S(USART2) 发送 `CHECKIN_OK` 签到事件给 SpringBoot 后端保存会员记录，Vue 管理端可实时展示入场数据；按 12 清除/复位。",
+		Comps: []exComp{
+			{Component: "servo", Instance: "gate", Model: "SG90", Pin: "PA6", Bus: "PWM", Label: "闸机舵机 SG90 (PA6)"},
+			{Component: "relay", Instance: "locker", Model: "继电器模块", Pin: "PB12", Bus: "GPIO", Label: "储物柜继电器 (PB12)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PA8", Bus: "GPIO", Label: "签到提示蜂鸣器 (PA8)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "签到指示灯 (PC13)"},
+		},
+		KeypadRows: "PB0,PB1,PB2,PB3", KeypadCols: "PB4,PB5,PB8,PB9",
+		ExtraReads: []exAct{
+			actBlock("keypad.read", "读取当前按键编号", map[string]string{"metric": "当前按键编号 (0无, 1..16)", "variable": "key_val"}),
+			actBlock("keypad.read", "读取按键短按事件", map[string]string{"metric": "触发事件 (0无/1按下/2松开/3短按/4长按/5双击)", "variable": "key_ev"}),
+		},
+		ESP: &exESP{Bus: "USART2", CloudData: "GYM_TERMINAL_ONLINE"},
+		Conditions: []exCond{
+			{Label: "输入数字键 1~9？", Condition: "key_ev == 3 && key_val >= 1 && key_val <= 9",
+				True: []exAct{
+					actBlock("flow.set", "member_id = (member_id * 10 + key_val) % 1000", map[string]string{"variable": "member_id", "value": "(member_id * 10 + key_val) % 1000"}),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "40", "按键音"),
+				}},
+			{Label: "会员编号 123 有效签到？", Condition: "member_id == 123 && key_ev == 3",
+				True: []exAct{
+					actBlock("flow.set", "checkin_ok = 1", map[string]string{"variable": "checkin_ok", "value": "1"}),
+					actWrite("servo", "gate", "SG90", "angle", "90", "抬起闸机放行"),
+					actWrite("relay", "locker", "继电器模块", "on_off", "1", "打开储物柜"),
+					actWrite("led", "led1", "LED", "on_off", "1", "签到成功灯亮"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "100", "签到成功音"),
+					actTcpSend("USART2", "CHECKIN_OK", "上传签到事件到 SpringBoot 后端"),
+					actBlock("flow.set", "checkin_count = checkin_count + 1", map[string]string{"variable": "checkin_count", "value": "checkin_count + 1"}),
+				}},
+			{Label: "无效会员编号？", Condition: "member_id >= 100 && member_id != 123 && key_ev == 3",
+				True: []exAct{
+					actBlock("flow.set", "checkin_ok = 0", map[string]string{"variable": "checkin_ok", "value": "0"}),
+					actWrite("servo", "gate", "SG90", "angle", "0", "闸机关闭"),
+					actWrite("relay", "locker", "继电器模块", "on_off", "0", "储物柜关闭"),
+					actWrite("led", "led1", "LED", "on_off", "0", "签到失败灯灭"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "250", "无效会员报警"),
+					actTcpSend("USART2", "CHECKIN_DENY", "上传无效签到"),
+				}},
+			{Label: "按键 12 清除复位？", Condition: "key_ev == 3 && key_val == 12",
+				True: []exAct{
+					actBlock("flow.set", "member_id = 0", map[string]string{"variable": "member_id", "value": "0"}),
+					actBlock("flow.set", "checkin_ok = 0", map[string]string{"variable": "checkin_ok", "value": "0"}),
+					actWrite("servo", "gate", "SG90", "angle", "0", "闸机复位"),
+					actWrite("relay", "locker", "继电器模块", "on_off", "0", "储物柜复位"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "GYM TERMINAL"},
+			{Text: "ID:%03d OK:%d", Args: "member_id, checkin_ok"},
+			{Text: "COUNT:%d", Args: "checkin_count"},
+			{Text: "KEY:%d EV:%d", Args: "key_val, key_ev"},
+		},
+		Telemetry: "ID=%d OK=%d COUNT=%d KEY=%d EV=%d", TelemetryArgs: "member_id, checkin_ok, checkin_count, key_val, key_ev",
+		Vars: []exVar{
+			{Name: "member_id", Init: "0", Comment: "输入的会员编号（有效 123）"},
+			{Name: "checkin_ok", Init: "0", Comment: "签到验证结果"},
+			{Name: "checkin_count", Init: "0", Comment: "累计签到成功次数"},
+		},
+	},
+	{
+		ID: "example-ir-thermometer", Name: "红外热成像测温", Badge: "红外测温",
+		Desc: "非接触红外测温终端：MLX90614 红外温度传感器(I2C1 0x5A) 采集目标表面/人体温度，DHT11(PA11) 采集环境温湿度；温度大于 37.3℃ 判定为发热异常，蜂鸣器(PB12) 报警、LED(PC13) 指示灯点亮，按键(PA8) 消音/复位，OLED(I2C1 PB6/PB7) 显示目标温度/环境温湿度/报警状态；USART1(PA9/PA10) 输出测温帧，可扩展为红外热成像点阵扫描或上位机热图重建的测温前端。",
+		Comps: []exComp{
+			{Component: "ir_temp", Instance: "mlx1", Model: "MLX90614", Bus: "I2C1", Address: "0x5A", SCL: "PB6", SDA: "PB7", Label: "MLX90614 红外测温 (I2C1 0x5A)"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Pin: "PA11", Bus: "GPIO", Label: "环境温湿度 DHT11 (PA11)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "发热报警蜂鸣器 (PB12)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "发热指示灯 (PC13)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA8", Label: "消音/复位按键 (PA8)"}},
+		Reads: []exRead{
+			{Component: "ir_temp", Instance: "mlx1", Model: "MLX90614", Channel: "object_temp", Variable: "body_x100", Comment: "目标温度 ×100 ℃"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "temperature_x10", Variable: "amb_x10", Comment: "环境温度 ×10 ℃"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "humidity", Variable: "humi", Comment: "环境湿度 %RH"},
+		},
+		Conditions: []exCond{
+			{Label: "目标温度超过 37.3℃？", Condition: "body_x100 > 3730",
+				True: []exAct{
+					actBlock("flow.set", "fever_flag = 1", map[string]string{"variable": "fever_flag", "value": "1"}),
+					actWrite("led", "led1", "LED", "on_off", "1", "发热指示灯亮"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "200", "发热报警"),
+				}},
+			{Label: "温度正常或按键复位？", Condition: "body_x100 <= 3700 || key0_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "fever_flag = 0", map[string]string{"variable": "fever_flag", "value": "0"}),
+					actWrite("led", "led1", "LED", "on_off", "0", "指示灯灭"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "on_off", "0", "关闭蜂鸣器"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "IR THERMOMETER"},
+			{Text: "BODY:%d.%dC", Args: "(body_x100 / 100), ((body_x100 / 10) % 10)"},
+			{Text: "AMB:%dC H:%d%%", Args: "(amb_x10 / 10), humi"},
+			{Text: "FEVER:%d", Args: "fever_flag"},
+		},
+		Telemetry: "BODY_X100=%d AMB_X10=%d H=%d FEVER=%d", TelemetryArgs: "body_x100, amb_x10, humi, fever_flag",
+		Vars: []exVar{{Name: "fever_flag", Init: "0", Comment: "发热报警标志"}},
+	},
+	{
+		ID: "example-smart-curtain", Name: "卧室智能窗帘", Badge: "智能窗帘",
+		Desc: "卧室智能窗帘：BH1750 数字光照传感器(I2C1 0x23) 检测室内光照，DHT11(PA11) 采集卧室温湿度；光照过强时自动关闭遮光帘，光线不足时自动打开窗帘采光，KEY1(PA4) 手动开/关切换、KEY2(PA5) 停止；窗帘电机三线驱动(PB0/PB1/PB12 经 H 桥/继电器接 12V 窗帘电机)，OLED 显示光照/温湿度/窗帘状态，LED(PC13) 夜间指示，USART1 输出状态。",
+		Comps: []exComp{
+			{Component: "light_i2c", Instance: "lux1", Model: "BH1750FVI", Bus: "I2C1", Address: "0x23", SCL: "PB6", SDA: "PB7", Label: "光照 BH1750 (I2C1 0x23)"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Pin: "PA11", Bus: "GPIO", Label: "卧室温湿度 DHT11 (PA11)"},
+			{Component: "curtain", Instance: "curtain1", Model: "电动窗帘", Pin: "PB0", Pin2: "PB1", Pin3: "PB12", Bus: "GPIO", Label: "窗帘电机三线驱动 (PB0/PB1/PB12)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "夜间指示灯 (PC13)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA4", Label: "手动开/关切换 (PA4)"}, {Index: 1, Pin: "PA5", Label: "停止按键 (PA5)"}},
+		Reads: []exRead{
+			{Component: "light_i2c", Instance: "lux1", Model: "BH1750FVI", Channel: "lux", Variable: "lux", Comment: "卧室光照 lx"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "temperature_x10", Variable: "temp_x10", Comment: "卧室温度 ×10 ℃"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "humidity", Variable: "humi", Comment: "卧室湿度 %RH"},
+		},
+		Conditions: []exCond{
+			{Label: "按键停止/切换？", Condition: "key1_event == 3",
+				True: []exAct{
+					actWrite("curtain", "curtain1", "电动窗帘", "stop", "0", "窗帘停止"),
+					actBlock("flow.set", "curtain_state = 0", map[string]string{"variable": "curtain_state", "value": "0"}),
+				}},
+			{Label: "手动切换窗帘？", Condition: "key0_event == 3 && curtain_state != 1",
+				True: []exAct{
+					actWrite("curtain", "curtain1", "电动窗帘", "open", "1", "手动打开窗帘"),
+					actBlock("flow.set", "curtain_state = 1", map[string]string{"variable": "curtain_state", "value": "1"}),
+				}},
+			{Label: "手动切换到关闭？", Condition: "key0_event == 3 && curtain_state == 1",
+				True: []exAct{
+					actWrite("curtain", "curtain1", "电动窗帘", "close", "2", "手动关闭窗帘"),
+					actBlock("flow.set", "curtain_state = 2", map[string]string{"variable": "curtain_state", "value": "2"}),
+				}},
+			{Label: "光照过强自动关帘？", Condition: "lux > 500 && key0_event != 3 && key1_event != 3",
+				True: []exAct{
+					actWrite("curtain", "curtain1", "电动窗帘", "close", "2", "强光关闭窗帘"),
+					actBlock("flow.set", "curtain_state = 2", map[string]string{"variable": "curtain_state", "value": "2"}),
+				}},
+			{Label: "光线不足自动开帘？", Condition: "lux < 150 && key0_event != 3 && key1_event != 3",
+				True: []exAct{
+					actWrite("curtain", "curtain1", "电动窗帘", "open", "1", "弱光打开窗帘"),
+					actBlock("flow.set", "curtain_state = 1", map[string]string{"variable": "curtain_state", "value": "1"}),
+				}},
+			{Label: "夜间开指示灯？", Condition: "lux < 50",
+				True:  []exAct{actWrite("led", "led1", "LED", "on_off", "1", "夜间指示灯亮")},
+				False: []exAct{actWrite("led", "led1", "LED", "on_off", "0", "指示灯灭")}},
+		},
+		OLED: []exLine{
+			{Text: "SMART CURTAIN"},
+			{Text: "LUX:%d", Args: "lux"},
+			{Text: "T:%dC H:%d%%", Args: "(temp_x10 / 10), humi"},
+			{Text: "STATE:%d", Args: "curtain_state"},
+		},
+		Telemetry: "LUX=%d T=%d H=%d STATE=%d KEY=%d/%d", TelemetryArgs: "lux, temp_x10, humi, curtain_state, key0_event, key1_event",
+		Vars: []exVar{{Name: "curtain_state", Init: "0", Comment: "窗帘状态 0停/1开/2关"}},
+	},
+	{
+		ID: "example-heart-band", Name: "心率血氧手环", Badge: "心率血氧手环",
+		Desc: "STM32 心率血氧手环：MAX30102(I2C1 0x57) 采集心率与血氧饱和度，MPU6050(I2C1 0x68) 计步/姿态检测，OLED(I2C1 PB6/PB7) 显示心率/血氧/步态/报警状态；心率 >120 或 SpO2 <90 时蜂鸣器(PB12) 提醒、LED(PC13) 告警，按键(PA8) 切换显示/消音；无线串口模块(USART2 PA2/PA3 蓝牙/2.4G) 把心率血氧数据上传手机 APP；USART1 输出监测遥测。",
+		Comps: []exComp{
+			{Component: "biomed", Instance: "max1", Model: "MAX30102", Bus: "I2C1", Address: "0x57", SCL: "PB6", SDA: "PB7", Label: "心率血氧 MAX30102 (I2C1 0x57)"},
+			{Component: "imu", Instance: "imu1", Model: "MPU6050", Bus: "I2C1", Address: "0x68", SCL: "PB6", SDA: "PB7", Label: "运动姿态 MPU6050 (I2C1 0x68)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "健康提醒蜂鸣器 (PB12)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "告警指示灯 (PC13)"},
+			{Component: "wireless_uart", Instance: "ble", Model: "无线模块", Bus: "USART2", TX: "PA2", RX: "PA3", Pin: "-", Label: "手环无线上传模块 (USART2 PA2/PA3)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA8", Label: "消音/切换按键 (PA8)"}},
+		Reads: []exRead{
+			{Component: "biomed", Instance: "max1", Model: "MAX30102", Channel: "heart_rate", Variable: "heart_bpm", Comment: "心率 bpm"},
+			{Component: "biomed", Instance: "max1", Model: "MAX30102", Channel: "spo2", Variable: "spo2", Comment: "血氧饱和度 %"},
+			{Component: "imu", Instance: "imu1", Model: "MPU6050", Channel: "accel", Variable: "acc_raw", Comment: "三轴加速度原始值"},
+		},
+		Conditions: []exCond{
+			{Label: "心率过高或血氧过低？", Condition: "(heart_bpm > 120 || (spo2 > 0 && spo2 < 90))",
+				True: []exAct{
+					actBlock("flow.set", "alarm_flag = 1", map[string]string{"variable": "alarm_flag", "value": "1"}),
+					actWrite("led", "led1", "LED", "on_off", "1", "健康告警灯亮"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "150", "健康提醒"),
+					actWrite("wireless_uart", "ble", "无线模块", "value", "HEART_ALERT", "手环上报异常"),
+				}},
+			{Label: "指标恢复正常或按键消音？", Condition: "heart_bpm <= 110 && spo2 >= 92 || key0_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "alarm_flag = 0", map[string]string{"variable": "alarm_flag", "value": "0"}),
+					actWrite("led", "led1", "LED", "on_off", "0", "关闭告警灯"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "on_off", "0", "关闭蜂鸣器"),
+				}},
+			{Label: "定时上传生命体征？", Condition: "key0_event == 3",
+				True: []exAct{actWrite("wireless_uart", "ble", "无线模块", "value", "HB_DATA", "上传手环数据")}},
+		},
+		OLED: []exLine{
+			{Text: "HEART BAND"},
+			{Text: "HR:%dbpm", Args: "heart_bpm"},
+			{Text: "SPO2:%d%%", Args: "spo2"},
+			{Text: "ACC:%d ALM:%d", Args: "acc_raw, alarm_flag"},
+		},
+		Telemetry: "HR=%d SPO2=%d ACC=%d ALM=%d", TelemetryArgs: "heart_bpm, spo2, acc_raw, alarm_flag",
+		Vars: []exVar{{Name: "alarm_flag", Init: "0", Comment: "生命体征异常标志"}},
+	},
+	{
+		ID: "example-rfid-parking", Name: "刷卡式智能停车场管理", Badge: "智能停车场",
+		Desc: "刷卡式智能停车场管理：HC-SR04 超声波(PB14/PB15) 检测车辆到位距离，SG90 舵机(PA6) 驱动道闸起落，继电器(PB8) 控制车位指示灯/地锁，LED(PC13) 车位状态，按键(PA8) 模拟刷卡/RFID 读卡成功触发缴费放行，蜂鸣器(PB12) 提示；车辆靠近且刷卡确认后抬杆放行，车辆通过后自动落杆；OLED(I2C1 0x3C) 显示车距/闸机/缴费状态，ESP-01S(USART2) 把进出场/缴费记录上传停车场管理后台。",
+		Comps: []exComp{
+			{Component: "ultrasonic", Instance: "us1", Model: "HC-SR04", Pin: "PB14", Pin2: "PB15", Bus: "GPIO", Label: "车辆检测超声波 (PB14/PB15)"},
+			{Component: "servo", Instance: "barrier", Model: "SG90", Pin: "PA6", Bus: "PWM", Label: "道闸舵机 SG90 (PA6)"},
+			{Component: "relay", Instance: "parking_lock", Model: "继电器模块", Pin: "PB8", Bus: "GPIO", Label: "车位锁/指示灯继电器 (PB8)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "车位状态 LED (PC13)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "刷卡提示蜂鸣器 (PB12)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA8", Label: "模拟 RFID 刷卡/缴费 (PA8)"}},
+		ESP:  &exESP{Bus: "USART2", CloudData: "PARKING_ONLINE"},
+		Reads: []exRead{
+			{Component: "ultrasonic", Instance: "us1", Model: "HC-SR04", Channel: "distance", Variable: "car_cm", Comment: "车辆距离 cm"},
+		},
+		Conditions: []exCond{
+			{Label: "刷卡缴费成功？", Condition: "key0_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "paid = 1", map[string]string{"variable": "paid", "value": "1"}),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "100", "刷卡提示音"),
+					actTcpSend("USART2", "CARD_PAY", "上传缴费记录"),
+				}},
+			{Label: "车辆到位且已缴费开闸？", Condition: "car_cm > 0 && car_cm < 30 && paid == 1",
+				True: []exAct{
+					actWrite("servo", "barrier", "SG90", "angle", "90", "抬起道闸"),
+					actWrite("relay", "parking_lock", "继电器模块", "on_off", "1", "打开车位锁"),
+					actWrite("led", "led1", "LED", "on_off", "1", "放行指示"),
+					actTcpSend("USART2", "CAR_PASS", "上传车辆放行记录"),
+				}},
+			{Label: "车辆已通过落杆？", Condition: "car_cm >= 40 && paid == 1",
+				True: []exAct{
+					actWrite("servo", "barrier", "SG90", "angle", "0", "降下道闸"),
+					actBlock("flow.set", "paid = 0", map[string]string{"variable": "paid", "value": "0"}),
+					actWrite("led", "led1", "LED", "on_off", "0", "关闭放行指示"),
+				}},
+			{Label: "车辆靠近但未缴费？", Condition: "car_cm > 0 && car_cm < 30 && paid == 0",
+				True: []exAct{
+					actWrite("servo", "barrier", "SG90", "angle", "0", "道闸保持关闭"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "120", "请刷卡提示"),
+					actWrite("led", "led1", "LED", "on_off", "0", "等待缴费指示"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "SMART PARKING"},
+			{Text: "CAR:%dcm", Args: "car_cm"},
+			{Text: "PAID:%d", Args: "paid"},
+			{Text: "KEY:%d", Args: "key0_event"},
+		},
+		Telemetry: "CAR=%d PAID=%d KEY=%d", TelemetryArgs: "car_cm, paid, key0_event",
+		Vars: []exVar{{Name: "paid", Init: "0", Comment: "刷卡缴费状态 1=已缴费"}},
+	},
+	{
+		ID: "example-medication-reminder", Name: "老年人智能服药提醒与药量监测", Badge: "服药提醒",
+		Desc: "老年人智能服药提醒与药量监测：HX711 称重传感器(PA0 DT/PA1 SCK) 实时监测药盒剩余药量，SG90 舵机(PA6) 驱动分药机构按剂量出药，蜂鸣器(PB12) 与 LED(PC13) 到时/缺药提醒，按键(PA11) 确认已服药；药量低于阈值时自动分药并声光提醒，OLED(I2C1 0x3C) 显示药盒重量/提醒状态/确认状态；USART1 输出服药记录，可用于家庭养老远程监护。",
+		Comps: []exComp{
+			{Component: "weight", Instance: "scale1", Model: "HX711", Pin: "PA0", Pin2: "PA1", Bus: "GPIO", Label: "药盒称重 HX711 (PA0/PA1)"},
+			{Component: "servo", Instance: "dispenser", Model: "SG90", Pin: "PA6", Bus: "PWM", Label: "分药机构舵机 SG90 (PA6)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "服药提醒蜂鸣器 (PB12)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "服药提醒指示灯 (PC13)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA11", Label: "确认服药按键 (PA11)"}},
+		Reads: []exRead{
+			{Component: "weight", Instance: "scale1", Model: "HX711", Channel: "weight", Variable: "med_weight", Comment: "药盒重量原始值"},
+		},
+		Conditions: []exCond{
+			{Label: "确认已服药？", Condition: "key0_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "remind_flag = 0", map[string]string{"variable": "remind_flag", "value": "0"}),
+					actBlock("flow.set", "take_count = take_count + 1", map[string]string{"variable": "take_count", "value": "take_count + 1"}),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "60", "服药确认提示"),
+					actWrite("servo", "dispenser", "SG90", "angle", "0", "分药机构复位"),
+				}},
+			{Label: "药量不足需要提醒？", Condition: "med_weight < 1000 && key0_event != 3",
+				True: []exAct{
+					actBlock("flow.set", "remind_flag = 1", map[string]string{"variable": "remind_flag", "value": "1"}),
+					actWrite("led", "led1", "LED", "on_off", "1", "缺药提醒灯亮"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "180", "服药提醒"),
+					actWrite("servo", "dispenser", "SG90", "angle", "90", "舵机分药"),
+				}},
+			{Label: "药量充足？", Condition: "med_weight >= 1000 && remind_flag == 0",
+				True: []exAct{
+					actWrite("led", "led1", "LED", "on_off", "0", "关闭提醒灯"),
+					actWrite("servo", "dispenser", "SG90", "angle", "0", "分药机构待机"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "MED REMINDER"},
+			{Text: "WEIGHT:%d", Args: "med_weight"},
+			{Text: "REMIND:%d", Args: "remind_flag"},
+			{Text: "TAKEN:%d", Args: "take_count"},
+		},
+		Telemetry: "WEIGHT=%d REMIND=%d TAKEN=%d", TelemetryArgs: "med_weight, remind_flag, take_count",
+		Vars: []exVar{
+			{Name: "remind_flag", Init: "0", Comment: "服药提醒标志"},
+			{Name: "take_count", Init: "0", Comment: "累计确认服药次数"},
+		},
+	},
+	{
+		ID: "example-secondhand-terminal", Name: "校园二手物品平台", Badge: "二手寄售终端",
+		Desc: "面向 Python(Django/Flask) 校园二手物品平台的 STM32 寄售终端：HX711 称重(PA0/PA1) 采集寄售物品重量，KEY1(PA8) 一键发布、KEY2(PA11) 确认上架；OLED(I2C1 0x3C) 显示物品重量/估算价格/发布状态；继电器(PB8) 控制寄售柜门开启，蜂鸣器(PB12) 操作提示，ESP-01S(USART2) 通过 WiFi 发送 `PUBLISH_OK` 与重量价格数据给 Python 平台，平台完成物品登记、估价与订单展示；Python 服务端提供 REST API 接收终端数据。",
+		Comps: []exComp{
+			{Component: "weight", Instance: "scale1", Model: "HX711", Pin: "PA0", Pin2: "PA1", Bus: "GPIO", Label: "寄售物品称重 HX711 (PA0/PA1)"},
+			{Component: "relay", Instance: "cabinet", Model: "继电器模块", Pin: "PB8", Bus: "GPIO", Label: "寄售柜门继电器 (PB8)"},
+			{Component: "buzzer", Instance: "buzzer1", Model: "有源蜂鸣器", Pin: "PB12", Bus: "GPIO", Label: "操作提示蜂鸣器 (PB12)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA8", Label: "发布物品按键 (PA8)"}, {Index: 1, Pin: "PA11", Label: "确认上架按键 (PA11)"}},
+		ESP:  &exESP{Bus: "USART2", CloudData: "PUBLISH_OK"},
+		Reads: []exRead{
+			{Component: "weight", Instance: "scale1", Model: "HX711", Channel: "weight", Variable: "item_weight", Comment: "寄售物品重量原始值"},
+		},
+		Conditions: []exCond{
+			{Label: "称重并估算价格？", Condition: "item_weight > 0",
+				True: []exAct{
+					actBlock("flow.set", "price = item_weight / 10", map[string]string{"variable": "price", "value": "item_weight / 10"}),
+				}},
+			{Label: "发布按键按下？", Condition: "key0_event == 3",
+				True: []exAct{
+					actWrite("relay", "cabinet", "继电器模块", "on_off", "1", "打开寄售柜门"),
+					actWrite("buzzer", "buzzer1", "有源蜂鸣器", "beep", "100", "发布提示音"),
+					actTcpSend("USART2", "PUBLISH_OK", "上传物品发布到 Python 平台"),
+					actBlock("flow.set", "listed = 1", map[string]string{"variable": "listed", "value": "1"}),
+				}},
+			{Label: "确认上架按键？", Condition: "key1_event == 3",
+				True: []exAct{
+					actWrite("relay", "cabinet", "继电器模块", "on_off", "0", "关闭寄售柜门"),
+					actBlock("flow.set", "listed = 2", map[string]string{"variable": "listed", "value": "2"}),
+					actTcpSend("USART2", "ITEM_CONFIRMED", "上传确认上架"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "CAMPUS SECONDHAND"},
+			{Text: "W:%d PRICE:%d", Args: "item_weight, price"},
+			{Text: "STATE:%d", Args: "listed"},
+			{Text: "KEY:%d/%d", Args: "key0_event, key1_event"},
+		},
+		Telemetry: "WEIGHT=%d PRICE=%d STATE=%d KEY=%d/%d", TelemetryArgs: "item_weight, price, listed, key0_event, key1_event",
+		Vars: []exVar{
+			{Name: "price", Init: "0", Comment: "估价 = 重量/10"},
+			{Name: "listed", Init: "0", Comment: "0未发布/1已发布/2已确认上架"},
+		},
+	},
+	{
+		ID: "example-turtle-vision", Name: "乌龟养殖环境图像检测", Badge: "乌龟养殖图像检测",
+		Desc: "乌龟养殖环境图像检测：MaixCam/K210 视觉模块(USART2 PA2 TX/PA3 RX) 采集养殖箱图像并输出目标检测测距帧，STM32 解析乌龟目标距离与像素宽高判断是否有龟/活动量，DHT11(PA11) 采集环境温湿度，水位传感器(PA0 ADC) 监测箱内水位；温度偏低时双档加热模块(PB0/PB1) 加热、水位过低停止循环水泵(PA6) 并提示，LED(PC13) 指示检测状态；ESP-01S(USART3 PB10/PB11) 将图像检测结果和环境数据上传喂养管理平台；OLED 显示距离/像素宽/温湿度/水位。",
+		Comps: []exComp{
+			{Component: "wireless_uart", Instance: "cam", Model: "无线模块", Bus: "USART2", TX: "PA2", RX: "PA3", Pin: "-", Label: "MaixCam 图像识别串口 (USART2 PA2/PA3)"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Pin: "PA11", Bus: "GPIO", Label: "养殖环境温湿度 DHT11 (PA11)"},
+			{Component: "liquid_level", Instance: "water1", Model: "水位传感器", Pin: "PA0", Bus: "ADC1", Label: "养殖箱水位传感器 (PA0 ADC1_CH0)"},
+			{Component: "heater", Instance: "heater1", Model: "加热模块", Pin: "PB0", Pin2: "PB1", Bus: "GPIO", Label: "龟箱双档加热 (PB0/PB1)"},
+			{Component: "pump", Instance: "pump1", Model: "水泵", Pin: "PA6", Bus: "TIM3", Label: "循环/过滤水泵 (PA6 TIM3_CH1)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "检测状态指示灯 (PC13)"},
+		},
+		ESP: &exESP{Bus: "USART3", CloudData: "TURTLE_ENV_DATA"},
+		PreActs: []exAct{
+			actBlock("vision.range_parse", "解析视觉目标测距/像素宽高 (USART2)", map[string]string{
+				"instance": "USART2", "distance_var": "turtle_cm_x100", "width_var": "turtle_w", "height_var": "turtle_h", "valid_var": "vision_valid",
+			}),
+		},
+		Reads: []exRead{
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "temperature_x10", Variable: "temp_x10", Comment: "养殖温度 ×10 ℃"},
+			{Component: "dht", Instance: "dht1", Model: "DHT11", Channel: "humidity", Variable: "humi", Comment: "环境湿度 %RH"},
+			{Component: "liquid_level", Instance: "water1", Model: "水位传感器", Channel: "percent", Variable: "water_pct", Comment: "养殖箱水位 0~100%"},
+		},
+		Conditions: []exCond{
+			{Label: "图像检测到乌龟目标？", Condition: "vision_valid == 1 && turtle_w > 20",
+				True: []exAct{
+					actWrite("led", "led1", "LED", "on_off", "1", "检测到乌龟指示灯"),
+					actTcpSend("USART3", "TURTLE_DETECTED", "上传图像检测结果"),
+					actBlock("flow.set", "turtle_count = turtle_count + 1", map[string]string{"variable": "turtle_count", "value": "turtle_count + 1"}),
+				}},
+			{Label: "环境温度偏低加热？", Condition: "temp_x10 > 0 && temp_x10 < 240",
+				True:  []exAct{actWrite("heater", "heater1", "加热模块", "low", "1", "加热一档保温")},
+				False: []exAct{actWrite("heater", "heater1", "加热模块", "off", "0", "停止加热")}},
+			{Label: "水位充足启动循环过滤？", Condition: "water_pct >= 30",
+				True:  []exAct{actWrite("pump", "pump1", "水泵", "speed", "60", "循环水泵运行")},
+				False: []exAct{actWrite("pump", "pump1", "水泵", "speed", "0", "低水位停泵")}},
+		},
+		OLED: []exLine{
+			{Text: "TURTLE VISION"},
+			{Text: "DET:%d W:%d", Args: "vision_valid, turtle_w"},
+			{Text: "T:%dC H:%d%%", Args: "(temp_x10 / 10), humi"},
+			{Text: "WATER:%d%%", Args: "water_pct"},
+		},
+		Telemetry: "VALID=%d W=%d H=%d CNT=%d T=%d HUM=%d WATER=%d", TelemetryArgs: "vision_valid, turtle_w, turtle_h, turtle_count, temp_x10, humi, water_pct",
+		Vars: []exVar{
+			{Name: "turtle_cm_x100", Init: "0", Comment: "目标距离 ×100 cm"},
+			{Name: "turtle_w", Init: "0", Comment: "目标像素宽"},
+			{Name: "turtle_h", Init: "0", Comment: "目标像素高"},
+			{Name: "vision_valid", Init: "0", Comment: "视觉有效帧标志"},
+			{Name: "turtle_count", Init: "0", Comment: "累计检测到乌龟次数"},
+		},
+	},
+	{
+		ID: "example-indoor-ventilation", Name: "室内智能通风", Badge: "室内智能通风",
+		Desc: "室内智能通风系统：JW01 CO2 传感器(USART3 PB10/PB11) 采集室内 CO2 浓度，SHT30(I2C1 0x44) 采集温湿度，MQ-135(PA0 ADC) 检测空气异味；CO2 >1000ppm 或异味超限自动开启排风风扇(PA6 TIM3_CH1 PWM) 并把新风阀舵机(PA1) 开到 90°，空气质量恢复后自动关闭；KEY1(PA8) 切换强力换气，KEY2(PB12) 手动停风机，LED(PC13) 运行指示，ESP-01S(USART2) 上传室内空气质量；OLED 显示 CO2/TVOC/温湿度/阀门状态。",
+		Comps: []exComp{
+			{Component: "co2_uart", Instance: "co2_1", Model: "JW01", Bus: "USART3", TX: "PB10", RX: "PB11", Pin: "-", Label: "JW01 CO2 传感器 (USART3 PB10/PB11)"},
+			{Component: "th_i2c", Instance: "sht1", Model: "SHT30", Bus: "I2C1", Address: "0x44", SCL: "PB6", SDA: "PB7", Label: "温湿度 SHT30 (I2C1 0x44)"},
+			{Component: "mq_gas", Instance: "mq135", Model: "MQ-135", Pin: "PA0", Bus: "ADC1", Label: "MQ-135 空气异味 (PA0 ADC1_CH0)"},
+			{Component: "fan", Instance: "fan1", Model: "风扇", Pin: "PA6", Bus: "TIM3", Label: "排风风扇 (PA6 TIM3_CH1)"},
+			{Component: "servo", Instance: "valve", Model: "SG90", Pin: "PA1", Bus: "PWM", Label: "新风阀舵机 SG90 (PA1)"},
+			{Component: "led", Instance: "led1", Model: "LED", Pin: "PC13", Bus: "GPIO", Label: "通风运行指示灯 (PC13)"},
+		},
+		Keys: []exKey{{Index: 0, Pin: "PA8", Label: "强力换气按键 (PA8)"}, {Index: 1, Pin: "PB12", Label: "停止通风按键 (PB12)"}},
+		ESP:  &exESP{Bus: "USART2", CloudData: "INDOOR_AIR_DATA"},
+		Reads: []exRead{
+			{Component: "co2_uart", Instance: "co2_1", Model: "JW01", Channel: "co2", Variable: "co2_ppm", Comment: "CO2 浓度 ppm"},
+			{Component: "th_i2c", Instance: "sht1", Model: "SHT30", Channel: "temperature", Variable: "temp_c", Comment: "室内温度 ℃"},
+			{Component: "th_i2c", Instance: "sht1", Model: "SHT30", Channel: "humidity", Variable: "humi", Comment: "室内湿度 %RH"},
+			{Component: "mq_gas", Instance: "mq135", Model: "MQ-135", Channel: "ppm", Variable: "air_ppm", Comment: "异味气体 ppm 估算"},
+		},
+		Conditions: []exCond{
+			{Label: "按键切换到强力换气？", Condition: "key0_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "boost = 1 - boost", map[string]string{"variable": "boost", "value": "1 - boost"}),
+				}},
+			{Label: "手动停止通风？", Condition: "key1_event == 3",
+				True: []exAct{
+					actBlock("flow.set", "boost = 0", map[string]string{"variable": "boost", "value": "0"}),
+					actBlock("flow.set", "stop_flag = 1", map[string]string{"variable": "stop_flag", "value": "1"}),
+				}},
+			{Label: "CO2/异味超标或强力换气？", Condition: "co2_ppm > 1000 || air_ppm > 800 || boost == 1",
+				True: []exAct{
+					actBlock("flow.set", "stop_flag = 0", map[string]string{"variable": "stop_flag", "value": "0"}),
+					actWrite("fan", "fan1", "风扇", "speed", "100", "排风风扇全速"),
+					actWrite("servo", "valve", "SG90", "angle", "90", "新风阀全开"),
+					actWrite("led", "led1", "LED", "on_off", "1", "通风指示灯亮"),
+					actTcpSend("USART2", "INDOOR_VENT_ON", "上传通风状态"),
+				}},
+			{Label: "空气良好且未强力换气？", Condition: "co2_ppm <= 800 && air_ppm <= 600 && boost == 0",
+				True: []exAct{
+					actWrite("fan", "fan1", "风扇", "speed", "0", "关闭排风"),
+					actWrite("servo", "valve", "SG90", "angle", "0", "新风阀关闭"),
+					actWrite("led", "led1", "LED", "on_off", "0", "通风指示灯灭"),
+				}},
+		},
+		OLED: []exLine{
+			{Text: "INDOOR VENT"},
+			{Text: "CO2:%dppm", Args: "co2_ppm"},
+			{Text: "T:%dC H:%d%%", Args: "temp_c, humi"},
+			{Text: "AIR:%d BOOST:%d", Args: "air_ppm, boost"},
+		},
+		Telemetry: "CO2=%d T=%d H=%d AIR=%d BOOST=%d STOP=%d", TelemetryArgs: "co2_ppm, temp_c, humi, air_ppm, boost, stop_flag",
+		Vars: []exVar{
+			{Name: "boost", Init: "0", Comment: "强力换气标志"},
+			{Name: "stop_flag", Init: "0", Comment: "手动停止标志"},
+		},
+	},
+}
