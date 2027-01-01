@@ -48,9 +48,6 @@ func TestChipSDKSummaryMatchesCatalog(t *testing.T) {
 		{"CH32V307VCT6", "RISC-V GCC"},
 	}
 	for _, tc := range cases {
-		if tc.name == "STM32F103C8T6" && !hasLocalSDKPack("stm32f1-hal") {
-			continue
-		}
 		s := ChipSDKSummary(tc.name)
 		if !s.OK {
 			t.Fatalf("%s should resolve to a device support package", tc.name)
@@ -65,10 +62,8 @@ func TestChipSDKSummaryMatchesCatalog(t *testing.T) {
 			t.Fatalf("%s cached SDK summary changed: %+v vs %+v", tc.name, again, s)
 		}
 	}
-	if hasLocalSDKPack("stm32f1-hal") {
-		if s := ChipSDKSummary("STM32F103C8T6"); s.PackID == "" || s.Target == "" {
-			t.Fatalf("SDK summary should expose pack id and target for tooltips: %+v", s)
-		}
+	if s := ChipSDKSummary("STM32F103C8T6"); s.PackID == "" || s.Target == "" {
+		t.Fatalf("SDK summary should expose pack id and target for tooltips: %+v", s)
 	}
 }
 

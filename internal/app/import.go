@@ -1,0 +1,645 @@
+//go:build !js || import_worker
+
+package app
+
+import (
+	"bytes"
+	"encoding/base64"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+)
+
+func hasNulByte(data []byte) bool {
+	for _, b := range data {
+		if b == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+var maxImportedBytes = 48 * 1024 * 1024
+var maxImportedFiles = 3000
+
+var textExtensions = map[string]bool{
+	".c": true, ".h": true, ".cpp": true, ".cc": true, ".cxx": true, ".hpp": true, ".hh": true,
+	".s": true, ".S": true, ".a51": true, ".A51": true, ".a251": true, ".A251": true,
+	".uvprojx": true, ".uvoptx": true, ".uvproj": true, ".uvopt": true,
+	".ioc": true, ".ld": true, ".sct": true, ".icf": true, ".ini": true, ".txt": true,
+	".md": true, ".json": true, ".cmake": true, ".mk": true, ".py": true, ".bat": true,
+	".sh": true, ".xml": true, ".yaml": true, ".yml": true, ".toml": true, ".cfg": true,
+	".conf": true, ".inl": true, ".inc": true, ".asm": true, ".dts": true, ".dtsi": true,
+}
+
+var skipImportDirs = map[string]bool{
+	".git": true, ".svn": true, ".hg": true, "node_modules": true, "__pycache__": true,
+	"objects": true, "listings": true, "build": true, "debug": true, "release": true,
+	"rte": true, ".vs": true, ".idea": true, "out": true, "target": true,
+}
+
+var skipParseDirs = map[string]bool{
+	"drivers": true, "hal": true, "cmsis": true, "stm32f10x_fwlib": true, "stm32f4xx_fwlib": true,
+	"stm32f0xx_fwlib": true, "stm32f3xx_fwlib": true, "usmart": true, "middlewares": true,
+	"sdk": true, "libraries": true, "library": true, "freertos": true,
+	"rt-thread": true, "rtthread": true, "zephyr": true, "esp-idf": true, "tools": true,
+	"mdkproject": true, "mdk-arm": true, "toolchain": true, "assets": true, "docs": true,
+}
+
+var skipFuncPrefixes = []string{}
+
+// normalizeImportedArchive strips ARMCC debug info and normalizes the ELF
+// symbol table ordering inside legacy Keil .lib archives so GNU ld accepts
+// their object members. Falls back to the original bytes when objcopy is not
+// available or the file is not an archive.
+func normalizeImportedArchive(raw []byte) []byte {
+	if !bytes.HasPrefix(raw, []byte("!<arch>\n")) {
+		return raw
+	}
+	objcopy, err := exec.LookPath("arm-none-eabi-objcopy")
+	if err != nil {
+		objcopy = ""
+		for _, cand := range []string{
+			`D:\arm-gnu-toolchain\bin\arm-none-eabi-objcopy.exe`,
+			`C:\Program Files (x86)\GNU Arm Embedded Toolchain\bin\arm-none-eabi-objcopy.exe`,
+		} {
+			if st, serr := os.Stat(cand); serr == nil && !st.IsDir() {
+				objcopy = cand
+				break
+			}
+		}
+	}
+	if objcopy == "" {
+		return raw
+	}
+	dir, err := os.MkdirTemp("", "tilemcu-lib-*")
+	if err != nil {
+		return raw
+	}
+	defer os.RemoveAll(dir)
+	inPath := filepath.Join(dir, "in.lib")
+	outPath := filepath.Join(dir, "out.lib")
+	if err := os.WriteFile(inPath, raw, 0o644); err != nil {
+		return raw
+	}
+	cmd := exec.Command(objcopy, "--strip-debug", inPath, outPath)
+	if err := cmd.Run(); err != nil {
+		return raw
+	}
+	outRaw, err := os.ReadFile(outPath)
+	if err != nil || len(outRaw) == 0 || !bytes.HasPrefix(outRaw, []byte("!<arch>\n")) {
+		return raw
+	}
+	return outRaw
+}
+
+func ImportProjectFromFolder(root string) (*Project, *ImportReport, error) {
+	root = strings.TrimSpace(root)
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() {
+		root = filepath.Dir(root)
+	}
+	absRoot, _ := filepath.Abs(root)
+	report := &ImportReport{Folder: absRoot}
+
+	// 1) If the folder is (or contains) a TileMCU project file, load it directly.
+	for _, cand := range projectDocFolderCandidates(absRoot) {
+		raw, err := os.ReadFile(cand)
+		if err != nil {
+			continue
+		}
+		p, err := DecodeProjectFile(raw)
+		if err == nil {
+			p.NormalizeForChip()
+			report.Mode = "TileMCU 工程文件"
+			report.Chip = p.Chip
+			report.FilesKept = len(p.ImportedFiles) + len(p.ImportedBin)
+			report.Functions = 0
+			report.Routines = len(p.Routines)
+			report.Notes = append(report.Notes, "已直接载入 TileMCU 工程："+cand)
+			return p, report, nil
+		}
+	}
+
+	projectName := filepath.Base(absRoot)
+	report.Mode = "C / Keil 工程识别"
+	c := newImportCollector(projectName, report)
+	c.chip = DetectChipFromText(absRoot)
+
+	_ = filepath.WalkDir(absRoot, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(absRoot, p)
+		if err != nil || rel == "." {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			name := strings.ToLower(d.Name())
+			if skipImportDirs[name] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if c.filesKept >= maxImportedFiles || c.totalBytes >= maxImportedBytes {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		base := d.Name()
+		isLib := ext == ".lib" || ext == ".a"
+		isSpecial := strings.EqualFold(base, "Makefile") || strings.EqualFold(base, "CMakeLists.txt") || strings.EqualFold(base, "Kconfig") || strings.EqualFold(base, "prj.conf")
+		if !textExtensions[ext] && !isSpecial && !isLib {
+			return nil
+		}
+		info, err := d.Info()
+		limit := int64(768 * 1024)
+		if isLib {
+			limit = 32 * 1024 * 1024
+		}
+		if err != nil || info.Size() > limit {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		c.addFile(relSlash, raw)
+		return nil
+	})
+
+	return c.build(absRoot, func(cfg *KeilConfig) int {
+		return captureExternalKeilDependencies(absRoot, cfg, c.importedFiles, c.importedBin, c.importedRaw, c.importedEncoding)
+	})
+}
+func projectDocFolderCandidates(absRoot string) []string {
+	cands := []string{
+		filepath.Join(absRoot, "project.tilemcu.json"),
+		filepath.Join(absRoot, "TileMCU", "project.tilemcu.json"),
+		filepath.Join(absRoot, "tilemcu.project.json"),
+	}
+	for _, dir := range []string{absRoot, filepath.Join(absRoot, "TileMCU")} {
+		matches, _ := filepath.Glob(filepath.Join(dir, "*.tilemcu"))
+		sort.Strings(matches)
+		cands = append(cands, matches...)
+	}
+	return cands
+}
+
+func isExternalKeilPath(rel string) bool {
+	rel = strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
+	return rel == ".." || strings.HasPrefix(rel, "../")
+}
+
+func keilDependencyInternalPath(rel string) (string, bool) {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))
+	if !strings.HasPrefix(clean, "../") && clean != ".." {
+		return "", false
+	}
+	for strings.HasPrefix(clean, "../") {
+		clean = strings.TrimPrefix(clean, "../")
+	}
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.Contains(clean, ":") {
+		return "", false
+	}
+	return "_keil_deps/" + clean, true
+}
+
+// captureExternalKeilDependencies brings shared driver folders referenced by a
+// Keil project (e.g. ../../Libraries and ../../Utilities) into the imported
+// project so the exported tree is self-contained and compilable.
+func captureExternalKeilDependencies(absRoot string, cfg *KeilConfig, importedFiles, importedBin, importedRaw, importedEncoding map[string]string) int {
+	if cfg == nil || !cfg.Found {
+		return 0
+	}
+	added := 0
+	const maxDepFiles = 600
+	readText := func(orig string) (string, string, string, bool) {
+		data, err := os.ReadFile(orig)
+		if err != nil || len(data) == 0 || len(data) > 2*1024*1024 || hasNulByte(data) {
+			return "", "", "", false
+		}
+		if utf8.Valid(data) {
+			return string(data), "", "", true
+		}
+		if decoded, derr := simplifiedchinese.GBK.NewDecoder().Bytes(data); derr == nil && utf8.Valid(decoded) && !hasNulByte(decoded) {
+			return string(decoded), "gbk", base64.StdEncoding.EncodeToString(data), true
+		}
+		return "", "", "", false
+	}
+	addFile := func(origRel, internal string) bool {
+		if _, ok := importedFiles[internal]; ok {
+			return true
+		}
+		if _, ok := importedBin[internal]; ok {
+			return true
+		}
+		if added >= maxDepFiles {
+			return false
+		}
+		text, enc, rawB64, ok := readText(filepath.Join(absRoot, filepath.FromSlash(origRel)))
+		if !ok {
+			return false
+		}
+		importedFiles[internal] = text
+		if enc == "gbk" {
+			importedEncoding[internal] = "gbk"
+			if rawB64 != "" {
+				importedRaw[internal] = rawB64
+			}
+		}
+		added++
+		return true
+	}
+	for i, src := range cfg.SourceFiles {
+		if !isExternalKeilPath(src) {
+			continue
+		}
+		internal, ok := keilDependencyInternalPath(src)
+		if !ok {
+			continue
+		}
+		if addFile(src, internal) {
+			cfg.SourceFiles[i] = internal
+		}
+	}
+	for i, inc := range cfg.IncludePaths {
+		if !isExternalKeilPath(inc) {
+			continue
+		}
+		dir := filepath.Join(absRoot, filepath.FromSlash(inc))
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		count := 0
+		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || added >= maxDepFiles {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			if ext != ".h" && ext != ".inc" && ext != ".c" {
+				return nil
+			}
+			relToRoot, rerr := filepath.Rel(absRoot, p)
+			if rerr != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(relToRoot)
+			internal, ok := keilDependencyInternalPath(relSlash)
+			if !ok {
+				return nil
+			}
+			if addFile(relSlash, internal) {
+				count++
+			}
+			return nil
+		})
+		internalDir, ok := keilDependencyInternalPath(inc)
+		if ok && count > 0 {
+			cfg.IncludePaths[i] = internalDir
+		}
+	}
+	return added
+}
+
+// ImportSourceFile imports a single .c/.h source file (file-level import) into
+// a fresh TileMCU project. C files are split into functions and reverse-parsed
+// into visual blocks; headers are kept verbatim as native file-scope code.
+func ImportSourceFile(path string) (*Project, *ImportReport, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info.IsDir() {
+		return ImportProjectFromFolder(abs)
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return importSourceFromBytes(filepath.Base(abs), raw, filepath.Dir(abs))
+}
+
+// ImportSourceFileFromMemory imports a single source file picked in the
+// browser, where only the file name and bytes are available.
+func ImportSourceFileFromMemory(base string, raw []byte) (*Project, *ImportReport, error) {
+	base = path.Base(strings.ReplaceAll(strings.TrimSpace(base), "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		base = "imported.c"
+	}
+	return importSourceFromBytes(base, raw, "")
+}
+
+func importSourceFromBytes(base string, raw []byte, displayDir string) (*Project, *ImportReport, error) {
+	text := ""
+	enc := ""
+	if utf8.Valid(raw) {
+		text = string(raw)
+	} else if decoded, derr := simplifiedchinese.GBK.NewDecoder().Bytes(raw); derr == nil && utf8.Valid(decoded) && !hasNulByte(decoded) {
+		text = string(decoded)
+		enc = "gbk"
+	} else {
+		text = strings.ToValidUTF8(string(raw), "?")
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	reportPath := base
+	if displayDir != "" {
+		reportPath = filepath.Join(displayDir, base)
+	}
+	report := &ImportReport{Folder: reportPath, Mode: "单文件导入"}
+
+	if ext == ".ino" {
+		proj, err := importInoSketch(base, text, displayDir, report)
+		if err == nil {
+			report.Notes = append(report.Notes, proj.ImportNotes...)
+			return proj, report, nil
+		}
+	}
+
+	chip := DetectChipFromText(text)
+	if chip == nil {
+		chip = ChipByName(DefaultChipName)
+		report.Notes = append(report.Notes, "未在文件中识别到芯片型号，默认使用 "+DefaultChipName)
+	}
+	report.Chip = chip.Name
+
+	proj := NewProject(name, chip.Name)
+	proj.ImportedFrom = displayDir
+	proj.ImportedFiles = map[string]string{base: text}
+	if enc == "gbk" {
+		proj.ImportedEncoding = map[string]string{base: "gbk"}
+	}
+	mainRoutine := proj.Main()
+	mainRoutine.Blocks = []*Block{}
+	mainRoutine.Edges = []Edge{}
+	mainRoutine.Imported = true
+
+	moduleHits := map[string]bool{}
+	detectModules(strings.ToLower(base), strings.ToLower(text), moduleHits)
+	for _, m := range ListModules() {
+		if moduleHits[m.Name] {
+			report.Modules = append(report.Modules, m.Name)
+		}
+	}
+
+	if ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".ino" {
+		funcs := extractFuncsFromTexts(map[string]string{base: text})
+		report.Functions = len(funcs)
+		mainFound, subCount := buildRoutinesFromFuncs(proj, funcs, report)
+		if len(funcs) == 0 {
+			b := &Block{ID: proj.NextBlockID(), Type: "code.raw", Label: "导入的源码 " + base, Params: map[string]string{"code": strings.TrimSpace(text)}}
+			mainRoutine.Blocks = append(mainRoutine.Blocks, b)
+			report.FallbackBlocks++
+		}
+		proj.ImportNotes = append(proj.ImportNotes, "单文件导入："+base+"，拆分函数 "+itoa(len(funcs))+" 个（main + "+itoa(subCount)+" 个子程序）")
+		proj.ImportNotes = append(proj.ImportNotes, "逆向图形化：已识别并转换为图形块 "+itoa(report.PatternBlocks)+" 个；无法识别的语句以原生 C 代码块无损保留 "+itoa(report.FallbackBlocks)+" 个")
+		if !mainFound && len(funcs) > 0 {
+			proj.ImportNotes = append(proj.ImportNotes, "文件中没有 main()，函数已全部拆分为左侧子程序画布")
+		}
+	} else {
+		// Headers and other text files: preserve full contents in a native
+		// file-scope block so they stay visible and editable.
+		b := &Block{ID: proj.NextBlockID(), Type: "code.global", Label: "导入的文件 " + base, Params: map[string]string{"code": strings.TrimSpace(text)}}
+		mainRoutine.Blocks = append(mainRoutine.Blocks, b)
+		report.FallbackBlocks = 1
+		proj.ImportNotes = append(proj.ImportNotes, "单文件导入："+base+"，已作为原生 C 代码块保留在文件作用域")
+	}
+	proj.AutoLayout(mainRoutine)
+	report.FilesKept = 1
+	report.Routines = len(proj.Routines)
+	report.Notes = append(report.Notes, proj.ImportNotes...)
+	return proj, report, nil
+}
+func extractFuncsFromTexts(analysis map[string]string) []CFunc {
+	paths := make([]string, 0, len(analysis))
+	for rel := range analysis {
+		paths = append(paths, rel)
+	}
+	sort.SliceStable(paths, func(i, j int) bool {
+		pi, pj := importFilePriority(paths[i]), importFilePriority(paths[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return paths[i] < paths[j]
+	})
+	funcs := []CFunc{}
+	for _, rel := range paths {
+		fs := ExtractCFunctions(analysis[rel])
+		for _, f := range fs {
+			if shouldSkipImportedFunction(f) {
+				continue
+			}
+			f.File = filepath.ToSlash(rel)
+			funcs = append(funcs, f)
+			if len(funcs) >= 5000 {
+				return funcs
+			}
+		}
+	}
+	return funcs
+}
+
+// buildRoutinesFromFuncs creates routine entries for imported functions and
+// reverse-parses each body into visual blocks (with native C fallback).
+func buildRoutinesFromFuncs(proj *Project, funcs []CFunc, report *ImportReport) (bool, int) {
+	mainRoutine := proj.Main()
+	known := map[string]string{}
+	mainFound := false
+	var mainFunc *CFunc
+	subFuncs := []*CFunc{}
+	subRoutines := []*Routine{}
+	usedNames := map[string]bool{"main": true, "主程序": true}
+
+	for i := range funcs {
+		f := &funcs[i]
+		if f.Name == "main" {
+			if !mainFound {
+				mainFound = true
+				mainFunc = f
+				if report != nil {
+					report.DetectedMain = f.File + ":" + itoa(f.Line)
+				}
+			}
+			continue
+		}
+		name := f.Name
+		idBase := sanitizeCIdent(name)
+		if idBase == "" {
+			idBase = "func"
+		}
+		id := idBase
+		for n := 2; proj.RoutineByID(id) != nil || id == proj.MainRoutine; n++ {
+			id = idBase + "_" + itoa(n)
+		}
+		routineName := name
+		if usedNames[routineName] {
+			for n := 2; usedNames[routineName]; n++ {
+				routineName = name + "_" + itoa(n)
+			}
+		}
+		usedNames[routineName] = true
+		r := &Routine{
+			ID:        id,
+			Name:      routineName,
+			Signature: f.Signature,
+			Imported:  true,
+			SourceRef: f.File + ":" + itoa(f.Line),
+			Blocks:    []*Block{},
+			Edges:     []Edge{},
+		}
+		proj.Routines = append(proj.Routines, r)
+		if _, exists := known[name]; !exists {
+			known[name] = id
+		}
+		subFuncs = append(subFuncs, f)
+		subRoutines = append(subRoutines, r)
+	}
+
+	if mainFound && mainFunc != nil {
+		mainRoutine.SourceRef = mainFunc.File + ":" + itoa(mainFunc.Line)
+		stats := ParseImportedBody(proj, mainRoutine, mainFunc.Body, known)
+		if report != nil {
+			report.PatternBlocks += stats.Matched
+			report.FallbackBlocks += stats.Fallback
+		}
+		proj.AutoLayout(mainRoutine)
+	}
+	for idx, r := range subRoutines {
+		f := subFuncs[idx]
+		stats := ParseImportedBody(proj, r, f.Body, known)
+		if report != nil {
+			report.PatternBlocks += stats.Matched
+			report.FallbackBlocks += stats.Fallback
+		}
+		proj.AutoLayout(r)
+	}
+	return mainFound, len(proj.Routines)
+}
+
+func importFilePriority(rel string) int {
+	low := strings.ToLower(rel)
+	base := filepath.Base(low)
+	if base == "main.c" || base == "main.cpp" {
+		return 0
+	}
+	if strings.Contains(low, "firmware") || strings.Contains(low, "app") || strings.Contains(low, "user") ||
+		strings.Contains(low, "bsp") || strings.Contains(low, "hal_compat") || strings.HasPrefix(low, "src/") {
+		return 1
+	}
+	if strings.Contains(low, "radio") || strings.Contains(low, "driver") || strings.Contains(low, "pan312") {
+		return 2
+	}
+	return 3
+}
+
+func shouldParseSourceForImport(rel string) bool {
+	parts := strings.Split(strings.ToLower(rel), "/")
+	for i, seg := range parts {
+		if i == len(parts)-1 {
+			break
+		}
+		if skipParseDirs[seg] {
+			return false
+		}
+	}
+	base := strings.ToLower(parts[len(parts)-1])
+	if strings.HasPrefix(base, "startup_") || strings.HasPrefix(base, "core_cm") || strings.HasPrefix(base, "system_stm32") {
+		return false
+	}
+	// Generated board-support / runtime files are infrastructure, not user
+	// block routines. Parsing them used to create 100+ fake subroutines.
+	if base == "tile_platform.c" || base == "tile_hal.c" || base == "bsp_console.c" ||
+		strings.HasPrefix(base, "tilemcu_") || strings.HasPrefix(base, "bsp_") {
+		return false
+	}
+	if strings.HasPrefix(base, "stm32f10x_") && base != "stm32f10x_it.c" {
+		return false
+	}
+	if strings.HasPrefix(base, "stm32f1xx_hal_") || strings.HasPrefix(base, "stm32f4xx_hal_") {
+		return false
+	}
+	return true
+}
+
+func shouldSkipImportedFunction(f CFunc) bool {
+	if f.Name == "" || f.Name == "main" {
+		return false
+	}
+	// Keep every function defined in the project's own C files — including
+	// HAL callbacks (HAL_TIM_PeriodElapsedCallback / HAL_GPIO_EXTI_Callback),
+	// interrupt handlers and __-prefixed helpers. Vendor SDK files are already
+	// filtered earlier by shouldParseSourceForImport.
+	low := strings.ToLower(f.Name)
+	if strings.HasPrefix(low, "assert_") || strings.HasPrefix(low, "debug_") {
+		return true
+	}
+	return false
+}
+
+func detectModules(lowerRel, lowerText string, hits map[string]bool) {
+	mark := func(name string) {
+		if ModuleByName(name) != nil {
+			hits[name] = true
+		}
+	}
+	hay := lowerRel + "\n" + lowerText
+	for _, m := range ListModules() {
+		if strings.Contains(hay, strings.ToLower(m.Name)) {
+			hits[m.Name] = true
+		}
+	}
+	if strings.Contains(hay, "sx127") || strings.Contains(hay, "lora") {
+		mark("Ra-01")
+	}
+	if strings.Contains(hay, "sx126") {
+		mark("Ra-01S")
+	}
+	if strings.Contains(hay, "ra-02") {
+		mark("Ra-02")
+	}
+	if strings.Contains(hay, "nrf24") {
+		mark("NRF24L01P")
+	}
+	if strings.Contains(hay, "bk2425") {
+		mark("BK2425")
+	}
+	if strings.Contains(hay, "ci24r1") {
+		mark("CI24R1")
+	}
+	if strings.Contains(hay, "si24r1") {
+		mark("SI24R1")
+	}
+	if strings.Contains(hay, "ai-sg01") || strings.Contains(hay, "aisg01") || strings.Contains(hay, "sg01") {
+		mark("Ai-SG01")
+	}
+	if strings.Contains(hay, "bu01") {
+		mark("BU01")
+	}
+	if strings.Contains(hay, "bu03") {
+		mark("BU03")
+	}
+	if strings.Contains(hay, "bu04") {
+		mark("BU04")
+	}
+	if strings.Contains(hay, "uwb") {
+		mark("BU01")
+	}
+}

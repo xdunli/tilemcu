@@ -127,9 +127,6 @@ func TestSensorAndLowPowerHostCompile(t *testing.T) {
 }
 
 func TestSensorAndLowPowerRealExportCompile(t *testing.T) {
-	if !hasLocalSDKPack("stm32f1-hal") {
-		t.Skip("local stm32f1-hal SDK pack is not installed")
-	}
 	arm := `D:\arm-gnu-toolchain\bin\arm-none-eabi-gcc.exe`
 	makeTool := findMakeTool()
 	if makeTool == "" {
