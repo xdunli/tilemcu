@@ -2,72 +2,337 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TileMCU · 浏览器版</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0b0e0d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="TileMCU" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description" content="TileMCU 是一款面向嵌入式开发的图形化编程与工程管理工具，支持 STM32 / 8051 / RISC-V 等芯片的积木编程、AI 助手、引脚图、编译烧录和 Keil / CMake / Makefile 工程导出。" />
+    <meta name="keywords" content="TileMCU,嵌入式开发,单片机,STM32,8051,RISC-V,ESP32,图形化编程,积木编程,Keil,CMake,Makefile,LoRa,AI 助手" />
+    <meta name="author" content="xdunli" />
+    <meta name="application-name" content="TileMCU" />
+    <link rel="canonical" href="https://tilemcu.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TileMCU" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="TileMCU — 嵌入式 MCU 图形化编程与工程管理工具" />
+    <meta property="og:description" content="拖拽积木，实时生成代码，支持 AI 助手、引脚图、外设模组库与多平台工程导出。" />
+    <meta property="og:url" content="https://tilemcu.com/" />
+    <meta property="og:image" content="https://tilemcu.com/icon.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="TileMCU — 嵌入式 MCU 图形化编程与工程管理工具" />
+    <meta name="twitter:description" content="拖拽积木，实时生成代码，支持 AI 助手、引脚图、外设模组库与多平台工程导出。" />
+    <title>TileMCU — 嵌入式 MCU 图形化编程与工程管理工具</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "TileMCU",
+        "alternateName": "TileMCU 图形化 MCU 开发工具",
+        "url": "https://tilemcu.com/",
+        "description": "面向嵌入式开发的图形化编程与工程管理工具，支持 STM32 / 8051 / RISC-V 等芯片的积木编程、AI 助手、引脚图、编译烧录和多平台工程导出。",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, Windows, macOS, Linux",
+        "inLanguage": "zh-CN",
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+        "sameAs": ["https://github.com/xdunli/tilemcu"]
+      }
+    </script>
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <style>
-      :root { color-scheme: light dark; }
-      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f4f7fb; }
-      @media (prefers-color-scheme: dark) { html, body { background: #0b1118; } }
-      #boot {
-        position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; gap: 14px; color: #64748b;
-        font: 14px system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-        background: inherit; transition: opacity .25s ease;
+      :root {
+        --bg: #0b0e0d; --surface: #121615; --surface2: #171c1a; --surface3: #1f2724;
+        --hover: #1f2724; --text: #eef2f0; --text2: #c0cac5; --text3: #8b9791; --text4: #616c67;
+        --border: #252e2b; --border-strong: #37433e; --accent: #0f7a57; --accent2: #5dc8a8;
+        --accent-soft: rgba(15, 122, 87, .16); --canvas: #0b0e0d; --grid: #161c1a; --dot: #222d29;
+        --warn: #f4b740; --danger: #ff6b7f; --success: #5dc8a8; --code: #0d1110;
       }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+        overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
+        font: 13px/1.4 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif; }
+      #boot { position: fixed; inset: 0; z-index: 10; overflow: hidden; background: var(--bg);
+        transition: opacity .42s ease; }
       #boot.hide { opacity: 0; pointer-events: none; }
-      .progress { width: min(360px, 72vw); display: flex; flex-direction: column; gap: 8px; }
-      .progress-track { width: 100%; height: 7px; border-radius: 999px; background: rgb(100 116 139 / .22); overflow: hidden; }
-      .progress-fill { width: 0%; height: 100%; border-radius: inherit; background: #127f4e; transition: width .15s linear; }
-      .progress-fill.indeterminate { width: 40% !important; transition: none; animation: indeterminate 1.15s ease-in-out infinite; }
-      #progress-text { font-size: 12px; color: inherit; text-align: center; font-variant-numeric: tabular-nums; }
-      @keyframes indeterminate {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(100%); }
+      #boot::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+        background:
+          radial-gradient(ellipse 58% 68% at 27% 46%, rgba(93, 200, 168, .09), transparent 63%),
+          radial-gradient(ellipse 42% 52% at 82% 16%, rgba(141, 242, 204, .08), transparent 68%),
+          linear-gradient(180deg, #121615 0%, #0b0e0d 100%); }
+      #boot::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .35;
+        background-image: linear-gradient(rgba(238, 242, 240, .045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(238, 242, 240, .045) 1px, transparent 1px);
+        background-size: 42px 42px;
+        -webkit-mask-image: radial-gradient(ellipse 70% 75% at 42% 50%, #000 10%, transparent 78%);
+        mask-image: radial-gradient(ellipse 70% 75% at 42% 50%, #000 10%, transparent 78%); }
+      .boot-layout { position: relative; z-index: 1; width: 100%; height: 100%; display: grid;
+        grid-template-columns: 61.8fr 38.2fr; }
+      .boot-showcase { position: relative; min-width: 0; min-height: 0; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        padding: clamp(8px, 1.2vw, 18px); }
+      .boot-showcase::before { content: ""; position: absolute; width: 74%; aspect-ratio: 1; border-radius: 50%;
+        background: radial-gradient(circle, rgba(93, 200, 168, .09) 0%, rgba(93, 200, 168, .025) 43%, transparent 70%);
+        filter: blur(8px); pointer-events: none; }
+      .showcase-stage { position: relative; width: 100%; max-width: 1500px; aspect-ratio: 1.7 / 1; }
+      .showcase-card { --card-x: 0%; --card-y: 0%; --card-rot: 0deg; --card-scale: 1;
+        --enter-dx: -22vw; --enter-dy: 28px;
+        position: absolute; left: 50%; top: 50%; width: 58%; aspect-ratio: 16 / 10; margin: 0;
+        border-radius: 16px; overflow: hidden; background: #121615;
+        border: 1px solid rgba(238, 242, 240, .12);
+        box-shadow: 0 28px 60px rgba(0, 0, 0, .55), inset 0 2px 0 rgba(255, 255, 255, .04);
+        opacity: 0; transform-origin: 50% 55%; backface-visibility: hidden;
+        will-change: transform, opacity, filter; animation: none; }
+      .showcase-stage.ready .showcase-card {
+        animation: showcaseCardIn .86s cubic-bezier(.17, .84, .25, 1) both;
+        animation-delay: var(--card-delay, 0s); }
+      .showcase-card picture { display: block; width: 100%; height: 100%; }
+      .showcase-card img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top;
+        user-select: none; -webkit-user-drag: none; pointer-events: none; }
+      .showcase-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+        background: linear-gradient(180deg, rgba(6, 20, 15, 0) 52%, rgba(4, 14, 10, .86) 100%),
+          linear-gradient(118deg, rgba(255, 255, 255, .09), transparent 25%);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .055); }
+      .showcase-card figcaption { position: absolute; left: 15px; right: 15px; bottom: 12px; z-index: 2;
+        display: flex; flex-direction: column; gap: 2px; color: #f2faf6;
+        text-shadow: 0 1px 10px rgba(0, 0, 0, .6); }
+      .showcase-card figcaption b { font-size: 13.5px; line-height: 1.25; font-weight: 700; letter-spacing: .2px; }
+      .showcase-card figcaption b span { display: inline; }
+      .showcase-card .cap-sub { display: block; font-size: 10.5px; line-height: 1.35; color: rgba(215, 226, 221, .78);
+        white-space: normal; overflow: visible; text-overflow: clip; }
+      .showcase-card .cap-mobile { display: none; }
+      .showcase-card.card-left { --card-x: -30%; --card-y: 5%; --card-rot: -7deg; --card-scale: .96;
+        --card-delay: .08s; width: 62%; z-index: 1; }
+      .showcase-card.card-right { --card-x: 30%; --card-y: 5%; --card-rot: 7deg; --card-scale: .96;
+        --card-delay: .34s; width: 62%; z-index: 2; }
+      .showcase-card.card-left figcaption { left: 12px; right: auto; max-width: 26%; }
+      .showcase-card.card-right figcaption { left: auto; right: 12px; max-width: 26%; text-align: right;
+        align-items: flex-end; }
+      .showcase-card.card-center { --card-x: 0%; --card-y: 0%; --card-rot: 0deg; --card-scale: 1;
+        --card-delay: .62s; width: 65%; z-index: 3; border-color: rgba(93, 200, 168, .30);
+        box-shadow: 0 34px 80px rgba(0, 0, 0, .62), 0 0 0 1px rgba(93, 200, 168, .06),
+          0 0 46px rgba(15, 122, 87, .14), inset 0 2px 0 rgba(255, 255, 255, .04); }
+      .showcase-card.card-center figcaption { max-width: 78%; }
+      @keyframes showcaseCardIn {
+        0% { opacity: 0; filter: blur(14px);
+          transform: translate3d(calc(-50% + var(--card-x) + var(--enter-dx)), calc(-50% + var(--card-y) + var(--enter-dy)), 0)
+            rotate(calc(var(--card-rot) - 13deg)) scale(calc(var(--card-scale) * .82)); }
+        58% { opacity: 1; filter: blur(0); }
+        100% { opacity: 1; filter: blur(0);
+          transform: translate3d(calc(-50% + var(--card-x)), calc(-50% + var(--card-y)), 0)
+            rotate(var(--card-rot)) scale(var(--card-scale)); }
       }
-      .spinner { width: 28px; height: 28px; animation: spin 1s steps(12) infinite; }
-      .spinner line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-      @keyframes spin { to { transform: rotate(360deg); } }
-      #error {
-        display: none; max-width: 82vw; max-height: 70vh; overflow: auto; padding: 18px 20px;
-        border-radius: 10px; background: rgb(24 24 27 / .92); color: #fca5a5; white-space: pre-wrap;
-        font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; text-align: left;
+      .boot-side { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+        justify-content: center; gap: clamp(20px, 2.6vh, 30px);
+        padding: clamp(24px, 3vw, 44px) clamp(24px, 4.5vw, 68px);
+        border-left: 1px solid rgba(238, 242, 240, .08);
+        background: linear-gradient(180deg, rgba(18, 22, 21, .78), rgba(11, 14, 13, .45));
+        backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+      .boot-brand { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-shrink: 0;
+        order: 1; align-self: center; width: 100%; max-width: 420px; margin: 0 auto; text-align: left; }
+      .boot-brand > div { text-align: left; }
+      .boot-brand img { width: 46px; height: 46px; display: block; }
+      .boot-brand-title { font-size: 20px; font-weight: 800; line-height: 1.15; letter-spacing: .2px; }
+      .boot-brand-sub { margin-top: 3px; font-size: 11px; color: var(--text3); letter-spacing: .3px; }
+      .boot-side-main { width: 100%; max-width: 420px; margin: 0 auto; flex: 0 0 auto; order: 2; display: flex;
+        flex-direction: column; justify-content: flex-start; }
+      .boot-kicker { display: inline-flex; align-items: center; gap: 8px; width: fit-content;
+        padding: 5px 10px; border-radius: 999px; background: rgba(93, 200, 168, .10);
+        border: 1px solid rgba(93, 200, 168, .26); color: #9edcc9; font-size: 10.5px;
+        letter-spacing: .5px; white-space: nowrap; }
+      .boot-dot { width: 6px; height: 6px; border-radius: 50%; background: #5dc8a8;
+        box-shadow: 0 0 10px rgba(93, 200, 168, .8); animation: bootDot 1.6s ease-in-out infinite; }
+      @keyframes bootDot { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+      .boot-heading { margin: 18px 0 10px; font-size: clamp(24px, 2.55vw, 35px); line-height: 1.24;
+        letter-spacing: -.5px; font-weight: 800; color: #eef2f0; }
+      .boot-heading em { font-style: normal; color: #5dc8a8; }
+      .boot-desc { margin: 0 0 28px; max-width: 350px; font-size: 12.8px; line-height: 1.75; color: var(--text3); }
+      .boot-progress-wrap { padding: 16px 16px 14px; border-radius: 16px;
+        background: rgba(18, 22, 21, .72); border: 1px solid rgba(238, 242, 240, .10);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 16px 40px rgba(0, 0, 0, .24); }
+      .boot-progress-row { display: flex; align-items: center; gap: 12px; }
+      .boot-progress-row #top-loading-text { flex: 1; min-width: 0; font-size: 12.4px; font-weight: 600;
+        color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .boot-pct { flex-shrink: 0; font-family: Consolas, Menlo, monospace; font-size: 12px;
+        font-variant-numeric: tabular-nums; color: #5dc8a8; }
+      .boot-progress { margin-top: 12px; height: 8px; border-radius: 999px;
+        background: rgba(238, 242, 240, .09); overflow: hidden;
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, .4); }
+      #progress-fill { width: 0%; height: 100%; border-radius: inherit;
+        background: linear-gradient(90deg, #0f7a57, #5dc8a8 55%, #9edcc9);
+        box-shadow: 0 0 16px rgba(93, 200, 168, .32); transition: width .18s linear; }
+      #progress-fill.indeterminate { width: 36% !important; transition: none;
+        animation: bootIndeterminate 1.15s ease-in-out infinite; }
+      @keyframes bootIndeterminate { 0% { transform: translateX(-110%); } 100% { transform: translateX(290%); } }
+      .boot-progress-meta { margin-top: 10px; min-height: 16px; font-size: 10.8px; line-height: 1.55;
+        color: var(--text3); word-break: break-word; font-variant-numeric: tabular-nums; }
+      .boot-foot { display: flex; justify-content: center; align-items: center; flex-shrink: 0;
+        margin-top: 14px; text-align: center; }
+      .boot-foot a { display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        padding: 8px 16px; border-radius: 999px; color: #9edcc9; font-size: 11.5px; font-weight: 700;
+        letter-spacing: .2px; text-decoration: none; white-space: nowrap;
+        background: rgba(93, 200, 168, .11); border: 1px solid rgba(93, 200, 168, .30);
+        box-shadow: 0 0 22px rgba(93, 200, 168, .10), inset 0 1px 0 rgba(255, 255, 255, .06);
+        transition: color .15s ease, background .15s ease, border-color .15s ease, transform .15s ease; }
+      .boot-foot a:hover { color: #f2f7f5; background: rgba(93, 200, 168, .17);
+        border-color: rgba(93, 200, 168, .50); transform: translateY(-1px); text-decoration: none; }
+      .boot-foot .gh-icon { width: 15px; height: 15px; flex-shrink: 0; fill: currentColor; }
+      #error { display: none; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30;
+        max-width: 82vw; max-height: 70vh; overflow: auto; padding: 18px 20px; border-radius: 10px;
+        border: 1px solid var(--border-strong); background: rgba(18, 22, 21, .96); color: #fca5a5;
+        white-space: pre-wrap; font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; text-align: left; }
+      .sh-spin { width: 11px; height: 11px; flex-shrink: 0; border-radius: 50%;
+        border: 2px solid rgba(238, 242, 240, .18); border-top-color: var(--accent2);
+        animation: shspin .8s linear infinite; }
+      @keyframes shspin { to { transform: rotate(360deg); } }
+      #sdk-fetch-toast { display: none; position: fixed; right: 18px; bottom: 46px; z-index: 40; align-items: center; gap: 8px;
+        padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border-strong); background: rgba(18, 22, 21, .96);
+        color: var(--text); font-size: 11.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+      #sdk-fetch-toast.show { display: flex; }
+      @media (max-width: 899px) {
+        .boot-layout { grid-template-columns: 1fr; grid-template-rows: 61.8fr 38.2fr; }
+        .boot-showcase { padding: 14px 8px 6px; }
+        .showcase-stage { width: 100%; max-width: 430px; height: 100%; aspect-ratio: auto; }
+        .showcase-card { --enter-dx: -12vw; --enter-dy: 20px;
+          height: auto; width: 44vw; max-width: 190px; aspect-ratio: 390 / 844; top: 50%; border-radius: 14px; }
+        .showcase-card.card-left, .showcase-card.card-right, .showcase-card.card-center { width: auto; }
+        .showcase-card.card-left { --card-x: -60%; --card-y: 4%; --card-rot: -6deg; --card-scale: .94;
+          --card-delay: .08s; width: 39vw; max-width: 168px; }
+        .showcase-card.card-right { --card-x: 60%; --card-y: 4%; --card-rot: 6deg; --card-scale: .94;
+          --card-delay: .34s; width: 39vw; max-width: 168px; }
+        .showcase-card.card-center { --card-x: 0%; --card-y: 0%; --card-rot: 0deg; --card-scale: 1;
+          --card-delay: .62s; width: 45vw; max-width: 196px; }
+        .showcase-card img { object-position: center top; }
+        .showcase-card figcaption { left: 9px; right: 9px; bottom: 8px; gap: 2px; }
+        .showcase-card.card-left figcaption { left: 8px; right: auto; max-width: 54%; }
+        .showcase-card.card-right figcaption { left: auto; right: 8px; max-width: 54%; }
+        .showcase-card.card-center figcaption { max-width: 82%; }
+        .showcase-card figcaption b { font-size: 10.8px; }
+        .showcase-card .cap-sub { font-size: 8.2px; }
+        .showcase-card .cap-desktop { display: none; }
+        .showcase-card figcaption b span.cap-mobile { display: inline; }
+        .showcase-card .cap-sub.cap-mobile { display: block; }
+        .boot-side { border-left: 0; border-top: 1px solid rgba(238, 242, 240, .09);
+          padding: 12px 18px 12px; gap: 8px; justify-content: center;
+          background: rgba(11, 14, 13, .92); backdrop-filter: none; -webkit-backdrop-filter: none; }
+        .boot-brand { order: 2; gap: 8px; justify-content: center; width: 100%; max-width: none; margin: auto 0 0; }
+        .boot-brand > div { text-align: center; }
+        .boot-brand img { width: 26px; height: 26px; }
+        .boot-brand-title { font-size: 13.5px; }
+        .boot-brand-sub { display: none; }
+        .boot-side-main { order: 1; max-width: none; flex: 0 0 auto; margin: auto 0 0;
+          display: flex; flex-direction: column; }
+        .boot-kicker, .boot-heading, .boot-desc { display: none; }
+        .boot-progress-wrap { order: 0; padding: 10px 12px 9px; border-radius: 12px;
+          background: rgba(18, 22, 21, .50); border-color: rgba(238, 242, 240, .09); box-shadow: none; }
+        .boot-progress-row #top-loading-text { font-size: 11.5px; }
+        .boot-pct { font-size: 11px; }
+        .boot-progress { margin-top: 8px; height: 6px; }
+        .boot-progress-meta { margin-top: 6px; min-height: 0; font-size: 9.6px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .boot-foot { order: -1; width: 100%; margin: 0 0 10px; }
+        .boot-foot a { gap: 6px; padding: 7px 13px; font-size: 10px; }
+        .boot-foot .gh-icon { width: 13px; height: 13px; }
+        #sdk-fetch-toast { right: 10px; bottom: 84px; max-width: calc(100vw - 20px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .showcase-stage.ready .showcase-card { animation: none; opacity: 1;
+          transform: translate3d(calc(-50% + var(--card-x)), calc(-50% + var(--card-y)), 0)
+            rotate(var(--card-rot)) scale(var(--card-scale)); filter: none; }
+        .boot-dot, .sh-spin, #progress-fill.indeterminate { animation-duration: 2.4s; }
       }
     </style>
   </head>
   <body>
     <div id="boot">
-      <svg class="spinner" viewBox="0 0 24 24" role="progressbar" aria-label="正在加载 TileMCU">
-        <g transform="translate(12 12)">
-          <line y1="-5.5" y2="-10" opacity=".92" transform="rotate(0)" />
-          <line y1="-5.5" y2="-10" opacity=".84" transform="rotate(-30)" />
-          <line y1="-5.5" y2="-10" opacity=".76" transform="rotate(-60)" />
-          <line y1="-5.5" y2="-10" opacity=".68" transform="rotate(-90)" />
-          <line y1="-5.5" y2="-10" opacity=".60" transform="rotate(-120)" />
-          <line y1="-5.5" y2="-10" opacity=".52" transform="rotate(-150)" />
-          <line y1="-5.5" y2="-10" opacity=".44" transform="rotate(-180)" />
-          <line y1="-5.5" y2="-10" opacity=".36" transform="rotate(-210)" />
-          <line y1="-5.5" y2="-10" opacity=".28" transform="rotate(-240)" />
-          <line y1="-5.5" y2="-10" opacity=".22" transform="rotate(-270)" />
-          <line y1="-5.5" y2="-10" opacity=".16" transform="rotate(-300)" />
-          <line y1="-5.5" y2="-10" opacity=".10" transform="rotate(-330)" />
-        </g>
-      </svg>
-      <div>正在加载 TileMCU 浏览器版…</div>
-      <div style="font-size:12px;opacity:.75">首次加载需要下载运行资源，请稍候</div>
-      <div class="progress" role="progressbar" aria-label="正在下载运行资源" aria-valuemin="0" aria-valuemax="100">
-        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
-        <div id="progress-text">准备下载…</div>
+      <div class="boot-layout">
+        <section class="boot-showcase" aria-hidden="true">
+          <div class="showcase-stage">
+            <figure class="showcase-card card-left">
+              <picture>
+                <source media="(max-width: 899px)" srcset="showcase/mobile-components.webp">
+                <img src="showcase/desktop-pinout.webp" alt="" decoding="async">
+              </picture>
+              <figcaption>
+                <b><span class="cap-desktop">引脚图</span><span class="cap-mobile">元器件库</span></b>
+                <span class="cap-sub cap-desktop">引脚占用与冲突</span>
+                <span class="cap-sub cap-mobile">外设与模组</span>
+              </figcaption>
+            </figure>
+            <figure class="showcase-card card-right">
+              <picture>
+                <source media="(max-width: 899px)" srcset="showcase/mobile-ai.webp">
+                <img src="showcase/desktop-export.webp" alt="" decoding="async">
+              </picture>
+              <figcaption>
+                <b><span class="cap-desktop">导出设置</span><span class="cap-mobile">AI 助手</span></b>
+                <span class="cap-sub cap-desktop">多平台导出</span>
+                <span class="cap-sub cap-mobile">对话式修改</span>
+              </figcaption>
+            </figure>
+            <figure class="showcase-card card-center">
+              <picture>
+                <source media="(max-width: 899px)" srcset="showcase/mobile-editor.webp">
+                <img src="showcase/desktop-editor.webp" alt="" decoding="async">
+              </picture>
+              <figcaption>
+                <b><span class="cap-desktop">可视化编辑器</span><span class="cap-mobile">可视化编辑器</span></b>
+                <span class="cap-sub cap-desktop">拖拽积木 · 实时生成代码</span>
+                <span class="cap-sub cap-mobile">积木拖拽 · 移动端布局</span>
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+        <aside class="boot-side">
+          <div class="boot-side-main">
+            <div class="boot-kicker"><span class="boot-dot"></span>正在启动</div>
+            <h1 class="boot-heading">正在准备你的<br><em>积木式 MCU 工作台</em></h1>
+            <p class="boot-desc">积木编辑、外设与模组库、引脚图和导出设置已经就绪，正在装载核心运行时。</p>
+            <div class="boot-progress-wrap">
+              <div class="boot-progress-row">
+                <span id="top-loading-text">正在准备界面…</span>
+                <span class="boot-pct" id="progress-pct">…</span>
+              </div>
+              <div class="boot-progress" id="status-progress" role="progressbar" aria-label="正在加载功能模块" aria-valuemin="0" aria-valuemax="100">
+                <div id="progress-fill" class="indeterminate"></div>
+              </div>
+              <div class="boot-progress-meta" id="progress-text">正在准备界面…</div>
+            </div>
+            <footer class="boot-foot">
+              <a href="https://github.com/xdunli/tilemcu" target="_blank" rel="noopener noreferrer">
+                <span>免费开源 帮我 Star</span>
+                <svg class="gh-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+                <span>github.com/xdunli/tilemcu</span>
+              </a>
+            </footer>
+          </div>
+          <div class="boot-brand">
+            <img src="icon.svg" alt="">
+            <div>
+              <div class="boot-brand-title">TileMCU</div>
+              <div class="boot-brand-sub">拖拽一下 开发如此简单</div>
+            </div>
+          </div>
+        </aside>
       </div>
       <pre id="error"></pre>
     </div>
-    <script src="wasm_exec.js"></script>
     <script>
       (function () {
         const SKIP_DIRS = new Set(['.git', '.svn', '.hg', 'node_modules', '__pycache__', 'objects', 'listings', 'build', 'debug', 'release', 'rte', '.vs', '.idea', 'out', 'target']);
-        const TEXT_EXT = new Set(['.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.s', '.a51', '.a251', '.uvprojx', '.uvoptx', '.uvproj', '.uvopt', '.ioc', '.ld', '.sct', '.icf', '.ini', '.txt', '.md', '.json', '.cmake', '.mk', '.py', '.bat', '.sh', '.xml', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.inl', '.inc', '.asm', '.dts', '.dtsi']);
+        const TEXT_EXT = new Set(['.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.s', '.a51', '.a251', '.uvprojx', '.uvoptx', '.uvproj', '.uvopt', '.ioc', '.ld', '.sct', '.icf', '.ini', '.txt', '.md', '.json', '.cmake', '.mk', '.py', '.bat', '.sh', '.xml', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.inl', '.inc', '.asm', '.dts', '.dtsi', '.tilemcu']);
         const MAX_TOTAL = 48 * 1024 * 1024;
         const MAX_FILES = 3000;
+        const PROJECT_DOC_MAX = 64 * 1024 * 1024;
+
+        function isProjectDocName(name) {
+          const low = String(name || '').toLowerCase();
+          return low === 'project.tilemcu.json' || low === 'tilemcu.project.json' || low.endsWith('.tilemcu');
+        }
 
         function extensionOf(name) {
           const i = name.lastIndexOf('.');
@@ -83,11 +348,12 @@
           const lower = base.toLowerCase();
           const ext = extensionOf(lower);
           const isLib = ext === '.lib' || ext === '.a';
+          const isProjectDoc = isProjectDocName(base);
           const isSpecial = lower === 'makefile' || lower === 'cmakelists.txt' || lower === 'kconfig' || lower === 'prj.conf';
           if (!TEXT_EXT.has(ext) && !isSpecial && !isLib) return null;
-          const limit = isLib ? 32 * 1024 * 1024 : 768 * 1024;
+          const limit = isProjectDoc ? PROJECT_DOC_MAX : (isLib ? 32 * 1024 * 1024 : (ext === '.json' ? 16 * 1024 * 1024 : 768 * 1024));
           if (size <= 0 || size > limit) return null;
-          return { isLib: isLib };
+          return { isLib: isLib, isProjectDoc: isProjectDoc };
         }
 
         function bytesToBase64(u8) {
@@ -116,16 +382,18 @@
               }
             }
             if (!rel) continue;
-            entries.push({ file: file, rel: rel });
+            entries.push({ file: file, rel: rel, priority: isProjectDocName(rel.slice(rel.lastIndexOf('/') + 1)) ? 0 : 1 });
           }
-          entries.sort(function (a, b) { return a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0; });
+          // Always read the editable project document first so it survives
+          // MAX_FILES / MAX_TOTAL caps on large vendor-SDK exports.
+          entries.sort(function (a, b) { return a.priority !== b.priority ? a.priority - b.priority : (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0); });
           const files = [];
           let total = 0;
           for (const item of entries) {
-            if (files.length >= MAX_FILES || total >= MAX_TOTAL) break;
+            if (item.priority !== 0 && (files.length >= MAX_FILES || total >= MAX_TOTAL)) break;
             const meta = classifyEntry(item.rel, item.file.size);
             if (!meta) continue;
-            if (total + item.file.size > MAX_TOTAL) continue;
+            if (item.priority !== 0 && total + item.file.size > MAX_TOTAL) continue;
             const buf = await item.file.arrayBuffer();
             const u8 = new Uint8Array(buf);
             if (!meta.isLib) {
@@ -139,11 +407,30 @@
             files.push({ path: item.rel, data: bytesToBase64(u8) });
             total += u8.length;
           }
+          if (files.length === 0) {
+            throw new Error(isDirectory
+              ? '所选文件夹中没有可识别的源码或工程文件（支持 .c/.h/.cpp/.hpp/.s/.txt/.md/.json/.ini 等）'
+              : '所选文件格式不受支持或内容为空');
+          }
           if (isDirectory) {
             if (!rootName) rootName = 'imported_project';
             return { name: rootName, files: files };
           }
           return { name: '', files: files };
+        }
+
+        async function readRawPickFile(fileList) {
+          const list = Array.from(fileList || []);
+          if (!list.length) return null;
+          const file = list[0];
+          if (!file || file.size <= 0) {
+            throw new Error('所选文件内容为空');
+          }
+          if (file.size > 128 * 1024 * 1024) {
+            throw new Error('所选文件过大（最大 128 MB）');
+          }
+          const buf = await file.arrayBuffer();
+          return { name: '', files: [{ path: file.name || 'project.tilemcu', data: bytesToBase64(new Uint8Array(buf)) }] };
         }
 
         function pickWithInput(options) {
@@ -162,6 +449,7 @@
             if (options.accept) input.accept = options.accept;
             document.body.appendChild(input);
             let settled = false;
+            let changeSeen = false;
             let focusTimer = null;
             function cleanup() {
               if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
@@ -177,18 +465,28 @@
             }
             function onFocus() {
               if (focusTimer) clearTimeout(focusTimer);
+              // Older browsers without a cancel event return window focus when
+              // the dialog is dismissed. Wait long enough for large folders to
+              // finish populating input.files; firing early (e.g. 900ms) aborts
+              // valid directory selections before their change event arrives.
               focusTimer = setTimeout(function () {
-                if (!settled && (!input.files || input.files.length === 0)) finish(null);
-              }, 900);
+                if (!settled && !changeSeen && (!input.files || input.files.length === 0)) finish(null);
+              }, 8000);
             }
             input.addEventListener('change', function () {
-              readPickedFiles(input.files, !!options.directory)
+              changeSeen = true;
+              if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+              (options.raw ? readRawPickFile(input.files) : readPickedFiles(input.files, !!options.directory))
                 .then(function (res) { finish(res); })
                 .catch(function (e) { finish(null, e || new Error('读取所选文件失败')); });
             });
             input.addEventListener('cancel', function () { finish(null); });
             window.addEventListener('focus', onFocus);
-            input.click();
+            try {
+              input.click();
+            } catch (e) {
+              finish(null, e || new Error('无法打开文件选择窗口'));
+            }
           });
         }
 
@@ -201,6 +499,100 @@
         window.tilemcuPickFiles = function (accept, multiple) {
           return pickWithInput({ multiple: !!multiple, directory: false, accept: accept || '' });
         };
+        window.tilemcuPickRawFile = function (accept) {
+          return pickWithInput({ multiple: false, directory: false, accept: accept || '', raw: true });
+        };
+        // Web Serial bridge. requestPort() is called immediately when
+        // tilemcuSerialOpen is invoked from the Go click handler so the
+        // browser still sees a user gesture. The returned session is shared
+        // with tilemcuSerialRead / tilemcuSerialWrite / tilemcuSerialClose.
+        (function () {
+          let serialSession = null;
+          let serialGen = 0;
+          window.tilemcuSerialSupported = function () {
+            return !!(navigator.serial && typeof navigator.serial.requestPort === 'function');
+          };
+          window.tilemcuSerialOpen = function (baudRate) {
+            if (!window.tilemcuSerialSupported()) {
+              return Promise.reject(new Error('当前浏览器不支持 Web Serial 串口，请使用 Chrome 或 Edge 并通过 HTTPS 或 localhost 打开'));
+            }
+            const gen = ++serialGen;
+            const baud = Number(baudRate) || 115200;
+            let port = null;
+            return (async function () {
+              try {
+                port = await navigator.serial.requestPort();
+              } catch (e) {
+                if (e && e.name === 'NotFoundError') throw new Error('未选择串口或已取消授权');
+                throw new Error((e && e.message) || '无法选择串口');
+              }
+              if (gen !== serialGen) {
+                try { await port.close(); } catch (_) {}
+                throw new Error('已取消打开串口');
+              }
+              try {
+                await port.open({ baudRate: baud, dataBits: 8, stopBits: 1, parity: 'none', bufferSize: 4096, flowControl: 'none' });
+              } catch (e) {
+                throw new Error('打开串口失败：' + ((e && e.message) || '设备无法打开'));
+              }
+              if (gen !== serialGen) {
+                try { await port.close(); } catch (_) {}
+                throw new Error('已取消打开串口');
+              }
+              try {
+                if (port.setSignals) {
+                  await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+                }
+              } catch (_) {}
+              let reader = null;
+              let writer = null;
+              try {
+                reader = port.readable.getReader();
+                writer = port.writable.getWriter();
+              } catch (e) {
+                try { if (reader) reader.releaseLock(); } catch (_) {}
+                try { await port.close(); } catch (_) {}
+                throw new Error('打开串口失败：设备数据流不可用');
+              }
+              serialSession = { gen: gen, port: port, reader: reader, writer: writer };
+              return { label: 'Web Serial 串口' };
+            })();
+          };
+          window.tilemcuSerialRead = function () {
+            const s = serialSession;
+            if (!s || !s.reader) return Promise.reject(new Error('串口尚未打开'));
+            return s.reader.read().then(function (res) {
+              if (!res || res.done) return { done: true };
+              return { done: false, data: res.value };
+            }, function (e) {
+              throw new Error((e && e.message) || '串口读取失败');
+            });
+          };
+          window.tilemcuSerialWrite = function (bytes) {
+            const s = serialSession;
+            if (!s || !s.writer) return Promise.reject(new Error('串口尚未打开'));
+            return s.writer.write(bytes).then(function () { return true; }, function (e) {
+              throw new Error((e && e.message) || '串口写入失败');
+            });
+          };
+          window.tilemcuSerialClose = function () {
+            ++serialGen;
+            const s = serialSession;
+            serialSession = null;
+            if (!s) return Promise.resolve(false);
+            return (async function () {
+              try {
+                if (s.reader) {
+                  await s.reader.cancel();
+                  s.reader.releaseLock();
+                }
+              } catch (_) {}
+              try { if (s.writer) s.writer.releaseLock(); } catch (_) {}
+              try { await s.port.close(); } catch (_) {}
+              return true;
+            })();
+          };
+        })();
         window.tilemcuDownloadFile = function (filename, base64, mime) {
           try {
             const bin = atob(base64 || '');
@@ -220,6 +612,26 @@
             return false;
           }
         };
+      // External UI language bundles: fetched on demand when the user switches
+      // languages, never embedded in the WASM module.
+      window.tilemcuFetchLocaleFile = async function (locale) {
+        const code = String(locale || '').trim();
+        if (!/^(zh-CN|en|fr|de|es|ja)$/.test(code)) {
+          throw new Error('不支持的语言代码：' + code);
+        }
+        const base = (document.baseURI || window.location.href || '');
+        const url = new URL('i18n/' + encodeURIComponent(code) + '.json', base).toString();
+        let res;
+        try {
+          res = await fetch(url, { cache: 'no-store' });
+        } catch (err) {
+          throw new Error('无法读取外部语言文件：' + url);
+        }
+        if (!res.ok) {
+          throw new Error('语言文件请求失败：HTTP ' + res.status + '（' + url + '）');
+        }
+        return await res.text();
+      };
       window.tilemcuStorage = {
           get: function (key) {
             try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
@@ -235,40 +647,237 @@
     </script>
     <script>
       const boot = document.getElementById('boot');
+      const bootStartedAt = performance.now();
+      const BOOT_MIN_SHOW_MS = 1850;
       const errBox = document.getElementById('error');
-      const progressBox = document.querySelector('.progress');
+      const progressBox = document.getElementById('status-progress');
       const progressFill = document.getElementById('progress-fill');
       const progressText = document.getElementById('progress-text');
-      // build.ps1 fills this with the uncompressed .wasm byte length so progress
-      // stays accurate even when the server serves gzip-compressed content.
+      const topLoadingText = document.getElementById('top-loading-text');
+      const progressPct = document.getElementById('progress-pct');
+      let sdkIndexText = '';
+      let sdkIndexTask = null;
+      let sdkFetchToast = null;
+      window.tilemcuGetSDKIndex = function () { return sdkIndexText || ''; };
+      function ensureSdkFetchToast() {
+        if (!sdkFetchToast) {
+          const el = document.createElement('div');
+          el.id = 'sdk-fetch-toast';
+          const spin = document.createElement('i');
+          spin.className = 'sh-spin';
+          const label = document.createElement('span');
+          el.appendChild(spin);
+          el.appendChild(label);
+          document.body.appendChild(el);
+          sdkFetchToast = el;
+        }
+        return sdkFetchToast;
+      }
+      function setSdkFetchToast(text, visible) {
+        const el = ensureSdkFetchToast();
+        const label = el.querySelector('span');
+        if (label) label.textContent = text || '';
+        if (visible) el.classList.add('show'); else el.classList.remove('show');
+      }
+      function isValidSDKIndexText(text) {
+        if (!text || !text.trim()) return false;
+        try {
+          const list = JSON.parse(text);
+          return Array.isArray(list) && list.length > 0;
+        } catch (_) {
+          return false;
+        }
+      }
+      async function fetchSDKIndexText() {
+        if (typeof DecompressionStream === 'function') {
+          try {
+            const res = await fetch('sdk/index.json.gz', { cache: 'no-cache' });
+            if (res.ok) {
+              const buf = await res.arrayBuffer();
+              const u8 = new Uint8Array(buf);
+              let text = '';
+              if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+                const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+                text = await new Response(stream).text();
+              } else {
+                text = new TextDecoder().decode(buf);
+              }
+              if (isValidSDKIndexText(text)) return text;
+            }
+            if (res.body) { try { await res.body.cancel(); } catch (_) {} }
+          } catch (_) {}
+        }
+        try {
+          const res = await fetch('sdk/index.json', { cache: 'no-cache' });
+          if (res.ok) {
+            const text = await res.text();
+            if (isValidSDKIndexText(text)) return text;
+          }
+        } catch (_) {}
+        return '';
+      }
+      function ensureSDKIndexLoaded() {
+        if (!sdkIndexTask) {
+          sdkIndexTask = Promise.race([
+            fetchSDKIndexText().catch(() => ''),
+            new Promise((resolve) => setTimeout(() => resolve(''), 60000)),
+          ]).then((text) => {
+            sdkIndexText = isValidSDKIndexText(text) ? text : '';
+            if (!sdkIndexText) sdkIndexTask = null;
+            return sdkIndexText;
+          });
+        }
+        return sdkIndexTask;
+      }
+      window.tilemcuFetchSDKPack = async function (id, quiet) {
+        const rawId = String(id || '');
+        if (!/^[A-Za-z0-9._-]+$/.test(rawId)) throw new Error('芯片支持包编号无效');
+        const url = 'sdk/packs/' + encodeURIComponent(rawId) + '.zip';
+        if (!quiet) setSdkFetchToast('正在下载芯片支持包 ' + rawId + '…', true);
+        async function readSDKBody(res, onLoaded) {
+          const total = parseInt(res.headers.get('Content-Length') || '0', 10) || 0;
+          if (!res.body || !res.body.getReader) {
+            const buf = new Uint8Array(await res.arrayBuffer());
+            onLoaded(buf.byteLength, total);
+            return buf;
+          }
+          const reader = res.body.getReader();
+          const chunks = [];
+          let loaded = 0;
+          while (true) {
+            const step = await reader.read();
+            if (step.done) break;
+            if (step.value) {
+              chunks.push(step.value);
+              loaded += step.value.byteLength;
+              onLoaded(loaded, total);
+            }
+          }
+          const out = new Uint8Array(loaded);
+          let offset = 0;
+          for (const chunk of chunks) {
+            out.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return out;
+        }
+        try {
+          let res = await fetch(url);
+          if (res.ok) {
+            return await readSDKBody(res, function (loaded, total) {
+              if (!quiet) {
+                const sizeText = total > 0
+                  ? fmtMB(loaded) + ' MB / ' + fmtMB(total) + ' MB（' + Math.floor(Math.min(100, loaded / total * 100)) + '%）'
+                  : fmtMB(loaded) + ' MB';
+                setSdkFetchToast('正在下载芯片支持包 ' + rawId + '：' + sizeText + '…', true);
+              }
+            });
+          }
+          if (res.body) { try { await res.body.cancel(); } catch (_) {} }
+          if (res.status !== 404) {
+            throw new Error('下载芯片支持包失败：HTTP ' + res.status);
+          }
+          // Large packs (for example NXP DFP zips over EdgeOne Pages' 25 MiB
+          // single-file limit) are deployed as .zip.part01/.part02/... pieces.
+          // Only probe the split form after the normal .zip returns 404 so
+          // existing single-file deployments keep the exact same behavior.
+          const parts = [];
+          let loaded = 0;
+          let partCount = 0;
+          for (let idx = 1; idx <= 99; idx++) {
+            const partUrl = url + '.part' + String(idx).padStart(2, '0');
+            const partRes = await fetch(partUrl);
+            if (partRes.status === 404) {
+              if (partRes.body) { try { await partRes.body.cancel(); } catch (_) {} }
+              if (idx === 1) {
+                throw new Error('未找到芯片支持包：' + url + '（请确认已上传 sdk/packs 目录）');
+              }
+              break;
+            }
+            if (!partRes.ok) {
+              if (partRes.body) { try { await partRes.body.cancel(); } catch (_) {} }
+              throw new Error('下载芯片支持包失败：HTTP ' + partRes.status);
+            }
+            partCount++;
+            const partBytes = await readSDKBody(partRes, function (partLoaded, partTotal) {
+              if (!quiet) {
+                const label = '分段 ' + partCount + (partTotal > 0
+                  ? '：' + fmtMB(partLoaded) + ' MB / ' + fmtMB(partTotal) + ' MB'
+                  : '');
+                setSdkFetchToast('正在下载芯片支持包 ' + rawId + '（' + label + '，已下载 ' + fmtMB(loaded + partLoaded) + ' MB）…', true);
+              }
+            });
+            parts.push(partBytes);
+            loaded += partBytes.byteLength;
+          }
+          const out = new Uint8Array(loaded);
+          let offset = 0;
+          for (const part of parts) {
+            out.set(part, offset);
+            offset += part.byteLength;
+          }
+          return out;
+        } finally {
+          if (!quiet) setSdkFetchToast('', false);
+        }
+      };
+      // build.ps1 fills these with byte sizes so progress stays accurate and
+      // the optional compressed resource can be preferred for faster startup.
       const WASM_TOTAL_BYTES = Number("__TILEMCU_WASM_BYTES__") || 0;
+      const WASM_GZ_TOTAL_BYTES = Number("__TILEMCU_GZ_BYTES__") || 0;
+      const WASM_BUILD_ID = "__TILEMCU_BUILD_ID__";
       const DOWNLOAD_DB = 'tilemcu-download-cache-v1';
       const CHUNK_STORE = 'chunks';
       const META_STORE = 'meta';
+      const WASM_STORE = 'wasm';
+      const WASM_CACHE_KEY = 'current';
       const CHUNK_SIZE = 2 * 1024 * 1024;
       function showError(message) {
         boot.classList.remove('hide');
         if (progressBox) progressBox.style.display = 'none';
+        if (topLoadingText) topLoadingText.textContent = '加载失败';
+        if (progressPct) progressPct.textContent = '!';
         errBox.style.display = 'block';
         errBox.textContent = String(message || '未知错误');
       }
       function fmtMB(bytes) {
         return (bytes / 1048576).toFixed(1);
       }
-      function setProgress(loaded, total, resuming) {
+      function setStage(text) {
+        if (topLoadingText) topLoadingText.textContent = text;
+        if (progressPct) progressPct.textContent = '…';
+        progressText.textContent = text;
+        progressFill.classList.add('indeterminate');
+        if (progressBox) progressBox.removeAttribute('aria-valuenow');
+      }
+      function setProgress(loaded, total, resuming, compressed) {
         const knownTotal = total > 0 ? total : 0;
-        const label = resuming ? '正在续传运行资源：' : '正在下载运行资源：';
+        const label = resuming ? '正在续传核心模块' : '正在下载核心模块';
+        const tag = compressed ? ' · 压缩传输' : '';
         if (knownTotal > 0) {
           const pct = Math.max(0, Math.min(100, loaded / knownTotal * 100));
           progressFill.classList.remove('indeterminate');
           progressFill.style.width = pct.toFixed(1) + '%';
-          progressBox.setAttribute('aria-valuenow', String(Math.floor(pct)));
-          progressText.textContent = label + fmtMB(loaded) + ' MB / ' + fmtMB(knownTotal) + ' MB（' + Math.floor(pct) + '%）';
+          if (progressBox) progressBox.setAttribute('aria-valuenow', String(Math.floor(pct)));
+          if (progressPct) progressPct.textContent = Math.floor(pct) + '%';
+          progressText.textContent = label + '：' + fmtMB(loaded) + ' MB / ' + fmtMB(knownTotal) + ' MB（' + Math.floor(pct) + '%' + tag + '）';
+          if (topLoadingText) topLoadingText.textContent = '正在加载核心模块 ' + Math.floor(pct) + '%';
         } else {
           progressFill.classList.add('indeterminate');
-          progressBox.removeAttribute('aria-valuenow');
-          progressText.textContent = loaded > 0 ? (label + '已下载 ' + fmtMB(loaded) + ' MB') : '正在连接服务器…';
+          if (progressBox) progressBox.removeAttribute('aria-valuenow');
+          if (progressPct) progressPct.textContent = '…';
+          progressText.textContent = loaded > 0 ? (label + '：已下载 ' + fmtMB(loaded) + ' MB' + tag) : '正在连接服务器…';
+          if (topLoadingText) topLoadingText.textContent = '正在连接服务器…';
         }
+      }
+      function loadScript(src) {
+        return new Promise(function (resolve, reject) {
+          const s = document.createElement('script');
+          s.src = src;
+          s.onload = function () { resolve(); };
+          s.onerror = function () { reject(new Error('加载 ' + src + ' 失败')); };
+          document.head.appendChild(s);
+        });
       }
       function openDownloadDB() {
         return new Promise((resolve, reject) => {
@@ -276,11 +885,12 @@
             reject(new Error('IndexedDB unavailable'));
             return;
           }
-          const req = indexedDB.open(DOWNLOAD_DB, 1);
+          const req = indexedDB.open(DOWNLOAD_DB, 2);
           req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains(CHUNK_STORE)) db.createObjectStore(CHUNK_STORE);
             if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE);
+            if (!db.objectStoreNames.contains(WASM_STORE)) db.createObjectStore(WASM_STORE);
           };
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
@@ -332,10 +942,10 @@
         }
         return { parts, offset };
       }
-      async function probeServer() {
+      async function probeResource(url, fallbackTotal) {
         // A 1-byte Range probe tells us the real total size and whether the
         // static server supports resumable segmented downloads.
-        const res = await fetch('tilemcu.wasm', {
+        const res = await fetch(url, {
           headers: { Range: 'bytes=0-0' },
           cache: 'no-store',
         });
@@ -343,33 +953,51 @@
           const cr = res.headers.get('Content-Range') || '';
           const m = cr.match(/bytes\s+0-0\/(\d+)/i);
           let total = m ? parseInt(m[1], 10) : 0;
-          if (!total) total = WASM_TOTAL_BYTES;
+          if (!total) total = fallbackTotal || 0;
           if (res.body) {
             try { await res.body.cancel(); } catch (_) {}
           }
-          if (!total) throw new Error('无法读取运行资源大小');
+          if (!total) throw new Error('无法读取核心模块大小');
           return {
+            url: url,
             supported: true,
-            total,
+            total: total,
             etag: res.headers.get('ETag') || '',
             lastModified: res.headers.get('Last-Modified') || '',
           };
         }
         if (res.status === 200) {
-          const total = parseInt(res.headers.get('Content-Length') || '0', 10) || WASM_TOTAL_BYTES;
-          return { supported: false, total, response: res };
+          const total = parseInt(res.headers.get('Content-Length') || '0', 10) || fallbackTotal || 0;
+          return { url: url, supported: false, total: total, response: res };
         }
         if (res.body) {
           try { await res.body.cancel(); } catch (_) {}
         }
-        throw new Error('下载运行资源失败：HTTP ' + res.status);
+        const err = new Error('HTTP ' + res.status);
+        err.status = res.status;
+        throw err;
       }
-      async function streamBody(res, totalHint) {
-        const total = totalHint || parseInt(res.headers.get('Content-Length') || '0', 10) || WASM_TOTAL_BYTES;
-        setProgress(0, total, false);
+      async function pickWasmResource() {
+        if (typeof DecompressionStream === 'function') {
+          try {
+            const gz = await probeResource('tilemcu.wasm.gz', WASM_GZ_TOTAL_BYTES);
+            gz.compressed = true;
+            return gz;
+          } catch (_) {
+            // Optional compressed resource is absent or unreachable: fall back
+            // to the raw wasm file so existing deployments keep working.
+          }
+        }
+        const raw = await probeResource('tilemcu.wasm', WASM_TOTAL_BYTES);
+        raw.compressed = false;
+        return raw;
+      }
+      async function streamBody(res, totalHint, compressed) {
+        const total = totalHint || parseInt(res.headers.get('Content-Length') || '0', 10) || 0;
+        setProgress(0, total, false, compressed);
         if (!res.body || !res.body.getReader) {
           const buf = await res.arrayBuffer();
-          setProgress(buf.byteLength, buf.byteLength, false);
+          setProgress(buf.byteLength, buf.byteLength || total, false, compressed);
           return buf;
         }
         const reader = res.body.getReader();
@@ -381,7 +1009,7 @@
           if (value) {
             chunks.push(value);
             loaded += value.byteLength;
-            setProgress(loaded, total, false);
+            setProgress(loaded, total, false, compressed);
           }
         }
         const out = new Uint8Array(loaded);
@@ -390,16 +1018,16 @@
           out.set(chunk, offset);
           offset += chunk.byteLength;
         }
-        setProgress(out.byteLength, out.byteLength, false);
+        setProgress(out.byteLength, total || out.byteLength, false, compressed);
         return out.buffer;
       }
-      async function fetchChunkWithRetry(start, end, validator) {
+      async function fetchChunkWithRetry(url, start, end, validator) {
         const headers = { Range: 'bytes=' + start + '-' + end };
         if (validator) headers['If-Range'] = validator;
         let lastError = null;
         for (let attempt = 1; attempt <= 4; attempt++) {
           try {
-            const res = await fetch('tilemcu.wasm', { headers, cache: 'no-store' });
+            const res = await fetch(url, { headers: headers, cache: 'no-store' });
             if (res.status === 206) return { kind: 'chunk', response: res };
             if (res.status === 200) return { kind: 'full', response: res };
             if (res.body) {
@@ -413,7 +1041,7 @@
             throw err;
           } catch (err) {
             lastError = err;
-            if (err && err.fatal) throw new Error('下载运行资源失败：' + err.message);
+            if (err && err.fatal) throw new Error('下载核心模块失败：' + err.message);
             if (attempt >= 4) {
               throw new Error('下载中断（' + ((err && err.message) || err) + '），已保存下载进度，刷新页面可继续下载');
             }
@@ -423,26 +1051,26 @@
         }
         throw lastError;
       }
-      async function downloadWithResume(db) {
-        const probe = await probeServer();
-        if (!probe.supported) {
-          if (!probe.response) throw new Error('服务器未返回运行资源内容');
-          return streamBody(probe.response, probe.total);
+      async function downloadResourceWithDB(db, resource) {
+        if (!resource.supported) {
+          if (!resource.response) throw new Error('服务器未返回核心模块内容');
+          return streamBody(resource.response, resource.total, resource.compressed);
         }
-        const total = probe.total;
-        const validator = (probe.etag && !/^W\//i.test(probe.etag)) ? probe.etag : (probe.lastModified || '');
-        const signature = total + '|' + (probe.etag || '') + '|' + (probe.lastModified || '');
+        const total = resource.total;
+        const validator = (resource.etag && !/^W\//i.test(resource.etag)) ? resource.etag : (resource.lastModified || '');
+        const signature = resource.url + '|' + total + '|' + (resource.etag || '') + '|' + (resource.lastModified || '');
+        const metaKey = 'resource:' + resource.url;
         let parts = [];
         let offset = 0;
         try {
-          const meta = await idbGet(db, META_STORE, 'wasm');
+          const meta = await idbGet(db, META_STORE, metaKey);
           if (meta && meta.signature === signature && meta.total === total) {
             const stored = await collectStoredParts(db, total);
             parts = stored.parts;
             offset = stored.offset;
           } else {
             await idbClear(db, CHUNK_STORE);
-            await idbPut(db, META_STORE, 'wasm', { signature, total });
+            await idbPut(db, META_STORE, metaKey, { signature: signature, total: total });
           }
         } catch (_) {
           parts = [];
@@ -452,22 +1080,21 @@
         if (offset >= total) {
           progressFill.classList.remove('indeterminate');
           progressFill.style.width = '100%';
-          progressBox.setAttribute('aria-valuenow', '100');
-          progressText.textContent = '正在从本机缓存加载运行资源…';
+          if (progressBox) progressBox.setAttribute('aria-valuenow', '100');
+          progressText.textContent = '正在从本机缓存加载核心模块…';
+          if (topLoadingText) topLoadingText.textContent = '正在读取本机缓存…';
         } else {
-          setProgress(offset, total, resuming);
+          setProgress(offset, total, resuming, resource.compressed);
         }
         let chunkIndex = parts.length;
         while (offset < total) {
           const end = Math.min(total, offset + CHUNK_SIZE) - 1;
-          const got = await fetchChunkWithRetry(offset, end, validator);
+          const got = await fetchChunkWithRetry(resource.url, offset, end, validator);
           if (got.kind === 'full') {
-            // File changed on the server or the proxy ignored Range: restart
-            // cleanly from the full response instead of mixing two versions.
             try { await idbClear(db, CHUNK_STORE); } catch (_) {}
             parts = [];
             offset = 0;
-            return streamBody(got.response, total);
+            return streamBody(got.response, total, resource.compressed);
           }
           const buf = await got.response.arrayBuffer();
           const want = end - offset + 1;
@@ -478,7 +1105,7 @@
           offset += want;
           try { await idbPut(db, CHUNK_STORE, chunkIndex, buf); } catch (_) {}
           chunkIndex++;
-          setProgress(offset, total, resuming);
+          setProgress(offset, total, resuming, resource.compressed);
         }
         const out = new Uint8Array(total);
         let pos = 0;
@@ -488,49 +1115,441 @@
           pos += part.length;
         }
         if (pos !== total) throw new Error('下载内容不完整');
-        setProgress(total, total, resuming);
+        setProgress(total, total, resuming, resource.compressed);
         return out.buffer;
       }
-      async function downloadWasm() {
-        let db = null;
+      async function readCachedWasm(db) {
+        if (!db) return null;
         try {
-          db = await openDownloadDB();
+          const entry = await idbGet(db, WASM_STORE, WASM_CACHE_KEY);
+          if (!entry || entry.buildId !== WASM_BUILD_ID) return null;
+          const buf = entry.bytes;
+          if (!(buf instanceof ArrayBuffer) || buf.byteLength < 8) return null;
+          if (WASM_TOTAL_BYTES > 0 && buf.byteLength !== WASM_TOTAL_BYTES) return null;
+          const head = new Uint8Array(buf, 0, 4);
+          if (!(head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) {
+            // Accept compressed cache as well so old entries remain usable.
+            if (!(head[0] === 0x1f && head[1] === 0x8b)) return null;
+          }
+          return buf;
         } catch (_) {
-          db = null;
+          return null;
+        }
+      }
+      async function saveCachedWasm(db, rawBuffer) {
+        if (!db || !(rawBuffer instanceof ArrayBuffer)) return;
+        try {
+          await idbPut(db, WASM_STORE, WASM_CACHE_KEY, { buildId: WASM_BUILD_ID, bytes: rawBuffer, savedAt: Date.now() });
+        } catch (_) {}
+      }
+      async function downloadWasm(existingDb) {
+        let resource;
+        try {
+          resource = await pickWasmResource();
+        } catch (e) {
+          throw new Error('下载核心模块失败：' + ((e && e.message) || e));
+        }
+        let db = existingDb || null;
+        if (!db) {
+          try {
+            db = await openDownloadDB();
+          } catch (_) {
+            db = null;
+          }
         }
         if (db) {
-          return downloadWithResume(db);
+          return { buffer: await downloadResourceWithDB(db, resource), compressed: resource.compressed };
         }
-        setProgress(0, WASM_TOTAL_BYTES, false);
-        const res = await fetch('tilemcu.wasm');
-        if (!res.ok) throw new Error('下载运行资源失败：HTTP ' + res.status);
-        return streamBody(res, WASM_TOTAL_BYTES || parseInt(res.headers.get('Content-Length') || '0', 10) || 0);
+        let res = resource.response;
+        if (!res) res = await fetch(resource.url, { cache: 'no-store' });
+        if (!res.ok) throw new Error('下载核心模块失败：HTTP ' + res.status);
+        const total = resource.total || parseInt(res.headers.get('Content-Length') || '0', 10) || 0;
+        return { buffer: await streamBody(res, total, resource.compressed), compressed: resource.compressed };
+      }
+      async function decodeWasm(rawBuffer) {
+        const u8 = new Uint8Array(rawBuffer);
+        if (u8.length >= 4 && u8[0] === 0 && u8[1] === 0x61 && u8[2] === 0x73 && u8[3] === 0x6d) {
+          return rawBuffer;
+        }
+        if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+          if (typeof DecompressionStream !== 'function') {
+            throw new Error('当前浏览器不支持解压核心模块，请升级到新版 Chrome / Edge / Firefox / Safari 后重试');
+          }
+          setStage('正在解压核心模块…');
+          const stream = new Blob([rawBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return await new Response(stream).arrayBuffer();
+        }
+        throw new Error('核心模块格式异常');
+      }
+      // Lazy data chunks used by the Go/WASM runtime after the UI is visible.
+      // Each chunk is fetched at most once per page session and cached as a
+      // Promise; the Go side also caches the applied result for the session.
+      const assetChunkCache = Object.create(null);
+      const ASSET_CHUNK_FILES = {
+        chip_catalog: 'chunks/chip_catalog.json.gz',
+        templates: 'chunks/templates.json.gz',
+        spl_f1: 'chunks/spl_f1.json.gz',
+        hzk16: 'chunks/hzk16.bin.gz',
+        ai_prompts: 'chunks/ai_prompts.json.gz',
+        codegen_templates: 'chunks/codegen_templates.json.gz',
+        codegen_extras: 'chunks/codegen_extras.json.gz',
+        project_templates: 'chunks/project_templates.json.gz',
+        drivers: 'chunks/drivers.json.gz',
+        core_catalog: 'chunks/core_catalog.json.gz',
+      };
+      async function fetchAndDecodeAssetChunk(kind) {
+        if (kind === 'sdk_index') {
+          const text = await ensureSDKIndexLoaded();
+          if (!text) {
+            throw new Error('芯片支持包清单（SDK）加载失败，请检查网络后重试');
+          }
+          return new Uint8Array([1]).buffer;
+        }
+        const rel = ASSET_CHUNK_FILES[kind];
+        if (!rel) throw new Error('未知资源分块：' + kind);
+        const url = rel + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : '');
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
+        let res;
+        try {
+          res = await fetch(url, { cache: 'default', signal: controller ? controller.signal : undefined });
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            throw new Error('加载超时（' + rel + '），请检查网络后点击重试');
+          }
+          const msg = String((err && err.message) || err || '');
+          if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+            throw new Error('无法获取资源文件 ' + rel + '（' + msg + '）：请确认通过 HTTP/HTTPS 访问页面，且站点已完整上传 web/chunks 目录');
+          }
+          throw err;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + rel + ')');
+        let buf = await res.arrayBuffer();
+        const u8 = new Uint8Array(buf);
+        if (u8.length === 0) throw new Error('资源分块为空：' + rel);
+        // A static server may decode Content-Encoding: gzip itself; only
+        // decompress when the gzip magic bytes are actually present.
+        if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+          if (typeof DecompressionStream !== 'function') {
+            throw new Error('当前浏览器不支持解压资源分块，请升级浏览器后重试');
+          }
+          const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+          buf = await new Response(stream).arrayBuffer();
+        }
+        return buf;
+      }
+      window.tilemcuLoadAssetChunk = function (kind) {
+        if (!assetChunkCache[kind]) {
+          assetChunkCache[kind] = fetchAndDecodeAssetChunk(kind).catch((err) => {
+            delete assetChunkCache[kind];
+            throw err;
+          });
+        }
+        return assetChunkCache[kind];
+      };
+
+      // Lazy IDE project writer worker: spawned only on export, after the core
+      // WASM module has already loaded and painted the editor.
+      let ideWriterWorker = null;
+      let ideWriterReady = null;
+      let ideWriterSeq = 0;
+      const ideWriterPending = new Map();
+      function ensureIDEWriterWorker() {
+        if (ideWriterWorker) return ideWriterReady;
+        const worker = new Worker('ide_writer_worker.js');
+        ideWriterWorker = worker;
+        ideWriterReady = new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              try { worker.terminate(); } catch (_) {}
+              if (ideWriterWorker === worker) { ideWriterWorker = null; ideWriterReady = null; }
+              for (const p of ideWriterPending.values()) p.reject(err);
+              ideWriterPending.clear();
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.onmessage = (ev) => {
+            const d = ev.data || {};
+            if (d.type === 'ready') {
+              finish(null);
+              return;
+            }
+            if (d.type === 'init-error') {
+              finish(new Error(d.error || 'IDE 导出模块加载失败'));
+              return;
+            }
+            if (d.id && ideWriterPending.has(d.id)) {
+              const p = ideWriterPending.get(d.id);
+              ideWriterPending.delete(d.id);
+              if (d.error) p.reject(new Error(d.error));
+              else p.resolve(d.result);
+            }
+          };
+          worker.onerror = (e) => {
+            finish(new Error((e && e.message) || 'IDE 导出模块加载失败'));
+          };
+          worker.postMessage({
+            type: 'init',
+            wasmURL: 'chunks/ide_writer.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
+            wasmExecURL: 'wasm_exec.js'
+          });
+        });
+        return ideWriterReady;
+      }
+      window.tilemcuRunIDEWriter = function (reqJSON) {
+        return ensureIDEWriterWorker().then(() => new Promise((resolve, reject) => {
+          const id = ++ideWriterSeq;
+          ideWriterPending.set(id, { resolve, reject });
+          ideWriterWorker.postMessage({ type: 'run', id, req: reqJSON });
+        }));
+      };
+
+      // Lazy code generation / export extras worker: spawned only on a code
+      // preview or export, keeping heavy codegen out of the main WASM module.
+      let codegenWorker = null;
+      let codegenWorkerReady = null;
+      let codegenWorkerSeq = 0;
+      const codegenWorkerPending = new Map();
+      function ensureCodegenWorker() {
+        if (codegenWorker) return codegenWorkerReady;
+        const worker = new Worker('codegen_worker.js' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''));
+        codegenWorker = worker;
+        codegenWorkerReady = new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              try { worker.terminate(); } catch (_) {}
+              if (codegenWorker === worker) { codegenWorker = null; codegenWorkerReady = null; }
+              for (const p of codegenWorkerPending.values()) p.reject(err);
+              codegenWorkerPending.clear();
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.onmessage = (ev) => {
+            const d = ev.data || {};
+            if (d.type === 'ready') {
+              finish(null);
+              return;
+            }
+            if (d.type === 'init-error') {
+              finish(new Error(d.error || '代码生成模块加载失败'));
+              return;
+            }
+            if (d.id && codegenWorkerPending.has(d.id)) {
+              const p = codegenWorkerPending.get(d.id);
+              codegenWorkerPending.delete(d.id);
+              if (d.error) p.reject(new Error(d.error));
+              else p.resolve(d.result);
+            }
+          };
+          worker.onerror = (e) => {
+            finish(new Error((e && e.message) || '代码生成模块加载失败'));
+          };
+          worker.postMessage({
+            type: 'init',
+            wasmURL: 'chunks/codegen_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
+            wasmExecURL: 'wasm_exec.js',
+            buildId: WASM_BUILD_ID
+          });
+        });
+        return codegenWorkerReady;
+      }
+      window.tilemcuRunCodegenWorker = function (reqJSON) {
+        return ensureCodegenWorker().then(() => new Promise((resolve, reject) => {
+          const id = ++codegenWorkerSeq;
+          codegenWorkerPending.set(id, { resolve, reject });
+          codegenWorker.postMessage({ type: 'run', id, req: reqJSON });
+        }));
+      };
+
+      // Lazy project import worker: spawned only when the user imports a
+      // project folder or source file, keeping Keil/CMake/reverse parsers out
+      // of the main WASM module.
+      let importWorker = null;
+      let importWorkerReady = null;
+      let importWorkerSeq = 0;
+      const importWorkerPending = new Map();
+      function ensureImportWorker() {
+        if (importWorker) return importWorkerReady;
+        const worker = new Worker('import_worker.js' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''));
+        importWorker = worker;
+        importWorkerReady = new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              try { worker.terminate(); } catch (_) {}
+              if (importWorker === worker) { importWorker = null; importWorkerReady = null; }
+              for (const p of importWorkerPending.values()) p.reject(err);
+              importWorkerPending.clear();
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.onmessage = (ev) => {
+            const d = ev.data || {};
+            if (d.type === 'ready') {
+              finish(null);
+              return;
+            }
+            if (d.type === 'init-error') {
+              finish(new Error(d.error || '工程导入模块加载失败'));
+              return;
+            }
+            if (d.id && importWorkerPending.has(d.id)) {
+              const p = importWorkerPending.get(d.id);
+              importWorkerPending.delete(d.id);
+              if (d.error) p.reject(new Error(d.error));
+              else p.resolve(d.result);
+            }
+          };
+          worker.onerror = (e) => {
+            finish(new Error((e && e.message) || '工程导入模块加载失败'));
+          };
+          worker.postMessage({
+            type: 'init',
+            wasmURL: 'chunks/import_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
+            wasmExecURL: 'wasm_exec.js',
+            buildId: WASM_BUILD_ID
+          });
+        });
+        return importWorkerReady;
+      }
+      window.tilemcuRunImportWorker = function (reqJSON) {
+        return ensureImportWorker().then(() => new Promise((resolve, reject) => {
+          const id = ++importWorkerSeq;
+          importWorkerPending.set(id, { resolve, reject });
+          importWorker.postMessage({ type: 'run', id, req: reqJSON });
+        }));
+      };
+
+      function waitForAppReady() {
+        const started = Date.now();
+        const timer = setInterval(() => {
+          if (document.querySelector('.mygo-window canvas')) {
+            clearInterval(timer);
+            const wait = Math.max(0, BOOT_MIN_SHOW_MS - (performance.now() - bootStartedAt));
+            setTimeout(() => {
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                boot.classList.add('hide');
+                setTimeout(() => { if (boot.parentNode) boot.remove(); }, 480);
+              }));
+            }, wait);
+          } else if (Date.now() - started > 20000 && !errBox.textContent) {
+            showError('TileMCU 启动超时，请刷新页面重试，或重新打开应用。');
+            clearInterval(timer);
+          }
+        }, 90);
       }
       window.addEventListener('error', (e) => showError((e && (e.message || e.error)) || '脚本错误'));
       window.addEventListener('unhandledrejection', (e) => showError((e && e.reason) || '未处理的 Promise 异常'));
-      const go = new Go();
-      downloadWasm()
-        .then(async (wasmBytes) => {
-          progressText.textContent = '下载完成，正在启动 TileMCU…';
-          progressFill.style.width = '100%';
-          return WebAssembly.instantiate(wasmBytes, go.importObject);
-        })
-        .then((result) => {
-          const instance = result.instance || result;
-          go.run(instance);
-          const started = Date.now();
-          const timer = setInterval(() => {
-            if (document.querySelector('.mygo-window canvas')) {
-              boot.classList.add('hide');
-              setTimeout(() => boot.remove(), 320);
-              clearInterval(timer);
-            } else if (Date.now() - started > 20000 && !errBox.textContent) {
-              showError('TileMCU 启动超时，请刷新页面重试，或重新打开应用。');
-              clearInterval(timer);
+
+      // ---- PWA: install prompt + lightweight shell service worker ----
+      let deferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+      });
+      window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+      });
+      // Called from the Go app's "安装到手机桌面（App）" menu item. Kept
+      // synchronous because syscall/js reads the return value directly.
+      window.tilemcuInstallApp = function () {
+        if (!deferredInstallPrompt) return false;
+        const prompt = deferredInstallPrompt;
+        deferredInstallPrompt = null;
+        try { prompt.prompt(); } catch (_) { return false; }
+        return true;
+      };
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+        });
+      }
+      function startTileMCU() {
+        setStage('正在准备编辑器模块…');
+        let coreCatalogError = null;
+        const coreCatalogPromise = window.tilemcuLoadAssetChunk('core_catalog').then((buf) => {
+          window.__tilemcuCoreCatalogText = new TextDecoder().decode(new Uint8Array(buf));
+        }).catch((err) => { coreCatalogError = err; });
+        loadScript('wasm_exec.js')
+          .then(async () => {
+            let db = null;
+            try { db = await openDownloadDB(); } catch (_) { db = null; }
+            let wasmBytes = null;
+            const cached = await readCachedWasm(db);
+            if (cached) {
+              progressFill.classList.remove('indeterminate');
+              progressFill.style.width = '100%';
+              if (progressBox) progressBox.setAttribute('aria-valuenow', '100');
+              if (progressPct) progressPct.textContent = '100%';
+              progressText.textContent = '已从本机缓存载入核心模块（无需重新下载）';
+              if (topLoadingText) topLoadingText.textContent = '正在从本机缓存启动…';
+              wasmBytes = cached;
+            } else {
+              const loaded = await downloadWasm(db);
+              setProgress(100, 100, false, false);
+              wasmBytes = await decodeWasm(loaded.buffer);
+              saveCachedWasm(db, wasmBytes);
             }
-          }, 120);
-        })
-        .catch((e) => showError('TileMCU 加载失败：' + (e && (e.stack || e.message) || e)));
+            setStage('正在装载功能模块…');
+            await coreCatalogPromise;
+            if (coreCatalogError) throw coreCatalogError;
+            const go = new Go();
+            const result = await WebAssembly.instantiate(wasmBytes, go.importObject);
+            const instance = result.instance || result;
+            go.run(instance);
+            setStage('正在加载积木与芯片库…');
+            waitForAppReady();
+          })
+          .catch((e) => showError('TileMCU 加载失败：' + (e && (e.stack || e.message) || e)));
+      }
+      // Wait until every boot-page image is loaded and decoded so the cards
+      // never animate in as empty boxes.
+      function waitBootImage(img) {
+        return new Promise((resolve) => {
+          const decoded = () => {
+            if (typeof img.decode === 'function') img.decode().catch(() => {}).then(resolve, resolve);
+            else resolve();
+          };
+          if (img.complete) {
+            if (img.naturalWidth > 0) decoded();
+            else resolve();
+            return;
+          }
+          img.addEventListener('load', decoded, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        });
+      }
+      (function prepareShowcaseEntrance() {
+        const stage = document.querySelector('.showcase-stage');
+        if (!stage) return;
+        const images = Array.from(document.querySelectorAll('#boot img'));
+        if (!images.length) { stage.classList.add('ready'); return; }
+        let revealed = false;
+        const reveal = () => {
+          if (revealed) return;
+          revealed = true;
+          requestAnimationFrame(() => requestAnimationFrame(() => stage.classList.add('ready')));
+        };
+        Promise.all(images.map(waitBootImage)).then(reveal, reveal);
+      })();
+      // Let the lightweight interface paint first, then load the core runtime.
+      requestAnimationFrame(() => setTimeout(startTileMCU, 0));
     </script>
   </body>
 </html>
