@@ -14,11 +14,14 @@ import (
 // concrete block types (model.<slug>.<op> / part.<family>.<model>.<op>).
 var (
 	modelBlockOnce        sync.Once
+	modelBlockMu          sync.Mutex
 	modelBlockIndex       = map[string]*BlockDef{}
 	modelBlockList        []*BlockDef
 	moduleBlocksByName    = map[string][]*BlockDef{}
 	familyBlocksByID      = map[string][]*BlockDef{}
 	familyModelBlockIndex = map[string]map[string][]*BlockDef{}
+	moduleBlocksBuilt     = map[string]bool{}
+	familyBlocksBuilt     = map[string]bool{}
 )
 
 type modelOpSpec struct {
@@ -143,6 +146,11 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("module.recv", "module.recv", "LoRa 接收", "检查 DIO0/中断标志并通过 SPI 读取 FIFO 数据", nil)
 		add("lora.sleep", "lora.sleep", "LoRa 休眠/待机", "切换 SX127x/SX126x 休眠或待机模式", nil)
 		add("lora.read_signal", "lora.read_signal", "读取 RSSI/SNR", "读取最近一次收包信号强度与信噪比", nil)
+		add("lora.cad", "lora.cad", "LoRa 信道活动检测 (CAD)", "低功耗周期检测 LoRa 前导码/信道活动，用于无线唤醒（1=检测到活动）", nil)
+		add("lora.mesh_init", "lora.mesh_init", "LoRa Mesh 组网初始化", "在任意 SPI LoRa 模组上启用多跳 Mesh 协议（节点号、TTL、自动中继）", nil)
+		add("lora.mesh_send", "lora.mesh_send", "LoRa Mesh 发送数据", "向指定节点或广播发送 Mesh 数据，可选 ACK 应答", nil)
+		add("lora.mesh_poll", "lora.mesh_poll", "LoRa Mesh 轮询接收 / 中继", "轮询接收并自动去重、ACK 应答和多跳中继", nil)
+		add("lora.mesh_read", "lora.mesh_read", "LoRa Mesh 读取状态", "读取 Mesh 节点状态、来源、跳数、RSSI 与统计计数", nil)
 		add("module.on_receive", "module.on_receive", "监听消息（接收回调）", "注册 DIO0/IRQ 引脚中断，收到 LoRa 包时执行回调子程序", nil)
 		add("module.on_irq", "module.on_irq", "中断事件回调", "注册模块 IRQ 中断事件回调子程序", nil)
 		add("lorawan.config", "lorawan.config", "LoRaWAN 参数配置", "配置区域、OTAA/ABP、DevEUI、JoinEUI、AppKey、DevAddr 与数据速率", nil)
@@ -160,10 +168,10 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("module.on_receive", "module.on_receive", "监听消息（接收回调）", "注册 UART 接收中断，串口收到数据时执行回调子程序", nil)
 		add("module.on_irq", "module.on_irq", "中断事件回调", "注册模块接收/事件中断回调子程序", nil)
 	case "lorawan":
-		add("lorawan.config", "lorawan.config", "LoRaWAN 参数配置", "通过 AT 指令配置 DevEUI/AppEUI/AppKey/DevAddr/ADR/激活方式", nil)
-		add("lorawan.join", "lorawan.join", "LoRaWAN 入网", "发送 AT+JOIN 执行 OTAA 入网或 ABP 就绪", nil)
-		add("lorawan.send", "lorawan.send", "LoRaWAN 发送上行", "发送 AT+SEND 上行数据", nil)
-		add("lorawan.recv", "lorawan.recv", "LoRaWAN 接收下行", "读取串口下行的 LoRaWAN 数据", nil)
+		add("lorawan.config", "lorawan.config", "LoRaWAN 参数配置", "通过 AT 指令配置 DevEUI/AppEUI/AppKey/DevAddr/ADR/激活方式（Ra-08 为 +CJOINMODE/+CDEVEUI 等，Ra-09 为 AT+DEUI 冒号格式 + AT+BAND）", nil)
+		add("lorawan.join", "lorawan.join", "LoRaWAN 入网", "Ra-08 发送 AT+CJOIN 等待 +CJOIN:OK/FAIL；Ra-09 发送 AT+JOIN=<0|1> 等待 +EVT:JOINED/JOIN FAILED", nil)
+		add("lorawan.send", "lorawan.send", "LoRaWAN 发送上行", "Ra-08 发送 AT+DTRX=confirm,1,len,hex；Ra-09 发送 AT+SEND=port:ack:hex", nil)
+		add("lorawan.recv", "lorawan.recv", "LoRaWAN 接收下行", "Ra-08 查询 AT+DRX? 解析 +DRX:<len>,<hex>；Ra-09 解析 UART +EVT:<port>:<len>:<hex> 下行 URC", nil)
 		add("lora.config", "lora.config", "LoRa 物理层配置", "发送 AT 指令配置信道、SF、带宽、功率等 LoRa 参数", nil)
 		add("module.command", "module.command", "AT 指令", "向本型号发送任意 AT 指令", map[string]string{"command": "AT"})
 		add("module.send", "module.send", "串口发送", "通过 UART 直接发送字符串", nil)
@@ -241,6 +249,17 @@ func moduleInitDef(m ModuleSpec) *BlockDef {
 		ModelIndex: 1,
 	}
 	params := []ParamDef{{Key: "module", Label: "模块型号（已固定）", Kind: "module", Default: m.Name, Locked: true}}
+	if m.Profile == "lr1121" || m.Profile == "lr2021" {
+		for i := range params {
+			switch params[i].Key {
+			case "irq":
+				params[i].Default = "PB1"
+			case "rst_n":
+				params[i].Default = "PB14"
+			}
+		}
+		params = append(params, pinParam("busy", "BUSY 忙状态引脚", "PA0"))
+	}
 	if m.Interface == "SPI" {
 		params = append(params,
 			ParamDef{Key: "spi", Label: "SPI 实例", Kind: "select", Dynamic: "spi", Default: "SPI1"},
@@ -270,6 +289,30 @@ func moduleInitDef(m ModuleSpec) *BlockDef {
 			pinParam("tx", "TX 发送引脚", "PA9"),
 			pinParam("rx", "RX 接收引脚", "PA10"),
 		)
+	}
+	if m.Profile == "pan3120" {
+		// PAN3120 模组实物接线：CS=PA4、IRQ=PB1；Ai-SG01 nRST=PB0，
+		// Ai-SG01-P nRST=PB14，并额外带 GC1131 前端控制 CPS=PB0 / CSD=PB11。
+		// 默认值与实物一致，避免模块一拖入就与 CPS 或其它外设默认引脚冲突。
+		isP := isPan3120PModule(&m)
+		for i := range params {
+			switch params[i].Key {
+			case "irq":
+				params[i].Default = "PB1"
+			case "rst_n":
+				if isP {
+					params[i].Default = "PB14"
+				} else {
+					params[i].Default = "PB0"
+				}
+			}
+		}
+		if isP {
+			params = append(params,
+				pinParam("cps", "GC1131 CPS 控制引脚", pan3120GcCpsDefault),
+				pinParam("csd", "GC1131 CSD 使能引脚（勿与 I2C/OLED 等复用）", pan3120GcCsdDefault),
+			)
+		}
 	}
 	def.Params = params
 	return def
@@ -449,6 +492,22 @@ func componentReadOps(c ComponentSpec) []compOpSpec {
 		return []compOpSpec{{"read_count", "component.read", "读取编码器计数", "encoder_count", ""}, {"read_dir", "component.read", "读取方向", "encoder_dir", ""}, {"read_angle", "component.read", "读取角度", "angle", ""}, {"read_distance", "component.read", "读取位移/行程", "distance", ""}, {"read_state", "component.read", "读取限位开关状态", "state", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
 	case "pressure_industrial":
 		return []compOpSpec{{"read_pressure", "component.read", "读取压力", "pressure", ""}, {"read_level", "component.read", "读取液位/水位", "level", ""}, {"read_flow", "component.read", "读取瞬时流量", "flow", ""}, {"read_total", "component.read", "读取累计流量", "total", ""}, {"read_percent", "component.read", "读取液位百分比", "percent", ""}, {"read_voltage", "component.read", "读取变送器电压/电流", "voltage", ""}, {"read_state", "component.read", "读取开关/报警状态", "state", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}}
+	case "board_dht":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_heat_index", "component.read", "读取体感温度", "heat_index", ""}}
+	case "board_opamp":
+		return []compOpSpec{{"read_voltage", "component.read", "读取模拟电压", "voltage", ""}, {"read_raw", "component.read", "读取原始 ADC", "raw", ""}, {"read_state", "component.read", "读取比较器状态", "state", ""}}
+	case "board_logic":
+		return []compOpSpec{{"read_state", "component.read", "读取端口状态", "state", ""}, {"read_value", "component.read", "读取输出锁存", "value", ""}, {"read_input", "component.read", "读取输入通道", "input", ""}}
+	case "board_adc_dac":
+		return []compOpSpec{{"read_voltage", "component.read", "读取转换电压", "voltage", ""}, {"read_raw", "component.read", "读取原始码值", "raw", ""}, {"read_channel", "component.read", "读取通道值", "channel", ""}, {"read_id", "component.read", "读取芯片 ID", "id", ""}}
+	case "board_interface_spi":
+		return []compOpSpec{{"read_status", "component.read", "读取接口状态", "status", ""}, {"read_id", "component.read", "读取芯片 ID", "id", ""}, {"read_data", "component.read", "读取接收数据", "data", ""}}
+	case "board_interface_uart":
+		return []compOpSpec{{"read_data", "component.read", "读取接收字节", "data", ""}, {"read_count", "component.read", "读取接收长度", "count", ""}, {"read_state", "component.read", "读取接口状态", "state", ""}}
+	case "board_display_driver":
+		return []compOpSpec{{"read_brightness", "component.read", "读取亮度", "brightness", ""}, {"read_key", "component.read", "读取按键键值", "key", ""}, {"read_status", "component.read", "读取驱动状态", "state", ""}}
+	case "board_env_sensor":
+		return []compOpSpec{{"read_temp", "component.read", "读取温度", "temperature", ""}, {"read_humidity", "component.read", "读取湿度", "humidity", ""}, {"read_pressure", "component.read", "读取气压", "pressure", ""}, {"read_altitude", "component.read", "读取海拔", "altitude", ""}, {"read_co2", "component.read", "读取 CO2", "co2", ""}, {"read_tvoc", "component.read", "读取 TVOC/气体", "tvoc", ""}, {"read_raw", "component.read", "读取原始值", "raw", ""}}
 	}
 	if c.CanRead {
 		return []compOpSpec{{"read_value", "component.read", "读取数值", "value", ""}}
@@ -468,7 +527,15 @@ func componentWriteOps(c ComponentSpec) []compOpSpec {
 		return []compOpSpec{{"write_steps", "component.write", "设置步数", "steps", "200"}, {"write_release", "component.write", "释放线圈", "release", "1"}}
 	case "motor":
 		return []compOpSpec{{"write_speed", "component.write", "设置速度", "speed", "50"}, {"write_forward", "component.write", "正转", "forward", "50"}, {"write_reverse", "component.write", "反转", "reverse", "50"}, {"write_brake", "component.write", "刹车", "brake", "1"}, {"write_stop", "component.write", "停止", "stop", "1"}}
-	case "oled", "lcd_char", "tft":
+	case "oled":
+		return []compOpSpec{
+			{"write_text", "component.write", "显示文本", "text", "Hello TileMCU"},
+			{"write_clear", "component.write", "清屏", "clear", "1"},
+			{"write_brightness", "component.write", "设置亮度", "brightness", "100"},
+			{"write_power", "component.write", "显示开关", "on_off", "1"},
+			{"write_invert", "component.write", "反色显示", "invert", "1"},
+		}
+	case "lcd_char", "tft":
 		return []compOpSpec{{"write_text", "component.write", "显示文本", "text", "Hello TileMCU"}, {"write_clear", "component.write", "清屏", "clear", "1"}, {"write_brightness", "component.write", "设置背光亮度", "brightness", "100"}}
 	case "sevenseg":
 		return []compOpSpec{{"write_number", "component.write", "显示数字", "number", "1234"}, {"write_hex", "component.write", "显示十六进制", "hex", "1A2B"}, {"write_brightness", "component.write", "设置亮度", "brightness", "7"}, {"write_blank", "component.write", "消隐 / 关闭", "blank", "1"}}
@@ -496,6 +563,26 @@ func componentWriteOps(c ComponentSpec) []compOpSpec {
 		return []compOpSpec{{"write_enroll", "component.write", "录入指纹模板", "enroll", "1"}, {"write_delete", "component.write", "删除指纹模板", "delete", "1"}, {"write_reset", "component.write", "复位/清空", "reset", "1"}}
 	case "temp_digital", "temp_industrial", "gas_electrochem", "weather", "photoelectric", "proximity", "radar", "camera", "encoder", "pressure_industrial":
 		return []compOpSpec{{"write_threshold", "component.write", "设置报警阈值", "threshold", "2048"}, {"write_calibrate", "component.write", "校准 / 基准设置", "calibrate", "1"}, {"write_reset", "component.write", "复位 / 清零", "reset", "1"}, {"write_mode", "component.write", "配置模式 / 量程", "mode", "1"}}
+	case "board_dht":
+		return []compOpSpec{{"write_threshold", "component.write", "设置报警阈值", "threshold", "30"}, {"write_calibrate", "component.write", "校准偏移", "calibrate", "0"}, {"write_reset", "component.write", "复位 / 清零", "reset", "1"}}
+	case "board_opamp":
+		return []compOpSpec{{"write_threshold", "component.write", "设置比较阈值", "threshold", "2048"}, {"write_gain", "component.write", "设置增益", "gain", "1"}, {"write_calibrate", "component.write", "校准零点", "calibrate", "1"}, {"write_reset", "component.write", "复位", "reset", "1"}}
+	case "board_logic":
+		return []compOpSpec{{"write_value", "component.write", "设置输出电平", "value", "1"}, {"write_channel", "component.write", "选择通道", "channel", "0"}, {"write_direction", "component.write", "设置方向", "direction", "1"}, {"write_toggle", "component.write", "翻转输出", "toggle", "1"}, {"write_reset", "component.write", "复位 / 清零", "reset", "1"}}
+	case "board_adc_dac":
+		return []compOpSpec{{"write_value", "component.write", "输出数值", "value", "2048"}, {"write_channel", "component.write", "选择通道", "channel", "0"}, {"write_gain", "component.write", "设置增益 / 量程", "gain", "1"}, {"write_calibrate", "component.write", "校准", "calibrate", "1"}, {"write_reset", "component.write", "复位", "reset", "1"}}
+	case "board_mosfet":
+		return []compOpSpec{{"write_switch", "component.write", "开关输出", "on_off", "1"}, {"write_duty", "component.write", "设置 PWM 占空比", "duty", "50"}, {"write_pulse", "component.write", "点动脉冲 ms", "pulse_ms", "100"}, {"write_reset", "component.write", "关闭输出", "reset", "1"}}
+	case "board_power":
+		return []compOpSpec{{"write_switch", "component.write", "开关电源轨", "on_off", "1"}, {"write_enable", "component.write", "使能 / 软启动", "enable", "1"}, {"write_reset", "component.write", "复位 / 关断", "reset", "1"}}
+	case "board_interface_spi":
+		return []compOpSpec{{"write_config", "component.write", "写寄存器 / 配置", "config", "0x00"}, {"write_data", "component.write", "发送数据", "data", "0x55"}, {"write_reset", "component.write", "复位", "reset", "1"}}
+	case "board_interface_uart":
+		return []compOpSpec{{"write_data", "component.write", "发送字符串", "data", "AT"}, {"write_byte", "component.write", "发送单字节", "byte", "0x55"}, {"write_baud", "component.write", "设置波特率", "baud", "115200"}, {"write_reset", "component.write", "复位", "reset", "1"}}
+	case "board_display_driver":
+		return []compOpSpec{{"write_number", "component.write", "显示数字", "number", "1234"}, {"write_text", "component.write", "显示文本", "text", "1234"}, {"write_brightness", "component.write", "设置亮度", "brightness", "7"}, {"write_clear", "component.write", "清屏 / 关闭", "clear", "1"}}
+	case "board_env_sensor":
+		return []compOpSpec{{"write_threshold", "component.write", "设置报警阈值", "threshold", "100"}, {"write_calibrate", "component.write", "校准", "calibrate", "1"}, {"write_mode", "component.write", "配置模式", "mode", "1"}, {"write_reset", "component.write", "复位", "reset", "1"}}
 	}
 	if c.CanWrite {
 		return []compOpSpec{{"write_value", "component.write", "写入控制", "value", "1"}}
@@ -514,7 +601,8 @@ func componentPowerOps() []compOpSpec {
 func componentSupportsIRQ(id string) bool {
 	switch id {
 	case "pir", "touch", "hall", "ir", "imu", "light_i2c", "tof", "ultrasonic", "input_hid", "power_i2c", "weight", "ir_temp", "env_adc",
-		"radar", "photoelectric", "proximity", "encoder":
+		"radar", "photoelectric", "proximity", "encoder",
+		"board_opamp", "board_logic", "board_interface_spi", "board_interface_uart", "board_display_driver", "board_env_sensor":
 		return true
 	}
 	return false
@@ -532,6 +620,9 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: base.CodeTemplate, OpType: op.OpType, ModelKind: "component", ModelName: model,
 		FamilyID: c.ID, FamilyName: c.Name, FamilyIface: c.Interface, ModelIndex: 2,
+	}
+	if isOLEDModelTextAliasDef(def) {
+		def.Description = fmt.Sprintf("%s 显示快捷入口：拖入后生成「OLED 显示」块并自动选择型号 %s。", model, model)
 	}
 	params := []ParamDef{
 		{Key: "component", Label: "器件族（已固定）", Kind: "component", Default: c.ID, Locked: true},
@@ -570,6 +661,47 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 		}
 		params = append(params, pd)
 	}
+	if c.ID == "oled" && op.Key == "write_text" && op.OpType == "component.write" {
+		for i := range params {
+			if params[i].Key == "value" {
+				params[i].Label = "显示内容 / 表达式"
+				params[i].Placeholder = "如 123 / Hello / temp / buf"
+			}
+		}
+		params = append(params,
+			ParamDef{Key: "line", Label: "显示第几行", Kind: "number", Default: "1"},
+			ParamDef{Key: "font", Label: "字库尺寸", Kind: "select", Default: "16x16", Options: []string{"16x16", "8x16", "8x8"}},
+			ParamDef{Key: "mode", Label: "内容类型", Kind: "select", Default: "自动", Options: []string{"自动", "文本", "数字", "动态文本"}},
+			ParamDef{Key: "align", Label: "对齐方式", Kind: "select", Default: "左对齐", Options: []string{"左对齐", "居中"}},
+			ParamDef{Key: "col", Label: "起始列（像素）", Kind: "number", Default: "0"},
+		)
+	}
+	if c.ID == "oled" && op.OpType == "component.init" {
+		defaultIface := "I2C"
+		if strings.Contains(strings.ToUpper(model), "SPI") {
+			defaultIface = "SPI"
+		}
+		for i := range params {
+			if params[i].Key == "bus" {
+				params[i].Default = "I2C1"
+				params[i].Placeholder = "I2C1 / SPI1"
+			}
+		}
+		params = append(params,
+			ParamDef{Key: "interface", Label: "接口", Kind: "select", Default: defaultIface, Options: []string{"I2C", "SPI"}},
+			ParamDef{Key: "speed", Label: "I2C 速率", Kind: "select", Default: "跟随总线", Options: []string{"跟随总线", "100000", "400000", "1000000"}, Help: "跟随总线时沿用 i2c.init 的速率；未单独配置 I2C 总线时默认 400 kHz，可按模块稳定性选 100 kHz"},
+			ParamDef{Key: "mode", Label: "I2C 模式", Kind: "select", Default: "跟随总线", Options: []string{"跟随总线", "硬件 I2C", "软件 I2C"}, Help: "跟随总线时沿用 i2c.init 的模式；选硬件/软件可覆盖当前总线模式"},
+			ParamDef{Key: "driver", Label: "驱动芯片", Kind: "select", Default: oledDriverForModel(model), Options: []string{"SSD1306", "SH1106", "SSD1309"}},
+			ParamDef{Key: "width", Label: "像素宽度", Kind: "number", Default: "128", Help: "可自定义屏幕分辨率宽度（1-512），例如 128 / 96 / 160；模拟屏与生成驱动会按该尺寸生成"},
+			ParamDef{Key: "height", Label: "像素高度", Kind: "number", Default: "64", Help: "可自定义屏幕分辨率高度（1-512），例如 64 / 32 / 80 / 128；模拟屏与生成驱动会按该尺寸生成"},
+			pinParam("scl", "SCL 引脚（I2C，留空沿用总线配置）", ""),
+			pinParam("sda", "SDA 引脚（I2C，留空沿用总线配置）", ""),
+			pinParam("sck", "SCK 引脚（SPI，留空沿用总线配置）", ""),
+			pinParam("mosi", "MOSI 引脚（SPI，留空沿用总线配置）", ""),
+			pinParam("miso", "MISO 引脚（SPI，留空沿用总线配置）", ""),
+			pinParam("cs", "CS 引脚（SPI，留空沿用总线配置）", ""),
+		)
+	}
 	if op.OpType == "component.sleep" || op.OpType == "component.deep_sleep" || op.OpType == "component.wake" {
 		params = append(params,
 			pinParam("pin", "引脚（与初始化保持一致）", firstNonEmpty(c.DefaultPin, "PA0")),
@@ -581,95 +713,128 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 	return def
 }
 
-func buildModelBlocks() {
-	addDef := func(d *BlockDef) {
-		if d == nil || d.Type == "" {
-			return
-		}
-		if _, exists := modelBlockIndex[d.Type]; exists {
-			return
-		}
-		modelBlockIndex[d.Type] = d
-		modelBlockList = append(modelBlockList, d)
+func addModelBlockDef(d *BlockDef) {
+	if d == nil || d.Type == "" {
+		return
 	}
-	for _, m := range moduleDB {
-		initDef := moduleInitDef(m)
-		addDef(initDef)
-		moduleBlocksByName[m.Name] = append(moduleBlocksByName[m.Name], initDef)
-		for _, op := range moduleOpSpecs(m) {
-			d := moduleOpDef(m, op)
+	if _, exists := modelBlockIndex[d.Type]; exists {
+		return
+	}
+	modelBlockIndex[d.Type] = d
+	modelBlockList = append(modelBlockList, d)
+}
+
+func buildModuleBlocksLocked(m ModuleSpec) {
+	if moduleBlocksBuilt[m.Name] {
+		return
+	}
+	moduleBlocksBuilt[m.Name] = true
+	initDef := moduleInitDef(m)
+	addModelBlockDef(initDef)
+	moduleBlocksByName[m.Name] = append(moduleBlocksByName[m.Name], initDef)
+	for _, op := range moduleOpSpecs(m) {
+		d := moduleOpDef(m, op)
+		if d == nil {
+			continue
+		}
+		addModelBlockDef(d)
+		moduleBlocksByName[m.Name] = append(moduleBlocksByName[m.Name], d)
+	}
+}
+
+func buildFamilyBlocksLocked(c ComponentSpec) {
+	if familyBlocksBuilt[c.ID] {
+		return
+	}
+	familyBlocksBuilt[c.ID] = true
+	models := componentModelList(c)
+	slugSeen := map[string]int{}
+	for _, model := range models {
+		slug := asciiModelSlug(model)
+		slugSeen[slug]++
+		if n := slugSeen[slug]; n > 1 {
+			slug = fmt.Sprintf("%s_%d", slug, n)
+		}
+		specs := componentReadOps(c)
+		specs = append(specs, componentWriteOps(c)...)
+		if componentSupportsIRQ(c.ID) {
+			specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
+		}
+		if c.Group != BoardComponentGroup {
+			specs = append(specs, componentPowerOps()...)
+		}
+		if len(specs) == 0 {
+			specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
+		}
+		// init block
+		initSpec := compOpSpec{Key: "init", OpType: "component.init", Suffix: "初始化"}
+		initDef := componentOpDef(c, model, slug, initSpec)
+		addModelBlockDef(initDef)
+		familyBlocksByID[c.ID] = append(familyBlocksByID[c.ID], initDef)
+		if familyModelBlockIndex[c.ID] == nil {
+			familyModelBlockIndex[c.ID] = map[string][]*BlockDef{}
+		}
+		familyModelBlockIndex[c.ID][model] = append(familyModelBlockIndex[c.ID][model], initDef)
+		for _, op := range specs {
+			if op.OpType == "component.init" {
+				continue
+			}
+			d := componentOpDef(c, model, slug, op)
 			if d == nil {
 				continue
 			}
-			addDef(d)
-			moduleBlocksByName[m.Name] = append(moduleBlocksByName[m.Name], d)
+			addModelBlockDef(d)
+			familyBlocksByID[c.ID] = append(familyBlocksByID[c.ID], d)
+			familyModelBlockIndex[c.ID][model] = append(familyModelBlockIndex[c.ID][model], d)
 		}
+	}
+}
+
+func buildModelBlocks() {
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	for _, m := range moduleDB {
+		buildModuleBlocksLocked(m)
 	}
 	for _, c := range componentDB {
 		if c.Group == "通信模组" {
 			continue
 		}
-		models := componentModelList(c)
-		slugSeen := map[string]int{}
-		for _, model := range models {
-			slug := asciiModelSlug(model)
-			slugSeen[slug]++
-			if n := slugSeen[slug]; n > 1 {
-				slug = fmt.Sprintf("%s_%d", slug, n)
-			}
-			specs := componentReadOps(c)
-			specs = append(specs, componentWriteOps(c)...)
-			if componentSupportsIRQ(c.ID) {
-				specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
-			}
-			specs = append(specs, componentPowerOps()...)
-			if len(specs) == 0 {
-				specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
-			}
-			// init block
-			initSpec := compOpSpec{Key: "init", OpType: "component.init", Suffix: "初始化"}
-			initDef := componentOpDef(c, model, slug, initSpec)
-			addDef(initDef)
-			familyBlocksByID[c.ID] = append(familyBlocksByID[c.ID], initDef)
-			if familyModelBlockIndex[c.ID] == nil {
-				familyModelBlockIndex[c.ID] = map[string][]*BlockDef{}
-			}
-			familyModelBlockIndex[c.ID][model] = append(familyModelBlockIndex[c.ID][model], initDef)
-			for _, op := range specs {
-				if op.OpType == "component.init" {
-					continue
-				}
-				d := componentOpDef(c, model, slug, op)
-				if d == nil {
-					continue
-				}
-				addDef(d)
-				familyBlocksByID[c.ID] = append(familyBlocksByID[c.ID], d)
-				familyModelBlockIndex[c.ID][model] = append(familyModelBlockIndex[c.ID][model], d)
-			}
-		}
+		buildFamilyBlocksLocked(c)
 	}
 }
 
 // ModelBlocksForModule returns the init + every operation block for a module.
+// Only that module's blocks are built on demand, keeping first paint fast.
 func ModelBlocksForModule(name string) []*BlockDef {
-	ensureModelBlocks()
 	m := ModuleByName(name)
 	if m == nil {
 		return nil
 	}
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	buildModuleBlocksLocked(*m)
 	return moduleBlocksByName[m.Name]
 }
 
 // ModelBlocksForFamily returns every model-specific block of a component family.
 func ModelBlocksForFamily(id string) []*BlockDef {
-	ensureModelBlocks()
+	c := ComponentByID(id)
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	if c != nil {
+		buildFamilyBlocksLocked(*c)
+	}
 	return familyBlocksByID[id]
 }
 
 // ModelBlocksForComponentModel returns init/read/write/irq blocks for one exact model.
 func ModelBlocksForComponentModel(family, model string) []*BlockDef {
-	ensureModelBlocks()
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	if c := ComponentByID(family); c != nil {
+		buildFamilyBlocksLocked(*c)
+	}
 	if m := familyModelBlockIndex[family]; m != nil {
 		return m[model]
 	}
