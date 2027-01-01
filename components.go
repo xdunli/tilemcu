@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -368,26 +367,4 @@ func ComponentGroups() []string {
 		}
 	}
 	return out
-}
-
-func componentHelpText(id string) string {
-	c := ComponentByID(id)
-	if c == nil {
-		return ""
-	}
-	models := len(strings.Split(c.Models, "/"))
-	text := "支持型号（全部 " + strconv.Itoa(models) + " 款）：" + c.Models + "\n接口：" + c.Interface + " · " + c.Summary
-	if c.MountNote != "" {
-		text += "\n直焊装配：" + c.MountNote
-	}
-	return text + "\n读取通道示例：" + c.ReadChannels + "\n写入通道示例：" + c.WriteChannels
-}
-
-func componentIDsForPrompt() string {
-	comps := ListComponents()
-	ids := make([]string, 0, len(comps))
-	for _, cs := range comps {
-		ids = append(ids, cs.ID)
-	}
-	return strings.Join(ids, ", ")
 }
