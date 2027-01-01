@@ -3,13 +3,27 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+)
+
+const (
+	// searchDebounceDelay batches rapid keystrokes so a full-project scan only
+	// runs once the user pauses, instead of on every character.
+	searchDebounceDelay = 220 * time.Millisecond
+	// searchPageSize bounds how many result rows are built per frame; more are
+	// appended in batches as the user scrolls near the bottom.
+	searchPageSize = 40
+	// searchPreloadMargin starts loading the next batch before the list has
+	// fully reached its end.
+	searchPreloadMargin float32 = 360
 )
 
 func (a *App) searchOptions() SearchOptions {
 	return SearchOptions{
 		MatchCase:       a.searchMatchCase,
+		IncludeRoutines: a.searchRoutines,
 		IncludeBlocks:   a.searchBlocks,
 		IncludeBusiness: a.searchBusiness,
 		IncludeSources:  a.searchSources,
@@ -17,12 +31,68 @@ func (a *App) searchOptions() SearchOptions {
 }
 
 func (a *App) refreshProjectSearch() {
+	a.searchPending = false
+	a.searchShown = 0
+	a.searchScroll.Y = 0
+	a.searchScroll.MaxY = 0
 	if strings.TrimSpace(a.searchQuery) == "" {
 		a.searchHits = nil
 		a.searchTruncated = false
 		return
 	}
 	a.searchHits, a.searchTruncated = SearchProject(a.proj, a.searchQuery, a.searchOptions())
+	a.searchShown = min(searchPageSize, len(a.searchHits))
+}
+
+// scheduleSearchRefresh resets visible results immediately (so stale rows do
+// not keep rendering while typing) and debounces the expensive project scan.
+func (a *App) scheduleSearchRefresh() {
+	a.searchGen++
+	gen := a.searchGen
+	a.searchPending = true
+	a.searchHits = nil
+	a.searchTruncated = false
+	a.searchShown = 0
+	if strings.TrimSpace(a.searchQuery) == "" {
+		a.refreshProjectSearch()
+		return
+	}
+	if a.win == nil {
+		a.refreshProjectSearch()
+		return
+	}
+	time.AfterFunc(searchDebounceDelay, func() {
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			if gen != a.searchGen || !a.searchOpen {
+				return
+			}
+			a.refreshProjectSearch()
+			a.redraw()
+		})
+	})
+}
+
+// flushSearchRefresh runs the search immediately (Enter key) and cancels any
+// debounce timer still pending.
+func (a *App) flushSearchRefresh() {
+	a.searchGen++
+	a.refreshProjectSearch()
+	a.redraw()
+}
+
+func (a *App) loadMoreSearchHits() {
+	if a.searchShown < len(a.searchHits) {
+		a.searchShown = min(a.searchShown+searchPageSize, len(a.searchHits))
+	}
+}
+
+// searchShouldPreloadMore decides whether scrolling is close enough to the
+// end of the result list to append the next batch.
+func searchShouldPreloadMore(y, maxY float32) bool {
+	return maxY > 0 && y+searchPreloadMargin >= maxY
 }
 
 func (a *App) openSearchDialog() {
@@ -33,6 +103,7 @@ func (a *App) openSearchDialog() {
 		a.saveSourceFile()
 	}
 	a.searchOpen = true
+	a.searchGen++
 	a.refreshProjectSearch()
 }
 
@@ -65,6 +136,9 @@ func (a *App) replaceAllSearchHits() {
 	}
 	a.pushUndoWithHistory("全局替换：" + query)
 	res := ReplaceAllInProject(a.proj, query, a.searchReplace, a.searchOptions())
+	if newID, ok := res.RoutineIDMap[a.curRoutineID]; ok && newID != "" {
+		a.curRoutineID = newID
+	}
 	a.symDirty = true
 	a.editSessionActive = false
 	a.syncEditors()
@@ -74,8 +148,7 @@ func (a *App) replaceAllSearchHits() {
 		a.toast("没有发生替换")
 		return
 	}
-	a.status = fmt.Sprintf("已替换 %d 处（积木 %d、业务代码 %d、源码 %d）", res.Total, res.Blocks, res.Code, res.Source)
-	a.toast(fmt.Sprintf("已全部替换 %d 处", res.Total))
+	a.status = fmt.Sprintf("已替换 %d 处", res.Total)
 }
 
 func (a *App) replaceSingleSearchHit(hit SearchHit) {
@@ -91,6 +164,11 @@ func (a *App) replaceSingleSearchHit(hit SearchHit) {
 		a.status = "该匹配项已经不存在，请重新搜索"
 		a.refreshProjectSearch()
 		return
+	}
+	if hit.Kind == "routine" && hit.RoutineID != "" && a.proj.RoutineByID(hit.RoutineID) == nil && a.curRoutineID == hit.RoutineID {
+		if main := a.proj.Main(); main != nil {
+			a.curRoutineID = main.ID
+		}
 	}
 	a.symDirty = true
 	a.editSessionActive = false
@@ -117,6 +195,7 @@ func (a *App) jumpToSearchHit(hit SearchHit) {
 			a.selectedBlockID = b.ID
 			a.selectedBlockIDs = map[string]bool{b.ID: true}
 			a.selectedEdgeID = ""
+			a.selectedEdgeIDs = map[string]bool{}
 			a.refreshBlockBuffers()
 			a.pendingFit = false
 			if a.canvasW > 0 && a.canvasH > 0 {
@@ -136,6 +215,10 @@ func (a *App) jumpToSearchHit(hit SearchHit) {
 		a.editSessionActive = false
 		a.syncEditors()
 		a.status = fmt.Sprintf("已定位到业务代码第 %d 行", hit.Line)
+	case "source.path":
+		a.searchOpen = false
+		a.openSourceFile(hit.File)
+		a.status = "已打开源码 " + hit.File
 	case "source":
 		path := hit.File
 		a.searchOpen = false
@@ -156,6 +239,8 @@ func searchKindIcon(kind string) string {
 		return "file-code-line"
 	case "source":
 		return "file-list-line"
+	case "source.path":
+		return "file-line"
 	default:
 		return "layout-grid-line"
 	}
@@ -167,22 +252,21 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 	}
 	ui.DialogBase(c, &a.searchOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 900, 680)
+		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
-			dialogHeader(c, p, "search-line", "工程搜索与替换",
-				"搜索范围覆盖全部子程序名、积木标题、积木参数、业务代码和工程源码文件（Ctrl+F 打开，Ctrl+H 可直接聚焦替换）。",
-				func() { a.searchOpen = false })
+			dialogHeader(c, p, "search-line", "工程搜索与替换", "", func() { a.searchOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 10, 20).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					q := ui.TextInput(c, &a.searchQuery).Grow(1).FontSize(12.5).Label("查找内容")
-					q.OnChange(func() { a.refreshProjectSearch() })
-					mc := ui.Checkbox(c, &a.searchMatchCase, "区分大小写")
-					mc.OnChange(func() { a.refreshProjectSearch() })
+					q := ui.TextInput(c, &a.searchQuery).Grow(1).FontSize(12.5).Label(T("查找内容"))
+					q.OnChange(func() { a.scheduleSearchRefresh() })
+					q.OnSubmit(func() { a.flushSearchRefresh() })
+					mc := checkboxT(c, &a.searchMatchCase, "区分大小写")
+					mc.OnChange(func() { a.scheduleSearchRefresh() })
 				})
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					r := ui.TextInput(c, &a.searchReplace).Grow(1).FontSize(12.5).Label("替换为（留空即删除匹配文本）")
+					r := ui.TextInput(c, &a.searchReplace).Grow(1).FontSize(12.5).Label(T("替换为（留空删除）"))
 					_ = r
-					replaceAll := primaryIconButton(c, "arrow-left-right-line", "全部替换", "把当前范围内所有匹配文本替换为右侧内容（可撤销）")
+					replaceAll := primaryIconButton(c, "arrow-left-right-line", "全部替换", "全部替换（可撤销）")
 					if strings.TrimSpace(a.searchQuery) == "" || len(a.searchHits) == 0 {
 						replaceAll = replaceAll.Disabled(true)
 					}
@@ -191,41 +275,56 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 					}
 				})
 				ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-					cb := ui.Checkbox(c, &a.searchBlocks, "积木")
-					cb.OnChange(func() { a.refreshProjectSearch() })
-					cb = ui.Checkbox(c, &a.searchBusiness, "业务代码")
-					cb.OnChange(func() { a.refreshProjectSearch() })
-					cb = ui.Checkbox(c, &a.searchSources, "源码文件")
-					cb.OnChange(func() { a.refreshProjectSearch() })
+					cb := checkboxT(c, &a.searchRoutines, "子程序")
+					cb.OnChange(func() { a.scheduleSearchRefresh() })
+					cb = checkboxT(c, &a.searchBlocks, "积木")
+					cb.OnChange(func() { a.scheduleSearchRefresh() })
+					cb = checkboxT(c, &a.searchBusiness, "业务代码")
+					cb.OnChange(func() { a.scheduleSearchRefresh() })
+					cb = checkboxT(c, &a.searchSources, "源码文件")
+					cb.OnChange(func() { a.scheduleSearchRefresh() })
 					ui.Box(c).Grow(1)
 					summary := "输入关键词开始搜索"
 					if strings.TrimSpace(a.searchQuery) != "" {
-						summary = fmt.Sprintf("找到 %d 处匹配", len(a.searchHits))
-						if a.searchTruncated {
-							summary += "（结果超过 500 条，仅显示前 500 条）"
+						if a.searchPending {
+							summary = "正在搜索…"
+						} else {
+							summary = fmt.Sprintf("找到 %d 处匹配", len(a.searchHits))
+							if a.searchTruncated {
+								summary += "（仅保留前 500 条）"
+							}
 						}
 					}
-					ui.Text(c, summary).FontSize(11).TextColor(p.Text3).SingleLine()
+					textT(c, summary).FontSize(11).TextColor(p.Text3).SingleLine()
 				})
 			})
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Scroll(c).TrackScroll(&a.searchScroll).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(10, 20, 14, 20).Gap(7).Children(func() {
 					if strings.TrimSpace(a.searchQuery) == "" {
-						ui.Column(c).FillWidth().Padding(18).Gap(5).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
-							ui.Text(c, "在工程中查找任何内容").FontSize(13).Bold().TextColor(p.Text).SingleLine()
-							ui.Text(c, "例如：搜索某个引脚 PA5、延时参数 500、OLED 文本、函数名、宏名或某个型号字符串。点击结果可直接跳到对应积木或源码位置；替换可单条执行，也可一键全部替换。").FontSize(11.2).TextColor(p.Text3).Wrap()
+						return
+					}
+					if a.searchPending {
+						ui.Column(c).FillWidth().Padding(18).Gap(4).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
+							textT(c, "正在搜索「"+a.searchQuery+"」…").FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
 						})
 						return
 					}
 					if len(a.searchHits) == 0 {
 						ui.Column(c).FillWidth().Padding(18).Gap(4).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
-							ui.Text(c, "没有找到匹配内容：「"+a.searchQuery+"」").FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
-							ui.Text(c, "可以检查大小写选项，或打开更多搜索范围（积木 / 业务代码 / 源码文件）。").FontSize(11).TextColor(p.Text3).Wrap()
+							textT(c, "没有找到匹配内容：「"+a.searchQuery+"」").FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
 						})
 						return
 					}
-					for _, hit := range a.searchHits {
+					shown := a.searchShown
+					if shown <= 0 || shown > len(a.searchHits) {
+						shown = min(searchPageSize, len(a.searchHits))
+					}
+					if len(a.searchHits) > shown && searchShouldPreloadMore(a.searchScroll.Y, a.searchScroll.MaxY) {
+						shown = min(shown+searchPageSize, len(a.searchHits))
+					}
+					a.searchShown = shown
+					for _, hit := range a.searchHits[:shown] {
 						h := hit
 						title := h.RoutineName
 						switch h.Kind {
@@ -239,33 +338,35 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 							title = fmt.Sprintf("业务代码 · 第 %d 行", h.Line)
 						case "source":
 							title = fmt.Sprintf("%s:%d", h.File, h.Line)
+						case "source.path":
+							title = h.File
 						}
 						row := ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
 							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, remixIcon(searchKindIcon(h.Kind))).FontSize(14).TextColor(p.Accent).Shrink(0)
 								badge(c, p, h.KindLabel(), p.Accent, p.AccentSoft)
-								ui.Text(c, title).FontSize(11.5).Bold().TextColor(p.Text).SingleLine().Grow(1).Tooltip(title)
+								textT(c, title).FontSize(11.5).Bold().TextColor(p.Text).SingleLine().Grow(1).Tooltip(title)
 								jump := iconButtonSmall(c, "map-pin-line", "定位", "跳转到这个匹配位置")
 								if jump.Clicked() {
 									a.jumpToSearchHit(h)
 								}
-								if strings.TrimSpace(a.searchQuery) != "" {
+								if strings.TrimSpace(a.searchQuery) != "" && h.Kind != "source.path" {
 									rep := iconButtonSmall(c, "arrow-left-right-line", "替换此项", "只替换这一条匹配")
 									if rep.Clicked() {
 										a.replaceSingleSearchHit(h)
 									}
 								}
 							})
-							ui.Text(c, h.Preview).Font(monoFont).FontSize(11).TextColor(p.Text2).Wrap().Selectable()
+							textT(c, h.Preview).Font(monoFont).FontSize(11).TextColor(p.Text2).Wrap().Selectable()
 							if h.Kind == "block.param" || h.Kind == "block.label" {
-								ui.Text(c, fmt.Sprintf("来源：%s / %s", h.RoutineName, h.BlockLabel)).FontSize(9.8).TextColor(p.Text4).SingleLine()
+								textT(c, fmt.Sprintf("来源：%s / %s", h.RoutineName, h.BlockLabel)).FontSize(9.8).TextColor(p.Text4).SingleLine()
 							}
 						})
 						row.ContextMenu(func(m *ui.Menu) {
 							if menuItem(m, "map-pin-line", "定位到匹配位置").Chosen() {
 								a.jumpToSearchHit(h)
 							}
-							if menuItem(m, "arrow-left-right-line", "替换这一项").Chosen() {
+							if menuItem(m, "arrow-left-right-line", "替换这一项").Disabled(h.Kind == "source.path").Chosen() {
 								a.replaceSingleSearchHit(h)
 							}
 							if menuItem(m, "file-copy-line", "复制匹配行").Chosen() {
@@ -273,11 +374,22 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 							}
 						})
 					}
+					if len(a.searchHits) > shown {
+						ui.Row(c).FillWidth().Padding(6, 4).Gap(10).AlignItems(ui.Center).Children(func() {
+							textT(c, fmt.Sprintf("已显示 %d / %d 条", shown, len(a.searchHits))).FontSize(10.8).TextColor(p.Text3).Grow(1).SingleLine()
+							more := iconButton(c, "arrow-down-s-line", "加载更多", "立即加载下一批搜索结果")
+							if more.Clicked() {
+								a.loadMoreSearchHits()
+							}
+						})
+					} else if len(a.searchHits) > searchPageSize {
+						textT(c, fmt.Sprintf("共 %d 条匹配", len(a.searchHits))).FontSize(10.5).TextColor(p.Text3).SingleLine()
+					}
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "替换操作会记录撤销点，可随时 Ctrl+Z 回退；不会改动磁盘上的原文直到保存 / 导出。").FontSize(10.4).TextColor(p.Text3).SingleLine().Grow(1)
-				closeBtn := iconButton(c, "close-line", "关闭", "关闭搜索窗口")
+				ui.Box(c).Grow(1)
+				closeBtn := iconButton(c, "close-line", "关闭", "关闭")
 				if closeBtn.Clicked() {
 					a.searchOpen = false
 				}

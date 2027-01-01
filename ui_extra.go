@@ -60,6 +60,44 @@ func (a *App) selectedBlockIDsInOrder() []string {
 	return ids
 }
 
+func (a *App) isEdgeSelected(id string) bool {
+	if id == "" {
+		return false
+	}
+	if a.selectedEdgeIDs != nil && a.selectedEdgeIDs[id] {
+		return true
+	}
+	return a.selectedEdgeID == id
+}
+
+func (a *App) selectedEdgeSet() map[string]bool {
+	set := map[string]bool{}
+	for id, on := range a.selectedEdgeIDs {
+		if on && id != "" {
+			set[id] = true
+		}
+	}
+	if len(set) == 0 && a.selectedEdgeID != "" {
+		set[a.selectedEdgeID] = true
+	}
+	return set
+}
+
+func (a *App) selectedEdgeIDsInOrder() []string {
+	r := a.currentRoutine()
+	if r == nil {
+		return nil
+	}
+	set := a.selectedEdgeSet()
+	ids := []string{}
+	for _, e := range r.Edges {
+		if set[e.ID] {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids
+}
+
 func (a *App) toggleBlockSelection(id string) {
 	if id == "" {
 		return
@@ -87,7 +125,6 @@ func (a *App) toggleBlockSelection(id string) {
 		a.selectedBlockIDs[id] = true
 		a.selectedBlockID = id
 	}
-	a.selectedEdgeID = ""
 	a.editSessionActive = false
 	if a.selectedBlockID == "" {
 		a.paramBufs = map[string]*string{}
@@ -95,6 +132,118 @@ func (a *App) toggleBlockSelection(id string) {
 	} else {
 		a.refreshBlockBuffers()
 	}
+}
+
+// toggleEdgeSelection adds/removes one wire while keeping other selected wires
+// (and any selected blocks) intact. Used by Ctrl+click on a wire.
+func (a *App) toggleEdgeSelection(id string) {
+	if id == "" {
+		return
+	}
+	if a.selectedEdgeIDs == nil {
+		a.selectedEdgeIDs = map[string]bool{}
+	}
+	if a.selectedEdgeID != "" {
+		a.selectedEdgeIDs[a.selectedEdgeID] = true
+	}
+	if a.selectedEdgeIDs[id] {
+		delete(a.selectedEdgeIDs, id)
+		if a.selectedEdgeID == id {
+			a.selectedEdgeID = ""
+			if r := a.currentRoutine(); r != nil {
+				for _, e := range r.Edges {
+					if a.selectedEdgeIDs[e.ID] {
+						a.selectedEdgeID = e.ID
+						break
+					}
+				}
+			}
+		}
+	} else {
+		a.selectedEdgeIDs[id] = true
+		a.selectedEdgeID = id
+	}
+	a.editSessionActive = false
+	n := len(a.selectedEdgeSet())
+	if n == 0 {
+		a.status = "已取消选择连线"
+	} else {
+		a.status = fmt.Sprintf("已选中 %d 条连线 · Del 仅删线", n)
+	}
+}
+
+// edgeChainSet returns every wire reachable upstream and downstream from the
+// wire startID, following the directed block chain from head to tail.
+func edgeChainSet(r *Routine, startID string) map[string]bool {
+	set := map[string]bool{}
+	if r == nil || startID == "" {
+		return set
+	}
+	startIdx := -1
+	for i := range r.Edges {
+		if r.Edges[i].ID == startID {
+			startIdx = i
+			break
+		}
+	}
+	if startIdx < 0 {
+		return set
+	}
+	start := r.Edges[startIdx]
+	set[start.ID] = true
+
+	// Walk upstream: incoming wires to the current block, then their sources.
+	seen := map[string]bool{start.From: true}
+	queue := []string{start.From}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range r.Edges {
+			if e.To == cur {
+				set[e.ID] = true
+				if !seen[e.From] {
+					seen[e.From] = true
+					queue = append(queue, e.From)
+				}
+			}
+		}
+	}
+	// Walk downstream: outgoing wires from the current block, then their targets.
+	seen = map[string]bool{start.To: true}
+	queue = []string{start.To}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range r.Edges {
+			if e.From == cur {
+				set[e.ID] = true
+				if !seen[e.To] {
+					seen[e.To] = true
+					queue = append(queue, e.To)
+				}
+			}
+		}
+	}
+	return set
+}
+
+// selectEdgeChain replaces the selection with the entire wire chain containing
+// id (chain head to chain tail). Used by Shift+click on a wire.
+func (a *App) selectEdgeChain(id string) {
+	r := a.currentRoutine()
+	if r == nil {
+		return
+	}
+	chain := edgeChainSet(r, id)
+	if len(chain) == 0 {
+		a.selectEdge(id)
+		return
+	}
+	a.clearSelection()
+	a.selectedEdgeIDs = chain
+	a.selectedEdgeID = id
+	a.editSessionActive = false
+	a.status = fmt.Sprintf("已选中整条链路：%d 条连线 · Del 仅删线", len(chain))
 }
 
 func (a *App) applyMarqueeSelection() {
@@ -111,10 +260,16 @@ func (a *App) applyMarqueeSelection() {
 		minY, maxY = maxY, minY
 	}
 	next := map[string]bool{}
+	nextEdges := map[string]bool{}
 	if a.marqueeAdd {
 		for id, on := range a.marqueeBase {
 			if on {
 				next[id] = true
+			}
+		}
+		for id, on := range a.marqueeBaseEdges {
+			if on {
+				nextEdges[id] = true
 			}
 		}
 	}
@@ -129,8 +284,16 @@ func (a *App) applyMarqueeSelection() {
 			next[b.ID] = true
 		}
 	}
+	for _, e := range r.Edges {
+		if edgeCurveHitsRect(r, e, minX, minY, maxX, maxY) {
+			nextEdges[e.ID] = true
+		}
+	}
 	a.selectedBlockIDs = next
-	a.selectedEdgeID = ""
+	a.selectedEdgeIDs = nextEdges
+	if len(nextEdges) == 0 {
+		a.selectedEdgeID = ""
+	}
 	primary := a.selectedBlockID
 	if primary == "" || !next[primary] {
 		primary = ""
@@ -146,6 +309,21 @@ func (a *App) applyMarqueeSelection() {
 		}
 	}
 	a.selectedBlockID = primary
+	if primary != "" {
+		a.selectedEdgeID = ""
+	} else if len(nextEdges) > 0 {
+		edgePrimary := a.selectedEdgeID
+		if edgePrimary == "" || !nextEdges[edgePrimary] {
+			edgePrimary = ""
+			for _, e := range r.Edges {
+				if nextEdges[e.ID] {
+					edgePrimary = e.ID
+					break
+				}
+			}
+		}
+		a.selectedEdgeID = edgePrimary
+	}
 	if primary == "" {
 		a.paramBufs = map[string]*string{}
 		a.labelEdit = ""
@@ -217,6 +395,7 @@ func (a *App) duplicateSelectedBlocks() {
 		}
 		a.selectedBlockID = created[len(created)-1].ID
 		a.selectedEdgeID = ""
+		a.selectedEdgeIDs = map[string]bool{}
 		a.refreshBlockBuffers()
 	} else {
 		a.selectBlock(created[0].ID)
@@ -302,7 +481,7 @@ func (a *App) encapsulateSelected() {
 	}
 	ids := a.selectedBlockIDsInOrder()
 	if len(ids) == 0 {
-		a.toast("请先框选或按住 Ctrl 点击选中要封装的代码块")
+		a.toast("请先选中要封装的代码块")
 		return
 	}
 	selected := map[string]bool{}
@@ -442,6 +621,10 @@ func (a *App) openSettingsDialog() {
 	a.settingsDraft = cloneProjectSettings(a.proj.Settings)
 	a.settingsChip = a.proj.Chip
 	a.fillSettingsFields()
+	a.beginLayoutSettingsDraft()
+	a.settingsTab = settingsTabProject
+	a.settingsButtonsOpen = false
+	a.settingsLanguageChoice = localeNativeName(a.uiLanguage)
 	a.settingsOpen = true
 }
 
@@ -475,11 +658,14 @@ func (a *App) applySettingsDraft() {
 	}
 	p.Settings = s
 	p.NormalizeSettings()
+	if err := a.applyLayoutSettingsDraft(); err != nil {
+		a.toast("界面设置保存失败：" + err.Error())
+	}
 	a.settingsOpen = false
 	a.symDirty = true
 	a.syncEditors()
-	a.status = fmt.Sprintf("工程设置已应用：芯片=%s，平台=%s，编译器=%s，标准=%s，优化=%s", p.Chip, p.Settings.TargetPlatform, p.Settings.Toolchain, p.Settings.CStandard, p.Settings.OptLevel)
-	a.toast("工程设置已应用，导出时将只生成当前目标平台工程")
+	a.status = fmt.Sprintf("工程设置已应用 · %s · %s · %s", p.Chip, p.Settings.TargetPlatform, a.uiModeLabel())
+	a.toast("设置已应用")
 }
 
 // ---- Single-file import ----
@@ -490,8 +676,14 @@ func (a *App) startImportFile() {
 	}
 	a.dialogBusy = true
 	if isBrowserRuntime() {
+		promise, err := browserStartSingleFilePick(".c,.h,.cpp,.hpp,.cc,.hh")
+		if err != nil {
+			a.dialogBusy = false
+			a.toast("选择源文件失败：" + err.Error())
+			return
+		}
 		go func() {
-			base, raw, err := browserPickSingleFile(".c,.h,.cpp,.hpp,.cc,.hh")
+			base, raw, err := browserAwaitSingleFilePick(promise)
 			if a.win == nil {
 				return
 			}
@@ -606,8 +798,8 @@ func (a *App) finishSingleFileImport(base string, proj *Project, report *ImportR
 		a.leftTab = 1
 		a.editSessionActive = false
 		a.syncEditors()
-		a.status = fmt.Sprintf("单文件导入完成：%s，函数 %d 个 / 子程序 %d 个，图形块 %d，原生兜底 %d（尚未保存，Ctrl+S 保存）", base, report.Functions, report.Routines, report.PatternBlocks, report.FallbackBlocks)
-		a.toast(fmt.Sprintf("已导入文件「%s」：%d 个函数，%d 个图形块，%d 个原生兜底块（未保存，Ctrl+S 保存）", base, report.Functions, report.PatternBlocks, report.FallbackBlocks))
+		a.status = fmt.Sprintf("已导入 %s · %d 函数 · %d 图形块 · %d 原生块", base, report.Functions, report.PatternBlocks, report.FallbackBlocks)
+		a.toast("已导入 " + base)
 	})
 }
 
@@ -642,14 +834,14 @@ func (a *App) symbolSection(c *ui.Context, p palette) {
 	symCard := ui.Column(c).FillWidth().Gap(6).Padding(10).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, remixIcon("braces-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
-			ui.Text(c, "实时符号表").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+			textT(c, "实时符号表").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
 			iconBadge(c, "node-tree", fmt.Sprintf("%d 项", sym.SymbolCount()), p.Accent, p.AccentSoft)
 		})
-		ui.Text(c, fmt.Sprintf("变量 %d · 函数 %d · 子程序 %d · 宏 %d · 模块 %d · 引脚 %d", len(sym.Variables), len(sym.Functions), len(sym.Routines), len(sym.Macros), len(sym.Modules), len(sym.Pins))).FontSize(10.6).TextColor(p.Text3).Wrap()
+		textT(c, fmt.Sprintf("变量 %d · 函数 %d · 子程序 %d · 宏 %d · 模块 %d · 引脚 %d", len(sym.Variables), len(sym.Functions), len(sym.Routines), len(sym.Macros), len(sym.Modules), len(sym.Pins))).FontSize(10.6).TextColor(p.Text3).Wrap()
 		row := func(label, value string) {
 			ui.Column(c).FillWidth().Gap(1).Children(func() {
-				ui.Text(c, label).FontSize(10).TextColor(p.Text4).SingleLine()
-				ui.Text(c, value).FontSize(10.6).TextColor(p.Text2).Wrap().Selectable()
+				textT(c, label).FontSize(10).TextColor(p.Text4).SingleLine()
+				textT(c, value).FontSize(10.6).TextColor(p.Text2).Wrap().Selectable()
 			})
 		}
 		row("变量 / 缓冲区", symbolNames(sym.Variables, 12))
@@ -662,10 +854,10 @@ func (a *App) symbolSection(c *ui.Context, p palette) {
 			row("无线模块", symbolNames(sym.Modules, 10))
 		}
 		if len(sym.Includes) > 0 {
-			ui.Text(c, "头文件："+strings.Join(sym.Includes, " ")).FontSize(10.2).TextColor(p.Text4).Wrap()
+			textT(c, "头文件："+strings.Join(sym.Includes, " ")).FontSize(10.2).TextColor(p.Text4).Wrap()
 		}
 		if len(sym.Conflicts) > 0 {
-			ui.Text(c, "提示："+strings.Join(sym.Conflicts, "；")).FontSize(10.2).TextColor(p.Warn).Wrap()
+			textT(c, "提示："+strings.Join(sym.Conflicts, "；")).FontSize(10.2).TextColor(p.Warn).Wrap()
 		}
 	})
 	symCard.ContextMenu(func(m *ui.Menu) {
@@ -695,151 +887,50 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 	if !a.settingsOpen {
 		return
 	}
+	a.settingsTab = normalizeSettingsTab(a.settingsTab)
+	winW, _ := c.Size()
+	mobile := isMobileLayoutWidth(winW)
+	narrow := mobile || winW < 720
 	ui.DialogBase(c, &a.settingsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 760, 700)
+		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
-			dialogHeader(c, p, "settings-3-line", "工程设置 · 统一工程模型",
-				"设置统一工程模型信息；导出时只生成当前选定的一个目标平台（Keil / CMake / 裸机 Makefile），并自动带编译器、宏、头文件路径、链接脚本与启动文件。",
+			hint := "左侧选择分类，右侧修改选项"
+			if mobile {
+				hint = "选择分类后修改选项"
+			}
+			dialogHeader(c, p, "settings-3-line", "工程设置 · 统一工程模型", hint,
 				func() { a.settingsOpen = false })
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 20, 12, 20).Gap(10).Children(func() {
-					// Selects in 2-column rows.
-					selectCell := func(label, hint string, bind *string, opts []string) {
-						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, label).FontSize(11).TextColor(p.Text3).SingleLine()
-							ui.Select(c, bind, opts).FillWidth().FontSize(12).Label(label)
-							if hint != "" {
-								ui.Text(c, hint).FontSize(9.8).TextColor(p.Text4).Wrap()
-							}
-						})
-					}
-					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, "目标芯片 chip").FontSize(11).TextColor(p.Text3).SingleLine()
-							chipBtn := iconButton(c, "cpu-line", fitRunes(a.settingsChip, 26)+"  ▾", "打开芯片选择器：搜索 1 万+ MCU，按厂商 / 内核 / 系列分类筛选").FillWidth()
-							if chipBtn.Clicked() {
-								a.openChipPicker("settings")
-							}
-							ui.Text(c, "点击弹窗搜索选择；切换芯片后会按新芯片引脚表自动校正积木引脚").FontSize(9.8).TextColor(p.Text4).Wrap()
-						})
-						selectCell("目标平台 target", "每次只导出所选的一个目标：keil / cmake / makefile", &a.settingsDraft.TargetPlatform, validTargetPlatforms)
-					})
-					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						selectCell("工具链 toolchain", "armcc6(AC6) / armcc5(AC5) / gnu(gcc) / c51(C51)", &a.settingsDraft.Toolchain, validToolchains)
-						selectCell("C 标准", "c11 / c99 / gnu11", &a.settingsDraft.CStandard, validCStandards)
-					})
-					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						selectCell("优化等级", "-O0 调试 … -Os 体积优化", &a.settingsDraft.OptLevel, validOptLevels)
-						selectCell("浮点 ABI", "soft / softfp / hard", &a.settingsDraft.FloatABI, validFloatABIs)
-					})
-					ui.Text(c, "时钟配置：在画布拖入「时钟树配置」积木块设置时钟源（HSI/HSE/PLL）与主频，生成到 main() 开头；也可以在「业务代码」或内联 C 代码块里调用自定义 SystemClock_Config。Cortex-M 芯片未填写启动文件/链接脚本时，导出会自动生成通用 startup 与 .ld/.sct 模板；自定义填写后则使用你的文件路径。").FontSize(10.8).TextColor(p.Text3).Wrap()
-					ui.Text(c, "宏定义（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
-					ui.TextInput(c, &a.settingsDefines).FillWidth().FontSize(12).Label("宏定义").Placeholder("TILEMCU_GENERATED, USE_HAL_DRIVER")
-					ui.Text(c, "头文件路径（逗号或换行分隔）").FontSize(11).TextColor(p.Text3).SingleLine()
-					ui.TextInput(c, &a.settingsIncludes).FillWidth().FontSize(12).Label("头文件路径").Placeholder("Core/Inc, drivers")
-					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, "链接脚本路径（留空自动生成）").FontSize(11).TextColor(p.Text3).SingleLine()
-							ui.TextInput(c, &a.settingsLinker).FillWidth().FontSize(12).Label("链接脚本路径").Placeholder("Core/Linker/generated_flash.ld")
-						})
-						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, "启动文件路径（留空自动生成）").FontSize(11).TextColor(p.Text3).SingleLine()
-							ui.TextInput(c, &a.settingsStartup).FillWidth().FontSize(12).Label("启动文件路径").Placeholder("Core/Startup/startup_armasm.s")
-						})
-					})
-					ui.Text(c, "依赖库（逗号或换行分隔，如 cmsis、对应 HAL 库）").FontSize(11).TextColor(p.Text3).SingleLine()
-					ui.TextInput(c, &a.settingsLibraries).FillWidth().FontSize(12).Label("依赖库").Placeholder("cmsis")
-					ui.Column(c).FillWidth().Gap(4).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
-						ui.Text(c, "平台适配输出说明").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
-						ui.Text(c, "• Keil MDK-ARM：生成 MDK-ARM/<工程名>.uvprojx、startup_armasm.s 与 .sct 分散加载文件，支持 armcc5 / armcc6（AC6）切换、优化等级、宏与 IncludePath。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• CMake：生成 CMakeLists.txt、cmake/ 工具链文件、startup_gnu.s 与 .ld 链接脚本。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• 裸机 Makefile：生成 GNU Arm GCC Makefile（含 host `make sim` 仿真目标）、startup_gnu.s 与 .ld 链接脚本。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• 每次导出只输出当前目标对应的文件；在「导出设置」切换目标再次导出时，会自动清理上一次目标留在导出目录里的旧构建文件。").FontSize(10.8).TextColor(p.Text2).Wrap()
-						ui.Text(c, "• 同时导出 blocks_schema.json（全部积木定义）与 Core/Inc/tile_app_config.h（宏与头文件去重结果）。").FontSize(10.8).TextColor(p.Text2).Wrap()
-					})
-
-					// Operation history timeline: every manual edit and AI operation has a node.
-					SyncProjectHistory(a.proj)
-					branch := HistoryBranchNodes(a.proj)
-					curID := ""
-					if a.proj.History != nil {
-						curID = a.proj.History.Current
-					}
-					curIdx := -1
-					for i, n := range branch {
-						if n.ID == curID {
-							curIdx = i
-							break
-						}
-					}
-					ui.Column(c).FillWidth().Gap(7).Padding(10, 12).Radius(10).Background(p.Surface2).Border(1, p.Border).Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, remixIcon("history-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
-							ui.Text(c, "操作历史 · 可溯源回退 / 前进").FontSize(12).Bold().TextColor(p.Text).Grow(1).SingleLine()
-							if HistoryCanForward(a.proj) {
-								badge(c, p, "可前进", p.Accent, p.AccentSoft)
-							} else {
-								badge(c, p, "最新", p.Success, p.SuccessSoft)
-							}
-							fwd := iconButtonSmall(c, "arrow-right-line", "前进一步", "沿历史前进到较新的节点")
-							if fwd.Clicked() {
-								a.historyForward()
-							}
-						})
-						ui.Text(c, "人工编辑和 AI 操作都会留下节点，随 .tilemcu 工程文件保存。回退后如果没有新修改，可以再前进回最新；如果回退后又编辑或让 AI 改工程，会丢弃旧的前进分支并生成新节点。").FontSize(10.2).TextColor(p.Text3).Wrap()
-						if len(branch) == 0 {
-							ui.Text(c, "暂无历史节点").FontSize(10.8).TextColor(p.Text4).SingleLine()
-						}
-						for idx, node := range branch {
-							n := node
-							isCur := n.ID == curID
-							isFuture := curIdx >= 0 && idx > curIdx
-							row := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(6, 8).Radius(8).Background(p.Surface).Border(1, p.Border)
-							if isCur {
-								row = row.Border(1, p.Accent).Background(p.AccentSoft)
-							} else if isFuture {
-								row = row.Border(1, alphaColor(p.Accent, 0.35))
-							}
-							row.Children(func() {
-								ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(10).TextColor(p.Text3).Width(20).SingleLine()
-								ui.Column(c).Grow(1).Gap(2).Children(func() {
-									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-										badge(c, p, historyKindLabel(n.Kind), p.Text2, p.Surface3)
-										ui.Text(c, n.Label).FontSize(11).Bold().TextColor(p.Text).SingleLine()
-										if isCur {
-											badge(c, p, "当前", p.Accent, p.Surface)
-										} else if isFuture {
-											badge(c, p, "未来分支", p.Warn, p.WarnSoft)
-										}
-									})
-									detail := n.At
-									if n.Detail != "" {
-										detail += " · " + fitRunes(n.Detail, 54)
-									}
-									ui.Text(c, detail).FontSize(9.6).TextColor(p.Text3).SingleLine()
-								})
-								if !isCur {
-									btnLabel := "回退到此"
-									btnIcon := "arrow-go-back-line"
-									if isFuture {
-										btnLabel = "前进到此"
-										btnIcon = "arrow-go-forward-line"
-									}
-									btn := iconButtonSmall(c, btnIcon, btnLabel, "切换工程内容到该历史节点")
-									if btn.Clicked() {
-										a.historyRestoreTo(n.ID)
-									}
-								}
-							})
-						}
+			if mobile {
+				a.settingsCategorySelect(c, p)
+				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Padding(8, 12, 12, 12).Gap(10).Children(func() {
+						a.settingsActivePane(c, p, true)
 					})
 				})
-			})
+			} else {
+				ui.Row(c).Grow(1).FillWidth().Children(func() {
+					a.settingsCategoryNav(c, p)
+					ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.Border)
+					ui.Scroll(c).Grow(1).FillHeight().Children(func() {
+						ui.Column(c).FillWidth().Padding(12, 18, 14, 18).Gap(10).Children(func() {
+							a.settingsActivePane(c, p, narrow)
+						})
+					})
+				})
+			}
 			dialogFooterRow(c, p, func() {
-				reset := iconButton(c, "refresh-line", "恢复默认", "恢复当前芯片的默认工程设置")
-				if reset.Clicked() {
-					a.resetSettingsDraft()
+				switch a.settingsTab {
+				case settingsTabProject:
+					reset := iconButton(c, "refresh-line", "恢复默认", "恢复当前芯片的默认工程设置")
+					if reset.Clicked() {
+						a.resetSettingsDraft()
+					}
+				case settingsTabInterface:
+					reset := iconButton(c, "refresh-line", "恢复默认", "恢复专业模式和自动按钮排列")
+					if reset.Clicked() {
+						a.resetLayoutSettingsDraft()
+					}
 				}
 				ui.Box(c).Grow(1)
 				cancel := iconButton(c, "close-line", "取消", "放弃修改并关闭工程设置")

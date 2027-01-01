@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -10,7 +11,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen
+	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen || a.oledImgOpen || a.pixelArtOpen || a.mobileContextOpen || a.snippetOpen || a.snippetSaveOpen || a.myTemplateSaveOpen || a.browserUnsupportedOpen || a.batchParamOpen || a.batchPinOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -25,11 +26,13 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 		a.lastProjectDir = filepath.Dir(path)
 		a.markProjectSaved()
 	} else {
+		a.clearLastSession()
 		a.markProjectUnsavedNew()
 	}
 	a.syncRememberedExportDir()
 	if path != "" {
 		a.rememberRecentProject()
+		a.rememberLastSession()
 	}
 	main := p.Main()
 	a.curRoutineID = main.ID
@@ -40,12 +43,18 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	a.editSessionActive = false
 	a.compileResult = nil
 	a.compileShowOutput = false
+	// Invalidate any in-flight compile / build-and-flash pipeline from the
+	// previous project so a late result can never flash the wrong firmware.
+	a.compileGen++
+	a.compileRunning = false
+	a.compileAndFlashPending = false
 	a.centerTab = 0
 	if leftTab >= 0 {
 		a.leftTab = leftTab
 	}
 	a.syncEditors()
 	a.status = status
+	a.retrySDKSupportOnDemand(true)
 }
 
 func (a *App) newFromTemplate(t ProjectTemplate) {
@@ -59,17 +68,29 @@ func (a *App) newFromTemplate(t ProjectTemplate) {
 
 func (a *App) applyTemplate(t ProjectTemplate) {
 	p := t.Build()
+	if p == nil {
+		if isBrowserRuntime() {
+			a.requestBrowserAsset(lazyAssetKindProjectTemplates)
+			a.toast("预设模板数据正在加载，请稍候再试")
+			a.redraw()
+		}
+		return
+	}
 	a.pushUndo()
-	a.adoptProject(p, "", "已从模板新建工程：「"+t.Name+"」（芯片 "+p.Chip+"，尚未保存，Ctrl+S 保存为 .tilemcu）", 0)
+	a.adoptProject(p, "", "已从模板新建工程：「"+t.Name+"」", 0)
 	a.templateOpen = false
-	a.toast("已创建模板工程「" + t.Name + "」（未保存，Ctrl+S 保存）")
 }
 
 func (a *App) startTemplates() {
 	if a.dialogBusy {
 		return
 	}
+	if isBrowserRuntime() {
+		a.requestBrowserAsset(lazyAssetKindProjectTemplates)
+	}
 	a.templateOpen = true
+	a.templateQueryGen++
+	a.refreshTemplateFilter()
 }
 
 // ---- Open .tilemcu ----
@@ -80,8 +101,16 @@ func (a *App) startOpenProject() {
 	}
 	a.dialogBusy = true
 	if isBrowserRuntime() {
+		// 手机浏览器/Android 文件选择器按 MIME 过滤，不认识的 .tilemcu 扩展名会被置灰；
+		// 这里不设置 accept，允许选择任意文件，选中后再由工程解码器校验格式。
+		promise, err := browserStartRawFilePick("")
+		if err != nil {
+			a.dialogBusy = false
+			a.toast("选择工程文件失败：" + err.Error())
+			return
+		}
 		go func() {
-			name, raw, err := browserPickSingleFile(".tilemcu,.json")
+			name, raw, err := browserAwaitSingleFilePick(promise)
 			if a.win == nil {
 				return
 			}
@@ -147,7 +176,13 @@ func (a *App) loadProjectFile(path string) {
 	a.busyText = "正在打开工程：" + filepath.Base(path) + " …"
 	a.status = "正在读取 .tilemcu 工程文件…"
 	go func() {
-		p, err := OpenProjectFile(path)
+		var p *Project
+		var err error
+		if raw, readErr := os.ReadFile(path); readErr != nil {
+			err = readErr
+		} else {
+			p, err = DecodeProjectFileWithChipCatalog(raw, a.ensureChipCatalogForOpen)
+		}
 		if a.win == nil {
 			return
 		}
@@ -180,12 +215,22 @@ func (a *App) beginOpenProjectData(base string, raw []byte) {
 	})
 }
 
+// ensureChipCatalogForOpen loads the lazy chip catalogue only for projects
+// whose chip is not in the built-in list. Keeping this conditional lets
+// built-in-chip projects open even if the optional chunk request fails.
+func (a *App) ensureChipCatalogForOpen() error {
+	if !isBrowserRuntime() {
+		return nil
+	}
+	return awaitLazyAsset(lazyAssetKindChipCatalog)
+}
+
 func (a *App) loadProjectFromBytes(base string, raw []byte) {
 	a.dialogBusy = true
 	a.busyText = "正在打开工程：" + base + " …"
 	a.status = "正在读取 .tilemcu 工程文件…"
 	go func() {
-		p, err := DecodeProjectFile(raw)
+		p, err := DecodeProjectFileWithChipCatalog(raw, a.ensureChipCatalogForOpen)
 		if a.win == nil {
 			return
 		}
@@ -200,6 +245,7 @@ func (a *App) loadProjectFromBytes(base string, raw []byte) {
 			a.pushUndo()
 			a.adoptProject(p, "", "已打开工程："+base, 1)
 			a.markProjectSaved()
+			a.rememberLastSession()
 			a.toast(fmt.Sprintf("已打开「%s」：%d 个子程序，%d 个代码块", base, len(p.Routines), p.TotalBlocks()))
 		})
 	}()
@@ -279,8 +325,9 @@ func (a *App) saveProjectInBrowser() bool {
 		return false
 	}
 	a.markProjectSaved()
-	a.status = "已下载工程文件：" + name + "（可通过「打开工程」重新载入）"
-	a.toast("工程文件已下载：" + name)
+	a.rememberLastSession()
+	a.status = "已下载：" + name
+	a.toast("已下载工程文件")
 	return true
 }
 func (a *App) saveProjectTo(path string) bool {
@@ -301,20 +348,20 @@ func (a *App) saveProjectTo(path string) bool {
 	a.lastProjectDir = filepath.Dir(path)
 	a.markProjectSaved()
 	a.rememberRecentProject()
+	a.rememberLastSession()
 	if !changed {
-		a.status = "工程内容未变化，已确认保存：" + path
-		a.toast("工程内容未变化")
+		a.status = "工程未变化：" + path
 		return true
 	}
 	msg := "已保存工程：" + path
 	if snap != "" {
-		msg += "（上一版本已自动归档到 .tilemcu_versions）"
+		msg += "（已归档上一版本）"
 	}
 	a.status = msg
 	if snap != "" {
-		a.toast("已保存 .tilemcu 工程，并自动归档上一版本")
+		a.toast("已保存并归档上一版本")
 	} else {
-		a.toast("已保存 .tilemcu 工程")
+		a.toast("已保存")
 	}
 	return true
 }
@@ -345,9 +392,13 @@ func safeFileName(name string) string {
 // ---- Version history ----
 
 func (a *App) startVersions() {
+	if isBrowserRuntime() {
+		a.openBrowserUnsupportedDialog(browserUnsupportedVersions)
+		return
+	}
 	if strings.TrimSpace(a.projectPath) == "" {
-		a.toast("当前工程还没有保存为 .tilemcu 文件，请先按 Ctrl+S 保存工程")
-		a.status = "版本管理：请先保存工程为 .tilemcu 文件，之后每次保存会自动归档上一版本"
+		a.toast("请先按 Ctrl+S 保存工程")
+		a.status = "请先保存为 .tilemcu 文件"
 		return
 	}
 	a.versions = ListProjectVersions(a.projectPath)
@@ -411,115 +462,378 @@ func (a *App) startRestoreVersion(path string) {
 // ---- Project menu & dialogs ----
 
 func (a *App) projectMenu(c *ui.Context) {
-	ui.MenuButton(c, "工程 ▾", func(m *ui.Menu) {
-		m.MaxWidth(300)
-		if menuItem(m, "file-add-line", "新建 / 模板…").Disabled(a.dialogBusy).Chosen() {
-			a.startTemplates()
+	ui.MenuButton(c, "工程", a.projectMenuItems)
+}
+
+func (a *App) projectMenuItems(m *ui.Menu) {
+	m.MaxWidth(300)
+	if menuItem(m, "folder-open-line", "打开工程 (.tilemcu)…").Disabled(a.dialogBusy).Chosen() {
+		a.startOpenProject()
+	}
+	a.recentProjectsMenu(m)
+	m.Separator()
+	if menuItem(m, "file-add-line", "新建 / 模板…").Disabled(a.dialogBusy).Chosen() {
+		a.startTemplates()
+	}
+	if menuItem(m, "search-line", "工程搜索与替换…").Disabled(a.dialogBusy).Chosen() {
+		a.openSearchDialog()
+	}
+	if menuItem(m, "lightbulb-flash-line", "命令面板…").Disabled(a.dialogBusy).Chosen() {
+		a.openCommandPalette()
+	}
+	m.Separator()
+	if menuItem(m, "save-line", "保存").Disabled(a.dialogBusy).Chosen() {
+		a.startSaveProject(false)
+	}
+	if menuItem(m, "file-copy-line", "另存为…").Disabled(a.dialogBusy).Chosen() {
+		a.startSaveProject(true)
+	}
+	m.Separator()
+	if menuItem(m, "history-line", "版本历史 / 快照…").Disabled(a.dialogBusy).Chosen() {
+		a.startVersions()
+	}
+	if menuItem(m, "lightbulb-flash-line", "烧录固件（使用已编译产物）…").Disabled(a.dialogBusy).Chosen() {
+		a.openFlashDialog()
+	}
+	if menuItem(m, "terminal-box-line", "串口监视器…").Disabled(a.dialogBusy).Chosen() {
+		a.openSerialDialog()
+	}
+	m.Separator()
+	if menuItem(m, "folder-3-line", "导入工程文件夹…").Disabled(a.dialogBusy).Chosen() {
+		a.startImport()
+	}
+	if menuItem(m, "file-upload-line", "导入单个 C/H 文件…").Disabled(a.dialogBusy).Chosen() {
+		a.startImportFile()
+	}
+	m.Separator()
+	if a.proj.ExportDir != "" {
+		if menuItem(m, "export-line", "立即更新导出（"+ExportTargetLabel(EffectiveExportTarget(a.proj))+"）").Disabled(a.dialogBusy).Chosen() {
+			a.startExport()
 		}
-		if menuItem(m, "search-line", "工程搜索与替换…").Disabled(a.dialogBusy).Chosen() {
-			a.openSearchDialog()
+	}
+	if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+		a.openExportDialog()
+	}
+	m.Separator()
+	if a.isSimpleMode() {
+		if menuItem(m, "equalizer-line", "切换到专业模式（显示全部按钮与面板）").Chosen() {
+			a.setUIMode(uiModePro)
 		}
-		if menuItem(m, "lightbulb-flash-line", "命令面板…").Disabled(a.dialogBusy).Chosen() {
-			a.openCommandPalette()
+	} else {
+		if menuItem(m, "equalizer-line", "切换到简洁模式（只保留常用按钮）").Chosen() {
+			a.setUIMode(uiModeSimple)
 		}
-		if menuItem(m, "folder-open-line", "打开工程 (.tilemcu)…").Disabled(a.dialogBusy).Chosen() {
-			a.startOpenProject()
-		}
-		a.recentProjectsMenu(m)
-		m.Separator()
-		if menuItem(m, "save-line", "保存").Disabled(a.dialogBusy).Chosen() {
-			a.startSaveProject(false)
-		}
-		if menuItem(m, "file-copy-line", "另存为…").Disabled(a.dialogBusy).Chosen() {
-			a.startSaveProject(true)
-		}
-		m.Separator()
-		if menuItem(m, "history-line", "版本历史 / 快照…").Disabled(a.dialogBusy).Chosen() {
-			a.startVersions()
-		}
-		if menuItem(m, "lightbulb-flash-line", "烧录固件（使用已编译产物）…").Disabled(a.dialogBusy).Chosen() {
-			a.openFlashDialog()
-		}
-		if menuItem(m, "terminal-box-line", "串口监视器…").Disabled(a.dialogBusy).Chosen() {
-			a.openSerialDialog()
-		}
-		m.Separator()
-		if menuItem(m, "folder-3-line", "导入工程文件夹…").Disabled(a.dialogBusy).Chosen() {
-			a.startImport()
-		}
-		if menuItem(m, "file-upload-line", "导入单个 C/H 文件…").Disabled(a.dialogBusy).Chosen() {
-			a.startImportFile()
-		}
-		m.Separator()
-		if a.proj.ExportDir != "" {
-			if menuItem(m, "export-line", "立即更新导出（"+ExportTargetLabel(EffectiveExportTarget(a.proj))+"）").Disabled(a.dialogBusy).Chosen() {
-				a.startExport()
-			}
-		}
-		if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
-			a.openExportDialog()
-		}
-	})
+	}
+	if menuItem(m, "settings-3-line", "界面与工程设置…").Chosen() {
+		a.openSettingsDialog()
+	}
+}
+
+func templateCategoryIcon(cat string) string {
+	switch cat {
+	case TemplateCategoryBasics:
+		return "rocket-line"
+	case TemplateCategorySensors:
+		return "radar-line"
+	case TemplateCategoryControl:
+		return "settings-3-line"
+	case TemplateCategoryWireless:
+		return "wifi-line"
+	case TemplateCategorySignal:
+		return "dashboard-line"
+	case TemplateCategoryProjects:
+		return "stack-line"
+	case TemplateCategoryExamples:
+		return "book-open-line"
+	default:
+		return "folder-3-line"
+	}
 }
 
 func (a *App) templateDialog(c *ui.Context, p palette) {
 	if !a.templateOpen {
 		return
 	}
-	templates := ListProjectTemplates()
+	winW, _ := c.Size()
+	mobile := isMobileLayoutWidth(winW)
+	templates := a.templateCatalogForUI()
+	activeCat := a.templateCategory
+	validCat := false
+	for _, cat := range templateCategoriesForUI() {
+		if cat == activeCat {
+			validCat = true
+			break
+		}
+	}
+	if !validCat {
+		activeCat = TemplateCategoryAll
+		a.templateCategory = activeCat
+	}
+	catCounts := make(map[string]int, len(templateCategoriesForUI()))
+	for _, cat := range templateCategoriesForUI() {
+		catCounts[cat] = 0
+	}
+	for _, t := range templates {
+		catCounts[TemplateCategoryOf(t)]++
+	}
+	catCounts[TemplateCategoryAll] = len(templates)
+	visible := filterTemplatesByQuery(TemplatesByCategory(templates, activeCat), a.templateAppliedQuery)
+	liveQueryActive := strings.TrimSpace(a.templateQuery) != ""
+	filtering := a.templateFilterBusy()
+	pageSize := templatePageSizeForMobile(mobile)
+	shownCount := 0
 	ui.DialogBase(c, &a.templateOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 920, 680)
+		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
-			dialogHeader(c, p, "file-add-line", "新建工程 · 选择模板", "内置模板全部由真实可编译积木组成；创建后可撤销返回当前工程，当前路径会切换为未保存状态。", func() { a.templateOpen = false })
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 18, 14, 18).Gap(10).Children(func() {
-					for i := 0; i < len(templates); i += 2 {
-						rowStart := i
-						ui.Row(c).FillWidth().Gap(10).Children(func() {
-							for j := rowStart; j < rowStart+2 && j < len(templates); j++ {
-								t := templates[j]
-								card := ui.Column(c).Grow(1).Height(124).Padding(12).Gap(5).Radius(10).Background(p.Surface2).Border(1, p.Border)
-								card.Children(func() {
-									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, t.Name).FontSize(13).Bold().TextColor(p.Text).SingleLine()
-										badge(c, p, t.Badge, p.Accent, p.AccentSoft)
-										ui.Box(c).Grow(1)
-										ui.Text(c, t.Chip).FontSize(10).TextColor(p.Text4).SingleLine()
-									})
-									ui.Text(c, t.Description).FontSize(10.4).TextColor(p.Text3).Wrap()
-									ui.Box(c).Grow(1)
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-										ui.Box(c).Grow(1)
-										btn := primaryIconButton(c, "check-line", "使用此模板", "用所选模板创建工程")
-										if btn.Clicked() {
-											a.newFromTemplate(t)
-										}
-									})
-								})
-								card = card.ContextMenu(func(m *ui.Menu) {
-									if menuItem(m, "check-line", "使用此模板新建工程").Chosen() {
-										a.newFromTemplate(t)
-									}
-									m.Separator()
-									if menuItem(m, "file-copy-line", "复制模板名称").Chosen() {
-										a.copyTextValue("模板名称", t.Name)
-									}
-									if menuItem(m, "cpu-line", "复制模板说明").Chosen() {
-										a.copyTextValue("模板说明", fmt.Sprintf("%s · %s · %s · %s", t.Name, t.Badge, t.Chip, t.Description))
-									}
-									if menuItem(m, "information-line", "查看模板摘要").Chosen() {
-										a.status = t.Name + " · " + t.Chip + " · " + t.Description
-										a.toast(fitRunes(t.Name+"："+t.Description, 96))
-									}
-								})
-							}
-						})
+			dialogHeader(c, p, "file-add-line", "新建工程 · 选择模板", "", func() { a.templateOpen = false })
+			if isBrowserRuntime() && !lazyAssetIsLoaded(lazyAssetKindProjectTemplates) {
+				a.requestBrowserAsset(lazyAssetKindProjectTemplates)
+				a.assetLoadingView(c, p, lazyAssetKindProjectTemplates, "预设工程模板")
+				dialogFooterRow(c, p, func() {
+					textT(c, templateLoadingFooterText(len(templates))).FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
+					cancel := iconButton(c, "close-line", "取消", "关闭模板选择")
+					if cancel.Clicked() {
+						a.templateOpen = false
 					}
 				})
+				return
+			}
+
+			searchPadX := float32(20)
+			if mobile {
+				searchPadX = 12
+			}
+			ui.Row(c).FillWidth().Shrink(0).Padding(0, searchPadX, 6, searchPadX).Gap(8).AlignItems(ui.Center).Children(func() {
+				input := ui.TextInput(c, &a.templateQuery).Grow(1).FontSize(11.5).Label(T("搜索模板")).
+					Placeholder("搜索名称 / 型号 / 关键词")
+				input.OnChange(func() { a.scheduleTemplateFilter() })
+				input.OnSubmit(func() { a.flushTemplateFilter() })
+				if liveQueryActive {
+					clear := iconButton(c, "close-line", "清空", "清空模板搜索")
+					if clear.Clicked() {
+						a.templateQuery = ""
+						a.flushTemplateFilter()
+					}
+				}
+				saveMine := primaryIconButton(c, "bookmark-line", "存为我的模板", "把当前工程保存为我的模板，下次新建工程时直接复用")
+				if saveMine.Clicked() {
+					a.openTemplateSaveDialog(true)
+				}
 			})
+
+			renderCards := func(cols int, pad float32) {
+				ui.Scroll(c).TrackScroll(&a.templateScroll).Grow(1).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Padding(2, pad, 12, pad).Gap(10).Children(func() {
+						if len(visible) == 0 {
+							shownCount = 0
+							a.templateShown = 0
+							emptyTitle := "该分类下暂无模板"
+							emptyHint := "切换到「全部」查看模板库。"
+							if strings.TrimSpace(a.templateAppliedQuery) != "" {
+								emptyTitle = "没有匹配的模板"
+								emptyHint = "换个关键词或分类试试。"
+							} else if activeCat == TemplateCategoryMine {
+								emptyTitle = "还没有我的模板"
+								emptyHint = "点击上方「存为我的模板」保存当前工程，之后新建工程即可直接复用。"
+							}
+							ui.Column(c).FillWidth().Padding(30, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, remixIcon("folder-3-line")).FontSize(32).TextColor(alphaColor(p.Text3, 0.75)).Shrink(0)
+								textT(c, emptyTitle).FontSize(13).Bold().TextColor(p.Text2).SingleLine()
+								textT(c, emptyHint).FontSize(11).TextColor(p.Text3).Wrap()
+							})
+							return
+						}
+						shown := templateVisibleCount(len(visible), a.templateShown, pageSize)
+						if len(visible) > shown && templateShouldPreloadMore(a.templateScroll.Y, a.templateScroll.MaxY) {
+							shown = templateNextBatchCount(shown, len(visible), pageSize)
+							// Persist only when a later batch is actually appended. Keeping
+							// templateShown at 0 for the default first page prevents a stale
+							// frame (e.g. while clearing the search field) from overwriting a
+							// pending reset and leaving a non-page-aligned count behind.
+							a.templateShown = shown
+						}
+						shownCount = shown
+						for i := 0; i < shown; i += cols {
+							rowStart := i
+							ui.Row(c).FillWidth().Gap(10).Children(func() {
+								for j := rowStart; j < rowStart+cols && j < shown; j++ {
+									t := visible[j]
+									cardH := float32(168)
+									descLines := 2
+									card := ui.Column(c).Grow(1).Height(cardH).Padding(12).Gap(5).Radius(10).Background(p.Surface2).Border(1, p.Border)
+									shareCode := templateShareCode(t)
+									card.Children(func() {
+										ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+											badge(c, p, t.Badge, p.Accent, p.AccentSoft)
+											if shareCode != "" {
+												textT(c, "ID "+shareCode).FontSize(9.2).TextColor(p.Text3).Padding(1, 5).Radius(5).Background(p.Surface).Border(1, p.Border).SingleLine().Shrink(0).Tooltip("模板分享码：" + shareCode + "（右键可复制分享链接）")
+											}
+											ui.Box(c).Grow(1)
+											textT(c, t.Chip).FontSize(9.6).TextColor(p.Text4).SingleLine()
+										})
+										textT(c, t.Name).FontSize(12.4).Bold().TextColor(p.Text).Wrap().MaxLines(2).Ellipsis("…").Tooltip(t.Name)
+										textT(c, t.Description).FontSize(10.2).TextColor(p.Text3).Wrap().MaxLines(descLines).Ellipsis("…")
+										ui.Box(c).Grow(1)
+										ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+											if !mobile {
+												textT(c, TemplateCategoryOf(t)).FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine().Tooltip(TemplateCategoryOf(t))
+											}
+											if shareCode != "" {
+												shareBtn := iconOnlyButton(c, "send-plane-2-line", "复制分享链接 · 模板码 "+shareCode)
+												if shareBtn.Clicked() {
+													a.copyTemplateShareLink(t)
+												}
+											}
+											btn := primaryIconButton(c, "check-line", "使用此模板", "用所选模板创建工程")
+											if mobile {
+												btn = btn.Height(32).Grow(1).Justify(ui.Center)
+											}
+											if btn.Clicked() {
+												a.newFromTemplate(t)
+											}
+										})
+									})
+									card = card.ContextMenu(func(m *ui.Menu) {
+										if menuItem(m, "check-line", "使用此模板新建工程").Chosen() {
+											a.newFromTemplate(t)
+										}
+										m.Separator()
+										if shareCode != "" {
+											if menuItem(m, "send-plane-2-line", "复制分享链接（模板码 "+shareCode+"）").Chosen() {
+												a.copyTemplateShareLink(t)
+											}
+										}
+										if menuItem(m, "file-copy-line", "复制模板名称").Chosen() {
+											a.copyTextValue("模板名称", t.Name)
+										}
+										if menuItem(m, "cpu-line", "复制模板说明").Chosen() {
+											a.copyTextValue("模板说明", fmt.Sprintf("%s · 模板码 %s · %s · %s · %s · %s", t.Name, shareCode, TemplateCategoryOf(t), t.Badge, t.Chip, t.Description))
+										}
+										if menuItem(m, "information-line", "查看模板摘要").Chosen() {
+											a.status = t.Name + " · " + t.Chip + " · " + t.Description
+											a.toast(fitRunes(t.Name+"："+t.Description, 96))
+										}
+										if templateHasMetaMenu(t) {
+											m.Separator()
+											if menuItem(m, "edit-line", "编辑模板名称 / 说明…").Chosen() {
+												a.openTemplateEditDialog(t.ID)
+											}
+											if menuItem(m, "delete-bin-line", "删除我的模板").Danger().Chosen() {
+												a.deleteUserTemplateFromPicker(t)
+											}
+										}
+									})
+								}
+							})
+						}
+						if len(visible) > shown {
+							nextCount := templateNextBatchCount(shown, len(visible), pageSize)
+							batchHint := fmt.Sprintf("已显示 %d / %d · 下滑加载更多", shown, len(visible))
+							if mobile {
+								batchHint = fmt.Sprintf("已加载 %d / %d · 下滑继续", shown, len(visible))
+							}
+							ui.Row(c).FillWidth().Padding(2, 4).Gap(10).AlignItems(ui.Center).Children(func() {
+								textT(c, batchHint).FontSize(10.8).TextColor(p.Text3).Grow(1).SingleLine().Tooltip(batchHint)
+								more := iconButton(c, "arrow-down-s-line", "加载更多", fmt.Sprintf("立即加载下一批 %d 个模板", nextCount-shown))
+								if more.Clicked() {
+									a.templateShown = nextCount
+									a.redraw()
+								}
+							})
+						}
+					})
+				})
+			}
+
+			if mobile {
+				ui.Row(c).FillWidth().Shrink(0).Padding(4, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+					mb := ui.MenuButton(c, fitRunes("分类："+activeCat, 14), func(m *ui.Menu) {
+						m.MaxWidth(280)
+						for _, cat := range templateCategoriesForUI() {
+							cat := cat
+							icon := templateCategoryIconForUI(cat)
+							label := fmt.Sprintf("%s (%d)", cat, catCounts[cat])
+							if activeCat == cat {
+								label = "✓ " + label
+							}
+							if menuItem(m, icon, label).Chosen() {
+								a.selectTemplateCategory(cat)
+							}
+						}
+					})
+					_ = mb
+					summary := fmt.Sprintf("%s · %d 个模板", activeCat, len(visible))
+					if filtering {
+						summary = fmt.Sprintf("%s · 正在筛选…", activeCat)
+					}
+					textT(c, summary).FontSize(10.6).TextColor(p.Text3).Grow(1).SingleLine().Tooltip(summary)
+				})
+				renderCards(1, 12)
+			} else {
+				ui.Row(c).Grow(1).FillWidth().Padding(4, 20, 4, 20).Gap(12).Children(func() {
+					ui.Column(c).Width(198).FillHeight().Shrink(0).Gap(4).Padding(0, 0, 4, 0).Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Padding(2, 6, 4, 6).Children(func() {
+							ui.Icon(c, remixIcon("folder-3-line")).FontSize(12.5).TextColor(p.Text4).Shrink(0)
+							textT(c, "模板分类").FontSize(10.4).Bold().TextColor(p.Text4).SingleLine()
+						})
+						for _, cat := range templateCategoriesForUI() {
+							cat := cat
+							active := activeCat == cat
+							item := ui.ButtonBase(c).FillWidth().Height(34).Padding(3, 8).Radius(7).
+								Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
+							if active {
+								item = item.Border(1, p.Accent).Background(p.AccentSoft)
+							} else if item.Hovered() {
+								item = item.Background(p.Hover)
+							}
+							if item.Clicked() {
+								a.selectTemplateCategory(cat)
+							}
+							item.Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+									tc := p.Text2
+									if active {
+										tc = p.Accent
+									}
+									ui.Icon(c, remixIcon(templateCategoryIconForUI(cat))).FontSize(14).TextColor(tc).Shrink(0)
+									textT(c, cat).FontSize(11.6).TextColor(tc).Grow(1).SingleLine()
+									textT(c, fmt.Sprintf("%d", catCounts[cat])).FontSize(10).TextColor(p.Text4).SingleLine()
+								})
+							})
+						}
+					})
+					ui.Box(c).Width(1).FillHeight().Background(p.Border)
+					ui.Column(c).Grow(1).FillHeight().Gap(6).Children(func() {
+						countLabel := fmt.Sprintf("· %d 个模板", len(visible))
+						if filtering {
+							countLabel = "· 正在筛选…"
+						}
+						ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(8).Padding(0, 2).Children(func() {
+							ui.Icon(c, remixIcon(templateCategoryIcon(activeCat))).FontSize(14).TextColor(p.Accent).Shrink(0)
+							textT(c, activeCat).FontSize(12.4).Bold().TextColor(p.Text).SingleLine()
+							textT(c, countLabel).FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
+						})
+						renderCards(2, 4)
+					})
+				})
+			}
+
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, fmt.Sprintf("共 %d 个模板 · 覆盖 GPIO / UART / I2C / SPI / ADC / LoRa / UWB", len(templates))).FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
+				var footer string
+				if filtering {
+					footer = fmt.Sprintf("共 %d 个模板 · 正在筛选…", len(templates))
+				} else if mobile {
+					footer = fmt.Sprintf("共 %d 个模板 · 当前「%s」%d 个", len(templates), activeCat, len(visible))
+					if len(visible) > shownCount {
+						footer = fmt.Sprintf("共 %d 个模板 · 已加载 %d/%d", len(templates), shownCount, len(visible))
+					}
+				} else if len(visible) > shownCount {
+					footer = fmt.Sprintf("共 %d 个模板 · 已加载 %d/%d · 滚动加载更多", len(templates), shownCount, len(visible))
+				} else {
+					footer = fmt.Sprintf("共 %d 个模板 · 当前「%s」%d 个", len(templates), activeCat, len(visible))
+				}
+				textT(c, footer).FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1).Tooltip(footer)
 				cancel := iconButton(c, "close-line", "取消", "关闭模板选择")
 				if cancel.Clicked() {
 					a.templateOpen = false
@@ -545,14 +859,14 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 	}
 	ui.DialogBase(c, &a.versionOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
-		modalCard(panel, p, 860, 620)
+		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
 			dialogHeader(c, p, "history-line", "版本历史 · "+filepath.Base(a.projectPath),
-				"每次保存覆盖已有 .tilemcu 文件前，TileMCU 会自动把上一版本归档到同目录的 .tilemcu_versions 文件夹（保留最近 12 份）；也可以随时手动创建快照或恢复任意历史版本。",
+				"每次保存会自动归档上一版本；可手动创建快照或恢复。",
 				func() { a.versionOpen = false })
 			ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 8, 20).Gap(8).Children(func() {
-				ui.Text(c, "当前工程："+a.projectPath).FontSize(10.6).TextColor(p.Text3).Wrap().Selectable()
-				ui.Text(c, "归档目录："+ProjectVersionsDir(a.projectPath)).FontSize(10.2).TextColor(p.Text4).Wrap().Selectable()
+				textT(c, "当前工程："+a.projectPath).FontSize(10.6).TextColor(p.Text3).Wrap().Selectable()
+				textT(c, "归档目录："+ProjectVersionsDir(a.projectPath)).FontSize(10.2).TextColor(p.Text4).Wrap().Selectable()
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					backupBtn := primaryIconButton(c, "history-line", "为当前内容创建快照", "把当前工程内容保存为一个历史版本")
 					if backupBtn.Clicked() {
@@ -564,7 +878,10 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 					}
 					ui.Box(c).Grow(1)
 					if a.versionRestoring {
-						ui.Text(c, "正在载入所选历史版本…").FontSize(11).TextColor(p.Warn).SingleLine()
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							loadingSpinner(c, p.Warn, 13, "正在载入历史版本")
+							textT(c, "正在载入所选历史版本…").FontSize(11).TextColor(p.Warn).SingleLine()
+						})
 					}
 				})
 			})
@@ -572,7 +889,7 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(8, 20, 12, 20).Gap(6).Children(func() {
 					if len(a.versions) == 0 {
-						ui.Text(c, "暂无历史版本。首次保存后再次保存（内容有改动），或点击上方「为当前内容创建快照」，就会生成第一份归档。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(8)
+						textT(c, "暂无历史版本。").FontSize(11.5).TextColor(p.Text3).Wrap().Padding(8)
 						return
 					}
 					for idx, v := range a.versions {
@@ -584,15 +901,15 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 						row.Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, ver.Label).FontSize(12.3).Bold().TextColor(p.Text).SingleLine()
+									textT(c, ver.Label).FontSize(12.3).Bold().TextColor(p.Text).SingleLine()
 									if idx == 0 {
 										badge(c, p, "最新归档", p.Accent, p.AccentSoft)
 									}
 									badge(c, p, formatFileSize(ver.Size), p.Text3, p.Surface3)
 								})
-								ui.Text(c, ver.Path).FontSize(10).TextColor(p.Text4).SingleLine().Selectable()
+								textT(c, ver.Path).FontSize(10).TextColor(p.Text4).SingleLine().Selectable()
 							})
-							restore := iconButton(c, "history-line", "恢复此版本", "载入该历史版本到画布（不会立即覆盖当前 .tilemcu，需要保存才写入磁盘）")
+							restore := iconButton(c, "history-line", "恢复此版本", "载入到画布（保存后写入磁盘）")
 							if a.versionRestoring {
 								restore = restore.Disabled(true)
 							}
@@ -619,7 +936,7 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 				})
 			})
 			dialogFooterRow(c, p, func() {
-				ui.Text(c, "提示：恢复版本后可用 Ctrl+Z 撤销恢复操作。").FontSize(10.8).TextColor(p.Text3).SingleLine().Grow(1)
+				ui.Box(c).Grow(1)
 				closeBtn := iconButton(c, "close-line", "关闭", "关闭版本历史")
 				if closeBtn.Clicked() {
 					a.versionOpen = false
