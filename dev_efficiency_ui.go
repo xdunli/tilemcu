@@ -264,15 +264,19 @@ func (a *App) startExportZipTo(dir, target string) {
 		a.win.Update(func() {
 			a.busyText = ""
 			a.dialogBusy = false
-			a.proj.EnsureSettings()
-			a.proj.Settings.TargetPlatform = target
-			a.proj.ExportDir = dir
 			a.lastExportDir = dir
-			a.invalidateProjectCaches()
 			_ = SaveRememberedExportState(a.projectPath, a.proj.Name, dir, opts)
+			persistErr := a.rememberExportTargetInProject(target, dir)
 			msg := fmt.Sprintf("已打包 %s 工程：%s", ExportTargetLabel(target), path)
+			if persistErr != nil {
+				msg += "；导出目标未能写回工程文件，已转自动保存重试：" + persistErr.Error()
+			}
 			a.status = msg
-			a.toast("已生成 ZIP：" + archive.Filename)
+			if persistErr != nil {
+				a.toast("已生成 ZIP，但导出目标未能写回工程文件：" + persistErr.Error())
+			} else {
+				a.toast("已生成 ZIP：" + archive.Filename)
+			}
 			a.redraw()
 		})
 	}()

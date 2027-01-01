@@ -1119,7 +1119,7 @@ func cliRunHelp(args []string, stdout, stderr io.Writer) int {
 
 // appVersion is the current TileMCU project version. Packaging scripts may
 // override it at link time with -ldflags "-X main.appVersion=<version>".
-var appVersion = "0.0.2"
+var appVersion = "0.0.3"
 
 func cliVersionInfo() map[string]string {
 	version := appVersion

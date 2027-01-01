@@ -175,7 +175,8 @@ out.push(`| macOS | Intel | ${asset(`TileMCU-${version}-macos-x64.dmg`)} |`);
 out.push(`| Linux | x64 | ${asset(`TileMCU-${version}-linux-x64.tar.gz`)} / ${asset(`TileMCU_${version}_amd64.deb`)} |`);
 out.push(`| Linux | ARM64 | ${asset(`TileMCU-${version}-linux-arm64.tar.gz`)} / ${asset(`TileMCU_${version}_arm64.deb`)} |`);
 out.push('');
-out.push('> macOS 安装包为 ad-hoc 签名，首次打开若被系统拦截请右键选择“打开”。 The macOS packages are ad-hoc signed — right-click the app and choose “Open” if macOS blocks the first launch.', '');
+out.push('> macOS 安装包为 ad-hoc 签名，首次打开若被系统拦截请右键选择“打开”。');
+out.push('> The macOS packages are ad-hoc signed — right-click the app and choose “Open” if macOS blocks the first launch.', '');
 
 const renderBlock = (locale) => {
   const lines = [locale === 'zh' ? '## 更新日志' : "## What's Changed", ''];

@@ -170,6 +170,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -186,6 +187,21 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh release-assets
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Generate SHA256SUMS and sign it (cosign keyless)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          for f in *; do
+            case "$f" in SHA256SUMS.txt|*.cosign.bundle|*.sigstore.json) continue ;; esac
+            sha256sum -- "$f"
+          done > SHA256SUMS.txt
+          cosign sign-blob --yes --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt
+          ls -lh
 
       - uses: actions/setup-node@v4
         with:

@@ -1087,7 +1087,7 @@ func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, lab
 }
 
 func (a *App) paletteModuleItem(c *ui.Context, p palette, m ModuleSpec) {
-	sub := fmt.Sprintf("%s · %s · %s", m.CategoryName, m.Interface, m.Summary)
+	sub := fmt.Sprintf("%s · %s · 芯片 %s · 频段 %s", m.CategoryName, m.Interface, moduleChipForDisplay(nil, &m), moduleFreqForDisplay(nil, &m))
 	// Reuse paletteItem with preset module and per-module color category name.
 	a.paletteItem(c, p, "module.init", m.Name, m.Name+" 模块组件", sub, "module:"+m.Category)
 }
@@ -1201,7 +1201,7 @@ func (a *App) paletteModelGroup(c *ui.Context, p palette, m ModuleSpec) {
 			a.copyTextValue("型号名称", m.Name)
 		}
 		if menuItem(menu, "cpu-line", "复制厂商 / 芯片 / 接口信息").Chosen() {
-			a.copyTextValue("型号信息", fmt.Sprintf("%s · %s · %s · %s", m.Name, m.Vendor, m.Chip, m.Interface))
+			a.copyTextValue("型号信息", fmt.Sprintf("%s · %s · %s · %s", m.Name, m.Vendor, moduleChipForDisplay(nil, &m), m.Interface))
 		}
 		if menuItem(menu, "information-line", "查看型号说明").Chosen() {
 			a.status = m.Name + " · " + m.Summary
