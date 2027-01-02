@@ -41,7 +41,6 @@ func ensureCodegenWorkerAssets() error {
 		lazyAssetKindChipCatalog,
 		lazyAssetKindSDKIndex,
 		lazyAssetKindTemplates,
-		lazyAssetKindSPLF1,
 		lazyAssetKindHZK16,
 		lazyAssetKindCodegenTemplates,
 		lazyAssetKindCodegenExtras,

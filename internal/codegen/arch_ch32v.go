@@ -228,12 +228,32 @@ static CH32V_OPT_O2 void ch32v_delay_us(unsigned us)
     while (loops--) { __asm__ volatile("nop"); }
 }
 
-/* ---------- software I2C (PB6 SCL / PB7 SDA default, overridable) ---------- */
-static ch32v_gpio_t *g_ch32v_i2c_scl_port;
-static ch32v_gpio_t *g_ch32v_i2c_sda_port;
-static int g_ch32v_i2c_scl_bit = -1;
-static int g_ch32v_i2c_sda_bit = -1;
-static int g_ch32v_i2c_ready = 0;
+/* ---------- software I2C (per-bus: I2C1 PB6/PB7, I2C2 PB10/PB11, overridable) ---------- */
+typedef struct {
+    ch32v_gpio_t *scl_port;
+    ch32v_gpio_t *sda_port;
+    int scl_bit;
+    int sda_bit;
+    int ready;
+} ch32v_i2c_bus_t;
+
+static ch32v_i2c_bus_t g_ch32v_i2c_buses[2] = {
+    {0, 0, -1, -1, 0},
+    {0, 0, -1, -1, 0}
+};
+static ch32v_i2c_bus_t *g_ch32v_i2c_cur = &g_ch32v_i2c_buses[0];
+
+#define g_ch32v_i2c_scl_port (g_ch32v_i2c_cur->scl_port)
+#define g_ch32v_i2c_sda_port (g_ch32v_i2c_cur->sda_port)
+#define g_ch32v_i2c_scl_bit  (g_ch32v_i2c_cur->scl_bit)
+#define g_ch32v_i2c_sda_bit  (g_ch32v_i2c_cur->sda_bit)
+#define g_ch32v_i2c_ready    (g_ch32v_i2c_cur->ready)
+
+static int ch32v_i2c_bus_idx(const char *instance)
+{
+    if (instance && strstr(instance, "2")) return 1;
+    return 0;
+}
 
 static void ch32v_i2c_release(void)
 {
@@ -256,14 +276,17 @@ static void ch32v_i2c_pin_config(const char *pin, ch32v_gpio_t **port, int *bit)
 
 void bsp_hw_i2c_init(const char *instance, int speed, const char *scl, const char *sda)
 {
-    (void)instance;
+    int idx = ch32v_i2c_bus_idx(instance);
+    const char *def_scl = (idx == 1) ? "PB10" : "PB6";
+    const char *def_sda = (idx == 1) ? "PB11" : "PB7";
     (void)speed;
+    g_ch32v_i2c_cur = &g_ch32v_i2c_buses[idx];
     g_ch32v_i2c_scl_port = 0;
     g_ch32v_i2c_sda_port = 0;
     g_ch32v_i2c_scl_bit = -1;
     g_ch32v_i2c_sda_bit = -1;
-    ch32v_i2c_pin_config((scl && scl[0]) ? scl : "PB6", &g_ch32v_i2c_scl_port, &g_ch32v_i2c_scl_bit);
-    ch32v_i2c_pin_config((sda && sda[0]) ? sda : "PB7", &g_ch32v_i2c_sda_port, &g_ch32v_i2c_sda_bit);
+    ch32v_i2c_pin_config((scl && scl[0]) ? scl : def_scl, &g_ch32v_i2c_scl_port, &g_ch32v_i2c_scl_bit);
+    ch32v_i2c_pin_config((sda && sda[0]) ? sda : def_sda, &g_ch32v_i2c_sda_port, &g_ch32v_i2c_sda_bit);
     g_ch32v_i2c_ready = (g_ch32v_i2c_scl_port && g_ch32v_i2c_sda_port);
     ch32v_i2c_release();
 }
@@ -360,15 +383,19 @@ static uint8_t ch32v_i2c_addr_wr(int addr)
     return (uint8_t)((addr << 1) & 0xFE);
 }
 
-static void ch32v_i2c_ensure(void)
+static void ch32v_i2c_ensure(const char *instance)
 {
-    if (!g_ch32v_i2c_ready) bsp_hw_i2c_init("I2C1", 400000, "PB6", "PB7");
+    int idx = ch32v_i2c_bus_idx(instance);
+    g_ch32v_i2c_cur = &g_ch32v_i2c_buses[idx];
+    if (!g_ch32v_i2c_ready) {
+        bsp_hw_i2c_init(idx == 1 ? "I2C2" : "I2C1", 400000,
+                        idx == 1 ? "PB10" : "PB6", idx == 1 ? "PB11" : "PB7");
+    }
 }
 
 void bsp_hw_i2c_write_reg(const char *instance, int addr, int reg, int value)
 {
-    (void)instance;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return;
     ch32v_i2c_start();
     ch32v_i2c_write_byte(ch32v_i2c_addr_wr(addr));
@@ -380,8 +407,7 @@ void bsp_hw_i2c_write_reg(const char *instance, int addr, int reg, int value)
 int bsp_hw_i2c_read_reg(const char *instance, int addr, int reg)
 {
     uint8_t v;
-    (void)instance;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return 0;
     ch32v_i2c_start();
     ch32v_i2c_write_byte(ch32v_i2c_addr_wr(addr));
@@ -396,9 +422,8 @@ int bsp_hw_i2c_read_reg(const char *instance, int addr, int reg)
 void bsp_hw_i2c_write_bytes(const char *instance, int addr, int control, const uint8_t *data, int len)
 {
     int i;
-    (void)instance;
     if (!data || len <= 0) return;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return;
     ch32v_i2c_start();
     ch32v_i2c_write_byte(ch32v_i2c_addr_wr(addr));
@@ -410,9 +435,8 @@ void bsp_hw_i2c_write_bytes(const char *instance, int addr, int control, const u
 void bsp_hw_i2c_write_raw(const char *instance, int addr, const uint8_t *data, int len)
 {
     int i;
-    (void)instance;
     if (!data || len <= 0) return;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return;
     ch32v_i2c_start();
     ch32v_i2c_write_byte(ch32v_i2c_addr_wr(addr));
@@ -423,9 +447,8 @@ void bsp_hw_i2c_write_raw(const char *instance, int addr, const uint8_t *data, i
 int bsp_hw_i2c_read_bytes(const char *instance, int addr, uint8_t *buf, int len)
 {
     int i;
-    (void)instance;
     if (!buf || len <= 0) return 0;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return 0;
     ch32v_i2c_start();
     if (!ch32v_i2c_write_byte((uint8_t)(ch32v_i2c_addr_wr(addr) | 1u))) {
@@ -442,9 +465,8 @@ int bsp_hw_i2c_read_bytes(const char *instance, int addr, uint8_t *buf, int len)
 int bsp_hw_i2c_read_reg_bytes(const char *instance, int addr, int reg, uint8_t *buf, int len)
 {
     int i;
-    (void)instance;
     if (!buf || len <= 0) return 0;
-    ch32v_i2c_ensure();
+    ch32v_i2c_ensure(instance);
     if (!g_ch32v_i2c_ready) return 0;
     ch32v_i2c_start();
     if (!ch32v_i2c_write_byte(ch32v_i2c_addr_wr(addr)) ||

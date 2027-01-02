@@ -266,8 +266,9 @@ static int __P___LoRaWANReceive(uint8_t *buf, int max_len)
     if (len > max_len) len = max_len;
     for (i = 0; i < len; ++i) {
         hi = __P___HexVal(p[i * 2]);
+        if (hi < 0) break;
         lo = __P___HexVal(p[i * 2 + 1]);
-        if (hi < 0 || lo < 0) break;
+        if (lo < 0) break;
         buf[i] = (uint8_t)((hi << 4) | lo);
     }
     return i;
@@ -551,8 +552,9 @@ static int __P___LoRaWANReceive(uint8_t *buf, int max_len)
         if (len > max_len) len = max_len;
         for (i = 0; i < len; ++i) {
             hi = __P___HexVal(q[i * 2]);
+            if (hi < 0) break;
             lo = __P___HexVal(q[i * 2 + 1]);
-            if (hi < 0 || lo < 0) break;
+            if (lo < 0) break;
             buf[i] = (uint8_t)((hi << 4) | lo);
         }
         (void)port;

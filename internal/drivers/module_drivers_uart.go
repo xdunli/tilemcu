@@ -56,9 +56,9 @@ func writeUARTModuleDriver(b *strings.Builder, m catalog.ModuleSpec, prefix stri
 	}
 	switch m.Category {
 	case "wifi":
-		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=2\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0); /* ESP8266 深度睡眠，到时自动复位唤醒 */\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(50);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RST\", \"ready\", 3000, NULL, 0);\n    }\n    %s_AtCommand(\"AT+CWAKEUP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(50);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) {\n        %s_AtCommand(\"AT+RST\", \"ready\", 3000, NULL, 0);\n    }\n    %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix, prefix, prefix)
 	case "ble":
 		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=1\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+SLEEP=2,%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)

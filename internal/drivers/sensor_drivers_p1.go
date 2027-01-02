@@ -107,10 +107,10 @@ static float p1_as5600_angle_deg(const char *bus, int raw)
 #define P1_TMAG5170_REG_TEMP  0x0CU
 #define P1_TMAG5170_REG_ANGLE 0x13U
 
-static uint32_t p1_tmag5170_crc4(uint32_t upper28)
+static uint32_t p1_tmag5170_crc4(uint32_t frame32_zero_crc)
 {
     uint32_t crc = 0x0FU;
-    uint32_t data = upper28 << 4;
+    uint32_t data = frame32_zero_crc & 0xFFFFFFF0UL;
     int i;
     for (i = 0; i < 32; ++i) {
         uint32_t inv = ((data & 0x80000000UL) >> 31) ^ ((crc & 0x8U) >> 3);
@@ -158,16 +158,15 @@ static int p1_tmag5170_read_reg(const char *spi, const char *cs, uint8_t addr)
 static int p1_mlx90393_read_xyz(const char *bus, int *x, int *y, int *z)
 {
     unsigned char cmd[1], rx[7];
-    int i, status;
+    int status, got;
     cmd[0] = (unsigned char)(P1_MLX90393_CMD_SM | P1_MLX90393_AXES);
-    tile_i2c_write_bytes(bus, P1_MLX90393_ADDR, 0, cmd, 1);
+    tile_i2c_write_raw(bus, P1_MLX90393_ADDR, cmd, 1);
     tile_delay_ms(2);
     cmd[0] = (unsigned char)(P1_MLX90393_CMD_RM | P1_MLX90393_AXES);
-    tile_i2c_write_bytes(bus, P1_MLX90393_ADDR, 0, cmd, 1);
+    tile_i2c_write_raw(bus, P1_MLX90393_ADDR, cmd, 1);
     /* Response: status byte + 3 signed 16-bit big-endian axis words */
-    for (i = 0; i < 7; ++i) {
-        rx[i] = (unsigned char)tile_i2c_read_reg(bus, P1_MLX90393_ADDR, i);
-    }
+    got = tile_i2c_read_bytes(bus, P1_MLX90393_ADDR, rx, 7);
+    if (got != 7) return -1;
     status = rx[0];
     if ((status & 0xFC) != 0 || !x || !y || !z) return -1;
     *x = (int)(((int)rx[1] << 8) | rx[2]);
@@ -186,7 +185,9 @@ static int p1_mlx90393_read_xyz(const char *bus, int *x, int *y, int *z)
  * 线性换算公式一致，把 sensitivity 换成对应型号值即可。 */
 static float p1_drv5055_mt(int adc_raw, int adc_max, float vcc, float sens_mv_per_mt)
 {
-    float vout = (adc_max > 0) ? ((float)adc_raw * vcc / (float)adc_max) : 0.0f;
+    float vout;
+    if (adc_max <= 0 || sens_mv_per_mt == 0.0f) return 0.0f;
+    vout = (float)adc_raw * vcc / (float)adc_max;
     return (vout - vcc * 0.5f) * 1000.0f / sens_mv_per_mt;
 }
 
@@ -208,15 +209,20 @@ static const float p1_hmc5883l_lsb_per_gauss[8] = {
 
 static int p1_hmc5883l_read_gauss(const char *bus, float *gx, float *gy, float *gz)
 {
-    int gain = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_CONFB) & 0x07;
-    float scale = 1.0f / p1_hmc5883l_lsb_per_gauss[gain];
-    int xh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H);
-    int xl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 1);
-    int zh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 2);
-    int zl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 3);
-    int yh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 4);
-    int yl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 5);
+    int crb = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_CONFB);
+    int gain;
+    float scale;
+    int xh, xl, zh, zl, yh, yl;
     int16_t x, y, z;
+    if (crb < 0) return -1;
+    gain = (crb >> 5) & 0x07;
+    scale = 1.0f / p1_hmc5883l_lsb_per_gauss[gain];
+    xh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H);
+    xl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 1);
+    zh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 2);
+    zl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 3);
+    yh = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 4);
+    yl = tile_i2c_read_reg(bus, P1_HMC5883L_ADDR, P1_HMC5883L_DATAX_H + 5);
     if (xh < 0 || xl < 0 || zh < 0 || zl < 0 || yh < 0 || yl < 0) return -1;
     x = (int16_t)(((unsigned int)xh << 8) | (unsigned int)xl);
     z = (int16_t)(((unsigned int)zh << 8) | (unsigned int)zl);
@@ -280,13 +286,17 @@ static int p1_quad_poll(p1_quadratic_enc_t *enc)
 static uint32_t p1_ssi_read(const char *spi, const char *cs, int bits, int grey)
 {
     uint32_t v = 0;
-    int i;
+    int i, nbytes, shift;
     if (bits < 1 || bits > 32) bits = 12;
+    nbytes = (bits + 7) / 8;
     tile_gpio_write(cs, 0);
-    for (i = 0; i < bits; ++i) {
-        v = (v << 1) | (uint32_t)(tile_spi_transfer(spi, 0x00) & 1U);
+    for (i = 0; i < nbytes; ++i) {
+        v = (v << 8) | (uint32_t)tile_spi_transfer(spi, 0x00);
     }
     tile_gpio_write(cs, 1);
+    shift = nbytes * 8 - bits;
+    if (shift > 0) v >>= shift;
+    if (bits < 32) v &= ((1UL << bits) - 1UL);
     if (grey) { /* 格雷码转二进制 */
         uint32_t b = v;
         b ^= b >> 1;
@@ -330,8 +340,10 @@ func p1SensorVibrationSource() string {
 
 static float p1_adxl100x_g_from_voltage(int adc_raw, int adc_max, float vref_mv, float sens_mv_per_g)
 {
-    float v_mv = (adc_max > 0) ? ((float)adc_raw * vref_mv / (float)adc_max) : 0.0f;
-    return v_mv / sens_mv_per_g;
+    float v_mv;
+    if (adc_max <= 0 || sens_mv_per_g == 0.0f) return 0.0f;
+    v_mv = (float)adc_raw * vref_mv / (float)adc_max;
+    return (v_mv - vref_mv * 0.5f) / sens_mv_per_g;
 }
 
 static int16_t p1_adxl100x_spi_read_x(const char *spi, const char *cs)
@@ -357,7 +369,8 @@ static int16_t p1_adxl100x_spi_read_x(const char *spi, const char *cs)
 #define P1_IIS3DWB_OUT_X_L   0x28
 #define P1_IIS3DWB_ID        0x7B
 
-static const float p1_iis3dwb_mg_per_lsb[4] = {0.061f, 0.122f, 0.244f, 0.488f};
+/* FS_XL encoding: 00=±2g(0.061), 01=±16g(0.488), 10=±4g(0.122), 11=±8g(0.244) */
+static const float p1_iis3dwb_mg_per_lsb[4] = {0.061f, 0.488f, 0.122f, 0.244f};
 
 static uint8_t p1_iis3dwb_spi_read(const char *spi, const char *cs, uint8_t reg)
 {
@@ -385,7 +398,7 @@ static int p1_iis3dwb_init(const char *spi, const char *cs, int fs_code)
     if (who != P1_IIS3DWB_ID) return -1;
     p1_iis3dwb_spi_write(spi, cs, P1_IIS3DWB_CTRL3_C, 0x40); /* BDU = 1 */
     p1_iis3dwb_spi_write(spi, cs, P1_IIS3DWB_CTRL1_XL,
-        (uint8_t)(((fs_code & 3) << 3) | 0x20)); /* xl_en=1, ODR=26.7kHz fixed */
+        (uint8_t)(0xA0U | ((uint8_t)(fs_code & 3) << 2))); /* XL_EN=101b (0xA0), FS_XL bits[3:2] */
     return 0;
 }
 
@@ -455,9 +468,14 @@ typedef struct {
 
 static void p1_ld2410_build_cmd(uint8_t *out, uint8_t cmd, const uint8_t *payload, int plen, uint8_t seq)
 {
-    int i;
-    int len = 4 + (plen > 0 ? plen : 0); /* 命令 + 序列2字节 + 可选数据 */
+    int i, n;
+    int len;
     uint8_t sum = 0;
+    if (!out) return;
+    n = plen;
+    if (n < 0) n = 0;
+    if (n > 32) n = 32;
+    len = 4 + n; /* 命令 + 序列2字节 + 可选数据 */
     out[0] = 0xFD; out[1] = 0xFC; out[2] = 0xFB; out[3] = 0xFA;
     out[4] = (uint8_t)(len & 0xFF);
     out[5] = (uint8_t)(len >> 8);
@@ -465,13 +483,14 @@ static void p1_ld2410_build_cmd(uint8_t *out, uint8_t cmd, const uint8_t *payloa
     out[7] = seq;
     out[8] = 0x00;
     sum = (uint8_t)(0xFD + 0xFC + 0xFB + 0xFA + out[4] + out[5] + out[6] + out[7] + out[8]);
-    for (i = 0; i < plen && i < 32; ++i) {
-        out[9 + i] = payload[i];
-        sum = (uint8_t)(sum + payload[i]);
+    for (i = 0; i < n; ++i) {
+        uint8_t b = payload ? payload[i] : 0;
+        out[9 + i] = b;
+        sum = (uint8_t)(sum + b);
     }
-    out[9 + plen] = (uint8_t)(0x04 + 0x03 + 0x02 + 0x01 + sum);
-    out[10 + plen] = 0x04; out[11 + plen] = 0x03;
-    out[12 + plen] = 0x02; out[13 + plen] = 0x01;
+    out[9 + n] = (uint8_t)(0x04 + 0x03 + 0x02 + 0x01 + sum);
+    out[10 + n] = 0x04; out[11 + n] = 0x03;
+    out[12 + n] = 0x02; out[13 + n] = 0x01;
 }
 
 /* 解析完整数据帧 (含 4 字节头 + 2 字节长度 + 帧内数据 + 4 字节尾)。
@@ -593,48 +612,57 @@ func p1SensorCapacitiveSource() string {
 
 static uint32_t p1_fdc2214_read_data(const char *bus, int channel)
 {
-    uint8_t reg = (uint8_t)(P1_FDC2214_DATA0 + channel * 2);
-    int msb = tile_i2c_read_reg(bus, P1_FDC2214_ADDR, reg);
-    int lsb = tile_i2c_read_reg(bus, P1_FDC2214_ADDR, reg + 1);
-    if (msb < 0 || lsb < 0 || channel < 0 || channel > 3) return 0;
-    return (((uint32_t)msb << 12) | ((uint32_t)lsb >> 4)) & 0x0FFFFFFFUL;
+    uint8_t reg, b0[2], b1[2];
+    uint16_t msb, lsb;
+    if (channel < 0 || channel > 3) return 0;
+    reg = (uint8_t)(P1_FDC2214_DATA0 + channel * 2);
+    tile_i2c_write_raw(bus, P1_FDC2214_ADDR, &reg, 1);
+    if (tile_i2c_read_bytes(bus, P1_FDC2214_ADDR, b0, 2) != 2) return 0;
+    reg = (uint8_t)(reg + 1);
+    tile_i2c_write_raw(bus, P1_FDC2214_ADDR, &reg, 1);
+    if (tile_i2c_read_bytes(bus, P1_FDC2214_ADDR, b1, 2) != 2) return 0;
+    msb = (uint16_t)(((uint16_t)b0[0] << 8) | b0[1]);
+    lsb = (uint16_t)(((uint16_t)b1[0] << 8) | b1[1]);
+    return (((uint32_t)(msb & 0x0FFFU) << 16) | (uint32_t)lsb) & 0x0FFFFFFFUL;
 }
 
-/* data = 28-bit FDC2214 读数, clk_div = CONFIG 低 2 位对应的分频 (1/2/4/8)
+/* data = 28-bit FDC2214 读数, clk_div = CHx_FIN_SEL 分频 (1/2)
  * f_ref_hz = 外部参考时钟 (典型 40 MHz), inductance_h = 谐振电感。 */
 static float p1_fdc2214_cap_f(uint32_t data, float f_ref_hz, int clk_div, float inductance_h)
 {
     float f_sensor, two_pi_f;
-    if (data == 0 || clk_div <= 0 || inductance_h <= 0.0f) return 0.0f;
-    f_sensor = f_ref_hz / (float)clk_div / (float)data;
+    if (data == 0 || clk_div <= 0 || f_ref_hz <= 0.0f || inductance_h <= 0.0f) return 0.0f;
+    f_sensor = ((float)clk_div * f_ref_hz * (float)data) / 268435456.0f;
+    if (f_sensor <= 0.0f) return 0.0f;
     two_pi_f = 6.28318530718f * f_sensor;
     return 1.0f / (inductance_h * two_pi_f * two_pi_f);
 }
 
 /* updated 2026-12-26: TI FDC1004 datasheet (SNOSCZ5) + beshaya/FDC1004
- * I2C 0x1C (7-bit), CONF_MEAS1 0x0C, MEAS1_MSB 0x00/LSB 0x01,
- * FDC_CONF 0x0D. 24-bit 有符号电容码; 1 LSB(upper 16-bit) = 488 aF,
- * sensitivity = 4 * 488 aF = 1952 aF/LSB (完整 24-bit 码)。 */
-#define P1_FDC1004_ADDR  0x1C
+ * I2C 0x50 (7-bit), CONF_MEAS1 0x0C, MEAS1_MSB 0x00/LSB 0x01 (16-bit regs),
+ * FDC_CONF 0x0D. 24-bit 有符号电容码; 1 LSB = 1 / 2^19 pF ≈ 1.907 aF. */
+#define P1_FDC1004_ADDR  0x50
 #define P1_FDC1004_CONF  0x0C
 #define P1_FDC1004_MSB1  0x00
 
 static float p1_fdc1004_cap_pf(const char *bus)
 {
-    int msb = tile_i2c_read_reg(bus, P1_FDC1004_ADDR, P1_FDC1004_MSB1);
-    int lsb = tile_i2c_read_reg(bus, P1_FDC1004_ADDR, P1_FDC1004_MSB1 + 1);
+    uint8_t reg, b0[2], b1[2];
     int32_t code;
-    if (msb < 0 || lsb < 0) return 0.0f;
-    code = ((int32_t)msb << 8) | (int32_t)(lsb & 0xFC);
+    reg = P1_FDC1004_MSB1;
+    tile_i2c_write_raw(bus, P1_FDC1004_ADDR, &reg, 1);
+    if (tile_i2c_read_bytes(bus, P1_FDC1004_ADDR, b0, 2) != 2) return 0.0f;
+    reg = P1_FDC1004_MSB1 + 1;
+    tile_i2c_write_raw(bus, P1_FDC1004_ADDR, &reg, 1);
+    if (tile_i2c_read_bytes(bus, P1_FDC1004_ADDR, b1, 2) != 2) return 0.0f;
+    code = ((int32_t)b0[0] << 16) | ((int32_t)b0[1] << 8) | (int32_t)b1[0];
     if (code & 0x800000) code -= 0x1000000;
-    return (float)code * 4.0f * 488.0f / 1e6f; /* aF -> pF */
+    return (float)code / 524288.0f; /* 2^19 LSB/pF */
 }
 
 /* updated 2026-12-26: ADI AD7745/AD7746 datasheet
  * I2C 0x48, STATUS 0x00, CAP_DATA_H 0x01 / CAP_DATA_M 0x02 / CAP_DATA_L 0x03,
- * CAP_SETUP 0x07, CONFIG 0x09, CAPDAC_A 0x0B.
- * 24-bit 电容数据: C(pF) = (code - 0x800000) * (4.096 / 2^23) pF,
- * 加回 CAPDAC_A * 21.33 pF 的失调补偿（若启用）。 */
+ * CAP_SETUP 0x07, CONFIG 0x09, CAPDAC_A 0x0B (7-bit 0..127, ~17pF FS). */
 #define P1_AD7745_ADDR 0x48
 #define P1_AD7745_CAP_DATA_H 0x01
 
@@ -646,7 +674,7 @@ static float p1_ad7745_cap_pf(const char *bus, int capdac_a)
     int32_t code;
     if (h < 0 || m < 0 || l < 0) return 0.0f;
     code = ((int32_t)h << 16) | ((int32_t)m << 8) | l;
-    return (float)(code - 0x800000) * (4.096f / 8388608.0f) + (float)(capdac_a & 0x1F) * (128.0f / 6.0f);
+    return (float)(code - 0x800000) * (4.096f / 8388608.0f) + (float)(capdac_a & 0x7F) * (17.0f / 127.0f);
 }
 
 /* updated 2026-12-26: ADI AD5933 datasheet + mjmeli/arduino-ad5933 AD5933.h
@@ -679,11 +707,14 @@ static int p1_ad5933_read16(const char *bus, uint8_t reg)
 
 static float p1_ad5933_magnitude(const char *bus, float calibration_gain)
 {
-    int re = p1_ad5933_read16(bus, P1_AD5933_REAL);
-    int im = p1_ad5933_read16(bus, P1_AD5933_REAL + 2);
-    float mag;
-    if (re < 0 || im < 0 || calibration_gain <= 0.0f) return -1.0f;
-    mag = sqrtf((float)re * (float)re + (float)im * (float)im);
+    int re_raw = p1_ad5933_read16(bus, P1_AD5933_REAL);
+    int im_raw = p1_ad5933_read16(bus, P1_AD5933_REAL + 2);
+    float re, im, mag;
+    if (re_raw < 0 || im_raw < 0 || calibration_gain <= 0.0f) return -1.0f;
+    re = (float)(int16_t)(uint16_t)re_raw;
+    im = (float)(int16_t)(uint16_t)im_raw;
+    mag = sqrtf(re * re + im * im);
+    if (mag <= 0.0f) return -1.0f;
     return 1.0f / (calibration_gain * mag);
 }
 
@@ -789,8 +820,9 @@ static float p1_gsr_us_from_adc(int adc_raw, int adc_max, float vcc, float r_ref
     float vout, r_sensor;
     if (adc_max <= 0 || r_ref_ohm <= 0.0f) return 0.0f;
     vout = (float)adc_raw * vcc / (float)adc_max;
-    if (vout >= vcc - 1e-6f) return 0.0f;
+    if (vout <= 1e-6f || vout >= vcc - 1e-6f) return 0.0f;
     r_sensor = r_ref_ohm * vout / (vcc - vout);
+    if (r_sensor <= 0.0f) return 0.0f;
     return 1000000.0f / r_sensor;
 }
 
@@ -831,6 +863,7 @@ static float p1_nernst_px(float e_mv, float e1_mv, float e2_mv, float px1, float
     float slope;
     if (px2 == px1) return px1;
     slope = (e2_mv - e1_mv) / (px2 - px1);
+    if (slope == 0.0f) return px1;
     return (e_mv - e1_mv) / slope + px1;
 }
 
@@ -854,6 +887,16 @@ func WriteP1ModuleDriver(b *strings.Builder, m catalog.ModuleSpec, prefix string
 	b.WriteString("#include \"tile_hal.h\"\n#include <stdio.h>\n#include <string.h>\n\n")
 	b.WriteString("#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif\n\n")
 
+	writeP1ModuleDriverBody(b, m, prefix)
+
+	b.WriteString("\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop\n#endif\n")
+	fmt.Fprintf(b, "#endif /* TILE_DRIVER_%s_H */\n", upper)
+}
+
+func writeP1ModuleDriverBody(b *strings.Builder, m catalog.ModuleSpec, prefix string) {
+	if prefix == "" {
+		prefix = catalog.ModulePrefix(m)
+	}
 	profile := strings.ToLower(m.Profile)
 	chip := strings.ToLower(m.Chip + " " + m.Name)
 	switch {
@@ -895,7 +938,4 @@ func WriteP1ModuleDriver(b *strings.Builder, m catalog.ModuleSpec, prefix string
 		fmt.Fprintf(b, "/* 未匹配的 P1 模组 profile=%s category=%s chip=%s：需厂商协议授权/人工确认 */\n", m.Profile, m.Category, m.Chip)
 		fmt.Fprintf(b, "static void %s_Init(const char *bus) { (void)bus; }\n", prefix)
 	}
-
-	b.WriteString("\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop\n#endif\n")
-	fmt.Fprintf(b, "#endif /* TILE_DRIVER_%s_H */\n", upper)
 }

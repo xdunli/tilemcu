@@ -252,7 +252,7 @@ static void __P__Init(const char *spi, const char *cs, const char *irq, const ch
     if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0) tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
     __P__Strobe(__P__STROBE_SRES);
     tile_delay_ms(2);
-    part = __P__ReadReg(__P__STATUS_PARTNUM);
+    __P__Cs(0); (void)__P__Xfer((uint8_t)(0xC0u | __P__STATUS_PARTNUM)); part = __P__Xfer(0x00); __P__Cs(1);
     if (part == 0 || part == 0xFF) { /* CC1101 PARTNUM=0x14; tolerate HAL stubs returning 0 */ }
     __P__WriteReg(__P__REG_IOCFG2, 0x29);
     __P__WriteReg(__P__REG_PKTLEN, 0x3D);
@@ -277,7 +277,7 @@ static void __P__Send(const uint8_t *data, int len)
 {
     int i;
     if (!data || len <= 0) return;
-    if (len > 64) len = 64;
+    if (len > 63) len = 63;
     __P__Strobe(__P__STROBE_SIDLE);
     __P__Strobe(__P__STROBE_SFTX);
     __P__Cs(0);
@@ -290,7 +290,8 @@ static void __P__Send(const uint8_t *data, int len)
 static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
 static int __P__Receive(uint8_t *buf, int max_len)
 {
-    uint8_t st, len, i;
+    uint8_t st, rxbytes, pkt_len, i;
+    int n;
     if (!buf || max_len <= 0) return 0;
     st = __P__Strobe(__P__STROBE_SNOP);
     if (__P__State(st) == __P__STATE_RXFIFO_OVERFLOW) {
@@ -298,19 +299,21 @@ static int __P__Receive(uint8_t *buf, int max_len)
         __P__Strobe(__P__STROBE_SRX);
         return 0;
     }
-    len = (uint8_t)(__P__ReadReg(__P__STATUS_RXBYTES) & 0x7Fu);
-    if (len == 0) return 0;
-    if (len > 64) len = 64;
-    if ((int)len > max_len) len = (uint8_t)max_len;
+    __P__Cs(0); (void)__P__Xfer((uint8_t)(0xC0u | __P__STATUS_RXBYTES)); rxbytes = (uint8_t)(__P__Xfer(0x00) & 0x7Fu); __P__Cs(1);
+    if (rxbytes < 2) return 0;
     __P__Cs(0);
     (void)__P__Xfer((uint8_t)(0xC0u | __P__REG_TXFIFO));
-    (void)__P__Xfer(len); /* skip length byte in variable-length mode */
-    for (i = 0; i < len; ++i) buf[i] = __P__Xfer(0x00);
+    pkt_len = __P__Xfer(0x00); /* variable-length header byte */
+    if (pkt_len > 63) pkt_len = 63;
+    if (pkt_len > (uint8_t)(rxbytes - 1)) pkt_len = (uint8_t)(rxbytes - 1);
+    n = (int)pkt_len;
+    if (n > max_len) n = max_len;
+    for (i = 0; i < (uint8_t)n; ++i) buf[i] = __P__Xfer(0x00);
     __P__Cs(1);
     __P__Strobe(__P__STROBE_SFRX);
     __P__Strobe(__P__STROBE_SRX);
     if (__P__g_on_receive) __P__g_on_receive();
-    return (int)len;
+    return n;
 }
 static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; }
 static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }
@@ -318,9 +321,9 @@ static void __P__Command(const char *cmd)
 {
     unsigned v;
     if (!cmd) return;
-    if (sscanf(cmd, "FREQ=%%%u", &v) == 1) { __P__SetFrequencyKhz((int)v); return; }
-    if (sscanf(cmd, "CH=%%%u", &v) == 1) { __P__WriteReg(__P__REG_CHANNR, (uint8_t)(v & 0xFFu)); return; }
-    if (sscanf(cmd, "PWR=%%%u", &v) == 1) {
+    if (sscanf(cmd, "FREQ=%u", &v) == 1) { __P__SetFrequencyKhz((int)v); return; }
+    if (sscanf(cmd, "CH=%u", &v) == 1) { __P__WriteReg(__P__REG_CHANNR, (uint8_t)(v & 0xFFu)); return; }
+    if (sscanf(cmd, "PWR=%u", &v) == 1) {
         __P__Cs(0); (void)__P__Xfer(__P__REG_PATABLE); (void)__P__Xfer((uint8_t)(v & 0xFFu)); __P__Cs(1);
         return;
     }
@@ -353,7 +356,7 @@ enum {
     __P__CMD_GET_PROPERTY=0x21, __P__CMD_CONFIG_CHANGE_STATE=0x13,
     __P__CMD_START_TX=0x31, __P__CMD_START_RX=0x32, __P__CMD_READ_CMD_BUFFER=0x44,
     __P__CMD_NOP=0x00, __P__PROP_INT_CTL_ENABLE=0x0100, __P__PROP_RF_CTRL_CFG=0x2000,
-    __P__REG_INT_STATUS1=0x02, __P__REG_INT_STATUS2=0x03, __P__REG_OPERATING_MODE=0x07,
+    __P__REG_INT_STATUS1=0x03, __P__REG_INT_STATUS2=0x04, __P__REG_OPERATING_MODE=0x07,
     __P__REG_FREQ_BAND_SELECT=0x75, __P__REG_NOM_CARRIER_FREQ1=0x76,
     __P__REG_NOM_CARRIER_FREQ0=0x77, __P__REG_TX_POWER=0x6D, __P__REG_FIFO=0x7F
 };
@@ -459,9 +462,11 @@ static void __P__Send(const uint8_t *data, int len)
     if (!data || len <= 0) return;
     if (len > 64) len = 64;
     if (__P__g_is_si4432) {
-        __P__RegWrite(__P__REG_OPERATING_MODE, 0x03); /* TX */
+        unsigned guard = 0;
+        __P__RegWrite(__P__REG_OPERATING_MODE, 0x01); /* READY */
         for (i = 0; i < len; ++i) __P__RegWrite(__P__REG_FIFO, data[i]);
-        while (!(__P__RegRead(__P__REG_INT_STATUS1) & 0x04u)) { /* pkt sent */ }
+        __P__RegWrite(__P__REG_OPERATING_MODE, 0x09); /* TXON | XTON */
+        while (!(__P__RegRead(__P__REG_INT_STATUS1) & 0x04u) && guard++ < 500U) tile_delay_ms(1);
         __P__RegWrite(__P__REG_OPERATING_MODE, 0x01);
     } else {
         __P__Cs(0); (void)__P__Xfer(0xBF); /* WRITE_TX_FIFO */
@@ -476,8 +481,8 @@ static int __P__Receive(uint8_t *buf, int max_len)
     int i, len = 0;
     if (!buf || max_len <= 0) return 0;
     if (__P__g_is_si4432) {
-        if (!(__P__RegRead(__P__REG_INT_STATUS2) & 0x02u)) return 0; /* IPKVALID */
-        len = (int)__P__RegRead(0x7E); /* RX_FIFO_COUNT */
+        if (!(__P__RegRead(__P__REG_INT_STATUS1) & 0x02u)) return 0; /* IPKVALID in INT_STATUS1 */
+        len = (int)__P__RegRead(0x4B); /* Received Packet Length */
         if (len > max_len) len = max_len;
         for (i = 0; i < len; ++i) buf[i] = __P__RegRead(__P__REG_FIFO);
         __P__RegWrite(__P__REG_OPERATING_MODE, 0x01);
@@ -497,7 +502,7 @@ static void __P__Command(const char *cmd)
 {
     unsigned ch;
     if (!cmd) return;
-    if (sscanf(cmd, "CH=%%%u", &ch) == 1) { __P__StartRx(64, (int)(ch & 0xFFu)); return; }
+    if (sscanf(cmd, "CH=%u", &ch) == 1) { __P__StartRx(64, (int)(ch & 0xFFu)); return; }
     if (!__P__g_is_si4432 && strcmp(cmd, "TX") == 0) { __P__StartTx(1, 0); return; }
     __P__SendText(cmd);
 }
@@ -592,16 +597,17 @@ static void __P__Init(const char *spi, const char *cs, const char *irq, const ch
 static void __P__Send(const uint8_t *data, int len)
 {
     int i;
+    unsigned guard = 0;
     if (!data || len <= 0) return;
     if (len > 64) len = 64;
     __P__WriteReg(__P__REG_OPMODE, __P__MODE_STANDBY);
     __P__Cs(0);
-    (void)__P__Xfer(__P__REG_FIFO);
+    (void)__P__Xfer((uint8_t)(0x80u | __P__REG_FIFO));
     (void)__P__Xfer((uint8_t)len);
     for (i = 0; i < len; ++i) (void)__P__Xfer(data[i]);
     __P__Cs(1);
     __P__WriteReg(__P__REG_OPMODE, __P__MODE_TX);
-    while (!(__P__ReadReg(__P__REG_IRQFLAGS2) & 0x08u)) { /* PacketSent */ }
+    while (!(__P__ReadReg(__P__REG_IRQFLAGS2) & 0x08u) && guard++ < 500U) tile_delay_ms(1);
     __P__WriteReg(__P__REG_OPMODE, __P__MODE_RX);
 }
 static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
@@ -646,8 +652,8 @@ enum {
     __P__CMD_RESET=0xC0, __P__CMD_WRITE=0x02, __P__CMD_READ=0x03,
     __P__CMD_BIT_MODIFY=0x05, __P__CMD_LOAD_TX0=0x40, __P__CMD_RTS_TX0=0x81,
     __P__CMD_READ_RX0=0x90, __P__CMD_READ_STATUS=0xA0, __P__CMD_RX_STATUS=0xB0,
-    __P__REG_CANCTRL=0x0F, __P__REG_CNF1=0x2A, __P__REG_CNF2=0x2B,
-    __P__REG_CNF3=0x2C, __P__REG_CANINTF=0x2D, __P__REG_TXB0CTRL=0x30,
+    __P__REG_CANCTRL=0x0F, __P__REG_CNF1=0x2A, __P__REG_CNF2=0x29,
+    __P__REG_CNF3=0x28, __P__REG_CANINTF=0x2C, __P__REG_TXB0CTRL=0x30,
     __P__REG_TXB0SIDH=0x31, __P__REG_TXB0D0=0x36, __P__REG_RXB0CTRL=0x60,
     __P__REG_RXB0SIDH=0x61, __P__REG_RXB0D0=0x66,
     __P__MODE_CONFIG=0x80, __P__MODE_NORMAL=0x00, __P__MODE_SLEEP=0x20
@@ -704,11 +710,11 @@ static void __P__SetBitRate(unsigned long bps)
     else if (bps >= 400000UL) { c1=0x01; c2=0xB8; c3=0x05; } /* 500kbps */
     else if (bps >= 200000UL) { c1=0x03; c2=0xBA; c3=0x07; } /* 250kbps */
     else                      { c1=0x07; c2=0xBA; c3=0x07; } /* 125kbps */
-    __P__BitModify(__P__REG_CANCTRL, 0x80, __P__MODE_CONFIG);
+    __P__BitModify(__P__REG_CANCTRL, 0xE0, __P__MODE_CONFIG);
     __P__WriteReg(__P__REG_CNF1, c1);
     __P__WriteReg(__P__REG_CNF2, c2);
     __P__WriteReg(__P__REG_CNF3, c3);
-    __P__BitModify(__P__REG_CANCTRL, 0x80, __P__MODE_NORMAL);
+    __P__BitModify(__P__REG_CANCTRL, 0xE0, __P__MODE_NORMAL);
 }
 static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
@@ -753,7 +759,7 @@ static int __P__RecvFrame(uint32_t *id, uint8_t *data, int max_len)
     int i, len;
     st = __P__RxStatus();
     if (((st >> 6) & 0x03u) == 0) return 0; /* no message */
-    __P__Cs(0); (void)__P__Xfer((uint8_t)(((st >> 6) & 0x01u) ? 0x90u : 0x98u));
+    __P__Cs(0); (void)__P__Xfer((uint8_t)(((st >> 6) & 0x01u) ? 0x90u : 0x94u));
     sidh = __P__Xfer(0x00); sidl = __P__Xfer(0x00);
     eid8 = __P__Xfer(0x00); eid0 = __P__Xfer(0x00); dlc = __P__Xfer(0x00) & 0x0Fu;
     if (id) *id = ((uint32_t)sidh << 3) | ((uint32_t)(sidl >> 5) & 0x07u);
@@ -772,7 +778,7 @@ static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; 
 static void __P__Command(const char *cmd)
 {
     unsigned long v;
-    if (cmd && sscanf(cmd, "BR=%%%lu", &v) == 1) { __P__SetBitRate(v); return; }
+    if (cmd && sscanf(cmd, "BR=%lu", &v) == 1) { __P__SetBitRate(v); return; }
     if (cmd) __P__SendText(cmd);
 }
 static void __P__Sleep(void) { __P__BitModify(__P__REG_CANCTRL, 0xE0, __P__MODE_SLEEP); }
@@ -800,20 +806,20 @@ static int __P__g_event = 0;
 enum {
     __P__OP_READ=0x0F, __P__OP_WRITE=0xF0,
     __P__BSB_COMMON=0x00, __P__BSB_SOCKET0=0x01, __P__BSB_TX0=0x02, __P__BSB_RX0=0x03,
-    __P__COMMON_MR=0x00, __P__COMMON_GAR=0x01, __P__COMMON_SUBR=0x02,
-    __P__COMMON_SHAR=0x04, __P__COMMON_SIPR=0x0F,
+    __P__COMMON_MR=0x00, __P__COMMON_GAR=0x01, __P__COMMON_SUBR=0x05,
+    __P__COMMON_SHAR=0x09, __P__COMMON_SIPR=0x0F,
     __P__SN_MR=0x00, __P__SN_CR=0x01, __P__SN_IR=0x02, __P__SN_SR=0x03,
-    __P__SN_DPORT=0x0C, __P__SN_TXBUF_SIZE=0x1F, __P__SN_RXBUF_SIZE=0x1E,
+    __P__SN_DPORT=0x10, __P__SN_TXBUF_SIZE=0x1F, __P__SN_RXBUF_SIZE=0x1E,
     __P__SN_CR_OPEN=0x01, __P__SN_CR_CONNECT=0x04, __P__SN_CR_DISCONNECT=0x08,
     __P__SN_CR_CLOSE=0x10, __P__SN_CR_SEND=0x20, __P__SN_CR_RECV=0x40,
     __P__SN_SR_ESTABLISHED=0x17, __P__SN_IR_RECV=0x04
 };
 static void __P__Cs(int level) { tile_gpio_write(__P__g_cs, level); }
 static uint8_t __P__Xfer(uint8_t v) { return tile_spi_transfer(__P__g_spi, v); }
-/* addr[15:0] + ctrl = (BSB<<3)|(RWB<<1)|AII (VDM mode, AII=1) */
+/* W5500 SPI frame: addr[15:0] + ctrl = (BSB[4:0]<<3) | (RWB<<2) | OM[1:0] (VDM=00) */
 static void __P__Frame(uint16_t addr, uint8_t bsb, uint8_t op)
 {
-    uint8_t ctrl = (uint8_t)(((bsb & 0x07u) << 3) | (op == __P__OP_READ ? 0x03u : 0x02u));
+    uint8_t ctrl = (uint8_t)(((bsb & 0x1Fu) << 3) | (op == __P__OP_WRITE ? 0x04u : 0x00u));
     (void)__P__Xfer((uint8_t)(addr >> 8));
     (void)__P__Xfer((uint8_t)(addr & 0xFFu));
     (void)__P__Xfer(ctrl);
@@ -841,7 +847,7 @@ static uint8_t __P__SockRead(uint8_t sn, uint16_t addr)
 static void __P__SockWrite(uint8_t sn, uint16_t addr, uint8_t val)
 { __P__Write(addr, (uint8_t)(__P__BSB_SOCKET0 + (sn & 0x07u)), val); }
 static void __P__SockCmd(uint8_t sn, uint8_t cmd)
-{ __P__SockWrite(sn, __P__SN_CR, cmd); while (__P__SockRead(sn, __P__SN_CR) != 0) {} }
+{ unsigned guard = 0; __P__SockWrite(sn, __P__SN_CR, cmd); while (__P__SockRead(sn, __P__SN_CR) != 0 && guard++ < 500U) tile_delay_ms(1); }
 static void __P__Init(const char *spi, const char *cs, const char *irq, const char *rst, const char *busy)
 {
     (void)rst; (void)busy;
@@ -851,7 +857,7 @@ static void __P__Init(const char *spi, const char *cs, const char *irq, const ch
     tile_gpio_init(__P__g_cs, TILE_GPIO_OUT_PP);
     __P__Cs(1);
     if (__P__g_irq[0] && strcmp(__P__g_irq, "-") != 0) tile_gpio_init(__P__g_irq, TILE_GPIO_IN_PULLUP);
-    __P__CommonWrite(__P__COMMON_MR, 0x00); /* software reset */
+    __P__CommonWrite(__P__COMMON_MR, 0x80); /* software reset (MR bit7) */
     tile_delay_ms(2);
     __P__CommonWrite(__P__COMMON_SHAR, 0x00); /* MAC configured by application */
     __P__SockWrite((uint8_t)__P__g_socket, __P__SN_TXBUF_SIZE, 0x02);
@@ -867,10 +873,10 @@ static void __P__TcpConnect(const char *ip, uint16_t port)
     __P__SockWrite(sn, __P__SN_MR, 0x21); /* TCP mode */
     __P__SockWrite(sn, __P__SN_DPORT, (uint8_t)(port >> 8));
     __P__SockWrite(sn, (uint16_t)(__P__SN_DPORT + 1), (uint8_t)(port & 0xFFu));
-    /* W5500 Sn_DIPR = 0x0E..0x11; %lu would require a literal "%%" in the input. */
+    /* W5500 Sn_DIPR = 0x0C..0x0F */
     if (ip && sscanf(ip, "%lu.%lu.%lu.%lu", &a, &b, &c, &d) == 4) {
-        __P__SockWrite(sn, 0x0E, (uint8_t)a); __P__SockWrite(sn, 0x0F, (uint8_t)b);
-        __P__SockWrite(sn, 0x10, (uint8_t)c); __P__SockWrite(sn, 0x11, (uint8_t)d);
+        __P__SockWrite(sn, 0x0C, (uint8_t)a); __P__SockWrite(sn, 0x0D, (uint8_t)b);
+        __P__SockWrite(sn, 0x0E, (uint8_t)c); __P__SockWrite(sn, 0x0F, (uint8_t)d);
     }
     for (i = 0; i < 100; ++i) {
         __P__SockCmd(sn, __P__SN_CR_CONNECT);
@@ -890,8 +896,9 @@ static void __P__Send(const uint8_t *data, int len)
     __P__Frame(ptr, (uint8_t)(__P__BSB_TX0 + (sn & 0x07u)), __P__OP_WRITE);
     for (i = 0; i < len; ++i) (void)__P__Xfer(data[i]);
     __P__Cs(1);
-    __P__SockWrite(sn, 0x26, (uint8_t)(len >> 8));
-    __P__SockWrite(sn, 0x27, (uint8_t)(len & 0xFFu));
+    ptr = (uint16_t)(ptr + (uint16_t)len);
+    __P__SockWrite(sn, 0x24, (uint8_t)(ptr >> 8));
+    __P__SockWrite(sn, 0x25, (uint8_t)(ptr & 0xFFu));
     __P__SockCmd(sn, __P__SN_CR_SEND);
 }
 static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
@@ -903,12 +910,13 @@ static int __P__Receive(uint8_t *buf, int max_len)
     if (!buf || max_len <= 0) return 0;
     if (!(__P__SockRead(sn, __P__SN_IR) & __P__SN_IR_RECV)) return 0;
     ptr = (uint16_t)(((uint16_t)__P__SockRead(sn, 0x28) << 8) | __P__SockRead(sn, 0x29));
-    len16 = (uint16_t)(((uint16_t)__P__SockRead(sn, 0x2A) << 8) | __P__SockRead(sn, 0x2B));
+    len16 = (uint16_t)(((uint16_t)__P__SockRead(sn, 0x26) << 8) | __P__SockRead(sn, 0x27));
     len = (int)len16; if (len > max_len) len = max_len;
     __P__Cs(0);
     __P__Frame(ptr, (uint8_t)(__P__BSB_RX0 + (sn & 0x07u)), __P__OP_READ);
     for (i = 0; i < len; ++i) buf[i] = __P__Xfer(0x00);
     __P__Cs(1);
+    ptr = (uint16_t)(ptr + (uint16_t)len);
     __P__SockWrite(sn, 0x28, (uint8_t)(ptr >> 8)); __P__SockWrite(sn, 0x29, (uint8_t)(ptr & 0xFFu));
     __P__SockCmd(sn, __P__SN_CR_RECV);
     if (__P__g_on_receive) __P__g_on_receive();
@@ -936,8 +944,9 @@ static void __P__Wake(void) { __P__Init(__P__g_spi, __P__g_cs, __P__g_irq, "", "
 		// MR software reset with a >=500us hardware RSTn pulse, and route _Wake to
 		// the same autoconfig path.
 		body := b.String()
+		oldReset := subPWithSep("    __P__CommonWrite(__P__COMMON_MR, 0x80); /* software reset (MR bit7) */\n    tile_delay_ms(2);\n    __P__CommonWrite(__P__COMMON_SHAR, 0x00); /* MAC configured by application */", p)
 		body = strings.Replace(body,
-			"    __P__CommonWrite(__P__COMMON_MR, 0x00); /* software reset */\n    tile_delay_ms(2);\n    __P__CommonWrite(__P__COMMON_SHAR, 0x00); /* MAC configured by application */",
+			oldReset,
 			"    /* Factory MAC / auto IP: hardware RSTn (>=500us) preserves WIZ550io auto-config;\n     * MR software reset clears MAC/IP inside W5500 and is intentionally omitted. */\n    tile_delay_ms(2);", 1)
 		/* _Init's rst argument is intentionally ignored (WIZ550io resets via its
 		 * onboard RSTn/auto-config), and _Wake calls _Init without MR software reset. */
@@ -971,7 +980,7 @@ static int __P__g_event = 0;
 static void __P__SetDir(int tx)
 {
     tile_gpio_write(__P__g_de, tx ? __P__g_de_active : (__P__g_de_active ? 0 : 1));
-    if (__P__g_re[0] && strcmp(__P__g_re, "-") != 0) tile_gpio_write(__P__g_re, 0); /* RE active low */
+    if (__P__g_re[0] && strcmp(__P__g_re, "-") != 0) tile_gpio_write(__P__g_re, tx ? 1 : 0); /* RE active low */
 }
 static void __P__Init(const char *uart, const char *de_pin, const char *re_pin, int baud)
 {
@@ -1045,14 +1054,15 @@ static int __P__ParseNmea(const char *line, int *fix_quality, double *lat, doubl
     if (n < 6) return 0;
     star = strchr(line, '*');
     if (!star) return 0;
-    if (sscanf(star + 1, "%%%02X", &expect) != 1) return 0;
+    if (sscanf(star + 1, "%02X", &expect) != 1) return 0;
     cs = __P__NmeaChecksum(line, n);
     if (cs < 0 || cs != expect) return 0;
     if (strncmp(line, "$GPGGA", 6) != 0 && strncmp(line, "$GNGGA", 6) != 0 &&
         strncmp(line, "$GPRMC", 6) != 0 && strncmp(line, "$GNRMC", 6) != 0) return 0;
     if (fix_quality) {
         int q = -1;
-        if (strstr(line, "GGA") && sscanf(strstr(line, ",") + 1, "%%*[^,],%%*[^,],%%d", &q) == 1) *fix_quality = q;
+        const char *comma = strchr(line, ',');
+        if (strstr(line, "GGA") && comma && sscanf(comma + 1, "%*[^,],%*[^,],%*[^,],%*[^,],%*[^,],%d", &q) == 1) *fix_quality = q;
         else *fix_quality = (strstr(line, ",A,") != NULL) ? 1 : 0;
     }
     return 1;
@@ -1100,7 +1110,8 @@ static void __P__Init(const char *uart)
     if (uart && uart[0]) __P__g_uart = uart;
     __UNICORE_CFG__
 }
-static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; tile_uart_set_rx_callback(__P__g_uart, NULL); }
+static void __P__UartRxBridge(const uint8_t *d, int n) { (void)d; (void)n; if (__P__g_on_receive) __P__g_on_receive(); }
+static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; tile_uart_set_rx_callback(__P__g_uart, h ? __P__UartRxBridge : NULL); }
 static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }
 static void __P__Command(const char *cmd)
 {
@@ -1383,7 +1394,7 @@ enum {
     __P__REG_ADDR=0x09, __P__REG_CHANNR=0x0A, __P__REG_FREQ2=0x0D, __P__REG_FREQ1=0x0E,
     __P__REG_FREQ0=0x0F, __P__REG_MDMCFG4=0x10, __P__REG_MDMCFG3=0x11, __P__REG_MDMCFG2=0x12,
     __P__REG_FREQEST=0x13, __P__REG_MCSM0=0x18, __P__REG_AGCCTRL2=0x1B,
-    __P__REG_SYNC1=0x1D, __P__REG_SYNC0=0x1E, __P__REG_PATABLE=0x3E, __P__REG_TXFIFO=0x3F,
+    __P__REG_SYNC1=0x04, __P__REG_SYNC0=0x05, __P__REG_PATABLE=0x3E, __P__REG_TXFIFO=0x3F,
     __P__STROBE_SRES=0x30, __P__STROBE_SFSTXON=0x31, __P__STROBE_SXOFF=0x32,
     __P__STROBE_SCAL=0x33, __P__STROBE_SRX=0x34, __P__STROBE_STX=0x35,
     __P__STROBE_SIDLE=0x36, __P__STROBE_SPWD=0x39, __P__STROBE_SFRX=0x3A,
@@ -1485,7 +1496,7 @@ static void __P__Send(const uint8_t *data, int len)
 {
     int i;
     if (!data || len <= 0) return;
-    if (len > 64) len = 64;
+    if (len > 63) len = 63;
     __P__Strobe(__P__STROBE_SIDLE);
     __P__Strobe(__P__STROBE_SFTX);
     __P__Cs(0);
@@ -1498,7 +1509,8 @@ static void __P__Send(const uint8_t *data, int len)
 static void __P__SendText(const char *text) { if (text) __P__Send((const uint8_t *)text, (int)strlen(text)); }
 static int __P__Receive(uint8_t *buf, int max_len)
 {
-    uint8_t st, len, i;
+    uint8_t st, rxbytes, pkt_len, i;
+    int n;
     if (!buf || max_len <= 0) return 0;
     st = __P__Strobe(__P__STROBE_SNOP);
     if (__P__State(st) == __P__STATE_RXFIFO_OVERFLOW) {
@@ -1506,19 +1518,21 @@ static int __P__Receive(uint8_t *buf, int max_len)
         __P__Strobe(__P__STROBE_SRX);
         return 0;
     }
-    len = (uint8_t)(__P__ReadStatus(__P__STATUS_RXBYTES) & 0x7Fu);
-    if (len == 0) return 0;
-    if (len > 64) len = 64;
-    if ((int)len > max_len) len = (uint8_t)max_len;
+    rxbytes = (uint8_t)(__P__ReadStatus(__P__STATUS_RXBYTES) & 0x7Fu);
+    if (rxbytes < 2) return 0;
     __P__Cs(0);
     (void)__P__Xfer((uint8_t)(0xC0u | __P__REG_TXFIFO)); /* burst read RX FIFO */
-    (void)__P__Xfer(len); /* skip length byte in variable-length mode */
-    for (i = 0; i < len; ++i) buf[i] = __P__Xfer(0x00);
+    pkt_len = __P__Xfer(0x00); /* variable-length header byte */
+    if (pkt_len > 63) pkt_len = 63;
+    if (pkt_len > (uint8_t)(rxbytes - 1)) pkt_len = (uint8_t)(rxbytes - 1);
+    n = (int)pkt_len;
+    if (n > max_len) n = max_len;
+    for (i = 0; i < (uint8_t)n; ++i) buf[i] = __P__Xfer(0x00);
     __P__Cs(1);
     __P__Strobe(__P__STROBE_SFRX);
     __P__Strobe(__P__STROBE_SRX);
     if (__P__g_on_receive) __P__g_on_receive();
-    return (int)len;
+    return n;
 }
 static void __P__OnReceive(__P__Callback h) { __P__g_on_receive = h; }
 static void __P__OnEvent(int ev, __P__Callback h) { __P__g_event = ev; (void)h; }

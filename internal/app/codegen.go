@@ -2426,12 +2426,12 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 					return
 				}
 				out.WriteString(fmt.Sprintf("%s{\n", pad))
-				out.WriteString(fmt.Sprintf("%s\tuint32_t cad_start = bsp_millis();\n", pad))
+				out.WriteString(fmt.Sprintf("%s\tuint32_t cad_start = tile_millis();\n", pad))
 				out.WriteString(fmt.Sprintf("%s\t%s = 0;\n", pad, v))
 				out.WriteString(fmt.Sprintf("%s\tdo {\n", pad))
 				out.WriteString(fmt.Sprintf("%s\t\t%s = %s;\n", pad, v, expr))
 				out.WriteString(fmt.Sprintf("%s\t\tif (%s) break;\n", pad, v))
-				out.WriteString(fmt.Sprintf("%s\t} while ((uint32_t)(bsp_millis() - cad_start) < %dU);\n", pad, listen))
+				out.WriteString(fmt.Sprintf("%s\t} while ((uint32_t)(tile_millis() - cad_start) < %dU);\n", pad, listen))
 				out.WriteString(fmt.Sprintf("%s}\n", pad))
 			}
 			if g.useMultiLoRa(m) {

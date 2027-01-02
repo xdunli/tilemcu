@@ -435,13 +435,14 @@ func t2WriteUARTDriverBody(b *strings.Builder, m catalog.ModuleSpec, prefix stri
 	fmt.Fprintf(b, "}\n\n")
 	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n", prefix, prefix, prefix)
 	if fam == t2EspAT || fam == t2EspBLE || fam == t2QuectelAT || fam == t2QuectelBC || fam == t2SIMComAT ||
-		fam == t2ChinamobileAT || fam == t2USRAT || fam == t2EbyteBLE || fam == t2MicrochipRN {
+		fam == t2ChinamobileAT || fam == t2USRAT || fam == t2EbyteBLE || fam == t2MicrochipRN ||
+		fam == t2UbloxUBX || fam == t2PMTK || fam == t2GNSSGeneric {
 		fmt.Fprintf(b, "    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n", prefix, prefix)
 	} else {
 		fmt.Fprintf(b, "    (void)%s_UartBridge;\n", prefix)
 	}
 	fmt.Fprintf(b, "}\n\n")
-	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix)
+	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    tile_uart_set_rx_callback(%s_g_uart, %s_UartBridge);\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix, prefix)
 
 	// Family-specific operations: Wi-Fi/MQTT helpers ONLY for ESP-AT; cellular
 	// helpers ONLY for verified cellular AT families; GNSS commands per chip protocol.
@@ -453,20 +454,20 @@ func t2WriteUARTDriverBody(b *strings.Builder, m catalog.ModuleSpec, prefix stri
 		fmt.Fprintf(b, "static int %s_TcpSend(const char *data)\n{\n    if (!data) return 0;\n    return tile_at_tcp_send(%s_g_uart, data);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static int %s_MqttPublish(const char *topic, const char *payload, int qos, int timeout_ms)\n{\n    return tile_at_mqtt_publish(%s_g_uart, topic, payload, qos, timeout_ms > 0 ? timeout_ms : 5000);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_OnURC(const char *keyword, tile_uart_rx_cb_t handler)\n{\n    if (keyword && handler) tile_at_on_urc(%s_g_uart, keyword, handler);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    %s_AtCommand(\"AT+SLEEP=2\", \"OK\", 1000, NULL, 0); /* Modem-sleep */\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n    tile_delay_ms(duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void)\n{\n    tile_delay_ms(50);\n    if (!%s_AtCommand(\"AT\", \"OK\", 500, NULL, 0)) %s_AtCommand(\"AT+RST\", \"ready\", 3000, NULL, 0);\n}\n\n", prefix, prefix, prefix)
 
 	case t2EspBLE:
 		fmt.Fprintf(b, "/* ESP-AT BLE 官方命令集：AT+BLEINIT/AT+BLEADVSTART/AT+BLEGATTS... */\n")
 		fmt.Fprintf(b, "static int %s_BLEInit(int role)\n{\n    char cmd[32];\n    snprintf(cmd, sizeof(cmd), \"AT+BLEINIT=%%d\", role);\n    return %s_AtCommand(cmd, \"OK\", 2000, NULL, 0);\n}\n\n", prefix, prefix)
-		fmt.Fprintf(b, "static void %s_Sleep(void) { %s_AtCommand(\"AT+SLEEP=0\", \"OK\", 1000, NULL, 0); }\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Sleep(void) { %s_AtCommand(\"AT+SLEEP=2\", \"OK\", 1000, NULL, 0); }\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    char cmd[40];\n    snprintf(cmd, sizeof(cmd), \"AT+GSLP=%%u\", duration_ms > 0 ? (unsigned)duration_ms : 60000U);\n    %s_AtCommand(cmd, \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void) { tile_delay_ms(50); %s_AtCommand(\"AT\", \"OK\", 500, NULL, 0); }\n\n", prefix, prefix)
 
 	case t2MicrochipRN:
 		fmt.Fprintf(b, "/* Microchip RN4871/RNBD451 ASCII AT：AT+ST/GAP/AD，非 ESP-AT */\n")
-		fmt.Fprintf(b, "static void %s_Sleep(void) { %s_AtCommand(\"AT+\", \"OK\", 1000, NULL, 0); }\n\n", prefix, prefix)
+		fmt.Fprintf(b, "static void %s_Sleep(void) { %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0); }\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    (void)duration_ms;\n    %s_AtCommand(\"AT+SLEEP\", \"OK\", 1000, NULL, 0);\n}\n\n", prefix, prefix)
 		fmt.Fprintf(b, "static void %s_Wake(void) { tile_delay_ms(30); %s_AtCommand(\"AT\", \"OK\", 1000, NULL, 0); }\n\n", prefix, prefix)
 

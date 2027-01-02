@@ -358,39 +358,90 @@ func stripPutcharFunctionDef(src string) string {
 	return strings.Join(out, "\n")
 }
 
-func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layout platformLayout, gp *GeneratedProject, allowPackFetch bool) ([]GeneratedFile, error) {
+type sdkCopyReport struct {
+	LegalFiles    []string
+	KeptModules   []string
+	PrunedModules []string
+	ModNotes      []sdkModifiedFileNote
+}
+
+func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layout platformLayout, gp *GeneratedProject, neededHAL map[string]bool, allowPackFetch bool) ([]GeneratedFile, *sdkCopyReport, error) {
 	out := []GeneratedFile{}
+	report := &sdkCopyReport{}
 	if sdkPackUsesSynthesizedSupport(pack) {
-		return out, nil
+		return out, report, nil
 	}
 	if sdkPackIsVirtual(pack) && !allowPackFetch && !virtualSDKPackLoaded(pack.ID) {
-		return out, nil
+		return out, report, nil
 	}
 	entries, err := sdkPackListFilesOpts(pack, allowPackFetch)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Vendor Drivers/ directory: real ST HAL and CMSIS headers/sources.
+	keptModSet := map[string]bool{}
+	prunedModSet := map[string]bool{}
+	seenOutPath := map[string]bool{}
+	// Vendor Drivers/ directory (real ST HAL and CMSIS headers/sources) plus
+	// all vendor license/notice/metadata files preserved verbatim.
 	for _, e := range entries {
 		rel := e.Rel
-		if !strings.HasPrefix(rel, "Drivers/") {
+		legal := isSDKLegalFile(rel)
+		inDrivers := strings.HasPrefix(rel, "Drivers/")
+		if !inDrivers && !legal {
 			continue
 		}
-		low := strings.ToLower(path.Base(rel))
-		if !(strings.HasSuffix(low, ".h") || strings.HasSuffix(low, ".c") || strings.HasPrefix(low, "license")) {
-			continue
+		if inDrivers && !legal {
+			low := strings.ToLower(path.Base(rel))
+			if !(strings.HasSuffix(low, ".h") || strings.HasSuffix(low, ".c")) {
+				continue
+			}
+			// On-demand HAL/LL .c pruning: skip unused peripheral driver .c files
+			// while keeping original vendor paths, headers, and used sources intact.
+			if neededHAL != nil && strings.HasSuffix(low, ".c") {
+				if mod, isHAL := halSourceModuleName(rel); isHAL {
+					modLabel := mod
+					if modLabel == "" {
+						modLabel = "hal"
+					}
+					if !neededHAL[mod] {
+						prunedModSet[modLabel] = true
+						continue
+					}
+					keptModSet[modLabel] = true
+				}
+			}
 		}
 		data, rerr := sdkPackReadFileOpts(pack, rel, allowPackFetch)
 		if rerr != nil {
-			return nil, rerr
+			return nil, nil, rerr
 		}
-		out = append(out, GeneratedFile{Path: rel, Content: string(data)})
+		exportPath := rel
+		if !inDrivers && legal {
+			exportPath = "Drivers/" + rel
+		}
+		if seenOutPath[exportPath] {
+			continue
+		}
+		seenOutPath[exportPath] = true
+		if legal {
+			report.LegalFiles = append(report.LegalFiles, exportPath)
+		}
+		out = append(out, GeneratedFile{Path: exportPath, Content: string(data)})
 	}
-	// Device system source (system_stm32f1xx.c / system_stm32f4xx.c).
+	for m := range keptModSet {
+		report.KeptModules = append(report.KeptModules, m)
+	}
+	for m := range prunedModSet {
+		report.PrunedModules = append(report.PrunedModules, m)
+	}
+	sort.Strings(report.KeptModules)
+	sort.Strings(report.PrunedModules)
+
+	// Device system source (system_stm32f1xx.c / system_stm32f4xx.c), copied verbatim.
 	if strings.TrimSpace(pack.SystemSrc) != "" {
 		data, rerr := sdkPackReadFileOpts(pack, pack.SystemSrc, allowPackFetch)
 		if rerr != nil {
-			return nil, fmt.Errorf("SDK %s 缺少系统文件 %s: %w", pack.Name, pack.SystemSrc, rerr)
+			return nil, nil, fmt.Errorf("SDK %s 缺少系统文件 %s: %w", pack.Name, pack.SystemSrc, rerr)
 		}
 		out = append(out, GeneratedFile{Path: "Core/Src/" + path.Base(pack.SystemSrc), Content: string(data)})
 	}
@@ -399,28 +450,65 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 	confRel := path.Join(pack.HalInc, strings.TrimSuffix(confBase, ".h")+"_template.h")
 	data, rerr := sdkPackReadFileOpts(pack, confRel, allowPackFetch)
 	if rerr != nil {
-		return nil, fmt.Errorf("SDK %s 缺少 HAL 配置模板: %w", pack.Name, rerr)
+		return nil, nil, fmt.Errorf("SDK %s 缺少 HAL 配置模板: %w", pack.Name, rerr)
 	}
-	out = append(out, GeneratedFile{Path: "Core/Inc/" + confBase, Content: string(data)})
+	confContent := string(data)
+	if neededHAL != nil {
+		var disabled []string
+		confContent, disabled = pruneHALConfTemplate(confContent, neededHAL)
+		if len(disabled) > 0 {
+			change := fmt.Sprintf("Disabled %d unused HAL_*_MODULE_ENABLED macros to match pruned Drivers/ sources", len(disabled))
+			confContent = insertTileMCUModNotice(confContent, "c", confRel, pack, []string{change})
+			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
+				ExportPath:     "Core/Inc/" + confBase,
+				BaseVendorFile: confRel,
+				Changes:        []string{change},
+			})
+		}
+	}
+	out = append(out, GeneratedFile{Path: "Core/Inc/" + confBase, Content: confContent})
 	// Startup + linker from the SDK pack.
 	if strings.TrimSpace(target.GCCStartup) != "" {
 		data, rerr := sdkPackReadFileOpts(pack, target.GCCStartup, allowPackFetch)
 		if rerr != nil {
-			return nil, fmt.Errorf("SDK %s 缺少 GCC 启动文件 %s: %w", pack.Name, target.GCCStartup, rerr)
+			return nil, nil, fmt.Errorf("SDK %s 缺少 GCC 启动文件 %s: %w", pack.Name, target.GCCStartup, rerr)
 		}
+		orig := string(data)
 		// ST's GNU startup templates branch to a CRC-provided `entry`
 		// alias; in a standalone project the C entry point is `main`.
-		content := sdkEntryBranchRe.ReplaceAllString(string(data), "bl main")
-		out = append(out, GeneratedFile{Path: "Core/Startup/gcc/" + path.Base(target.GCCStartup), Content: content})
+		content := sdkEntryBranchRe.ReplaceAllString(orig, "bl main")
+		exportPath := "Core/Startup/gcc/" + path.Base(target.GCCStartup)
+		if content != orig {
+			change := "Replaced standalone startup branch target `bl entry` with `bl main`"
+			content = insertTileMCUModNotice(content, "c", target.GCCStartup, pack, []string{change})
+			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
+				ExportPath:     exportPath,
+				BaseVendorFile: target.GCCStartup,
+				Changes:        []string{change},
+			})
+		}
+		out = append(out, GeneratedFile{Path: exportPath, Content: content})
 	}
 	if strings.TrimSpace(target.ARMStartup) != "" {
 		data, rerr := sdkPackReadFileOpts(pack, target.ARMStartup, allowPackFetch)
 		if rerr != nil {
-			return nil, fmt.Errorf("SDK %s 缺少 ARM 启动文件 %s: %w", pack.Name, target.ARMStartup, rerr)
+			return nil, nil, fmt.Errorf("SDK %s 缺少 ARM 启动文件 %s: %w", pack.Name, target.ARMStartup, rerr)
+		}
+		orig := string(data)
+		tuned := tuneCortexMStartupStack(orig, layout.RAMKB)
+		exportPath := "Core/Startup/arm/" + path.Base(target.ARMStartup)
+		if tuned != orig {
+			change := fmt.Sprintf("Tuned Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
+			tuned = insertTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
+			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
+				ExportPath:     exportPath,
+				BaseVendorFile: target.ARMStartup,
+				Changes:        []string{change},
+			})
 		}
 		out = append(out, GeneratedFile{
-			Path:    "Core/Startup/arm/" + path.Base(target.ARMStartup),
-			Content: tuneCortexMStartupStack(string(data), layout.RAMKB),
+			Path:    exportPath,
+			Content: tuned,
 		})
 	}
 	linkerPath := "Core/Linker/generated_flash.ld"
@@ -428,17 +516,29 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 	if strings.TrimSpace(target.Linker) != "" {
 		data, rerr := sdkPackReadFileOpts(pack, target.Linker, allowPackFetch)
 		if rerr != nil {
-			return nil, fmt.Errorf("SDK %s 缺少链接脚本 %s: %w", pack.Name, target.Linker, rerr)
+			return nil, nil, fmt.Errorf("SDK %s 缺少链接脚本 %s: %w", pack.Name, target.Linker, rerr)
+		}
+		orig := string(data)
+		tuned := tuneGNULinkerStack(orig, layout.RAMKB)
+		exportPath := "Core/Linker/" + path.Base(target.Linker)
+		if tuned != orig {
+			change := fmt.Sprintf("Tuned _Min_Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
+			tuned = insertTileMCUModNotice(tuned, "c", target.Linker, pack, []string{change})
+			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
+				ExportPath:     exportPath,
+				BaseVendorFile: target.Linker,
+				Changes:        []string{change},
+			})
 		}
 		out = append(out, GeneratedFile{
-			Path:    "Core/Linker/" + path.Base(target.Linker),
-			Content: tuneGNULinkerStack(string(data), layout.RAMKB),
+			Path:    exportPath,
+			Content: tuned,
 		})
-		linkerPath = "Core/Linker/" + path.Base(target.Linker)
+		linkerPath = exportPath
 	}
 	_ = linkerPath
 	_ = linkerContent
-	return out, nil
+	return out, report, nil
 }
 
 func applyRealSDKProject(p *Project, base *GeneratedProject, pack *SDKPack, targetKey string, target SDKTarget) *GeneratedProject {
@@ -530,7 +630,9 @@ func applyRealSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, 
 		out = append(out, GeneratedFile{Path: path, Content: content})
 	}
 	if useSPLF1Fallback {
-		addLegacySPLF1Fallback(origUserSources, add)
+		if err := addLegacySPLF1Fallback(origUserSources, allowPackFetch, add); err != nil {
+			base.Warnings = append(base.Warnings, "未加载外部 STM32F10x 标准外设库支持包（st-spl-f1）："+err.Error())
+		}
 	}
 	skipPortable := func(path string) bool {
 		switch {
@@ -605,10 +707,18 @@ func applyRealSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, 
 	}
 	if useGCCFreeRTOSPort {
 		// ARMCC/Keil FreeRTOS ports use __asm void { ... } blocks that GCC
-		// cannot parse. Swap in the official FreeRTOS V11.1.0 GCC Cortex-M3
-		// port while leaving the imported source tree untouched.
-		add("Core/Inc/portmacro.h", freeRTOSGCCPortmacroH)
-		add("Core/Src/freertos_port_gcc.c", freeRTOSGCCPortC)
+		// cannot parse. Load the official FreeRTOS GCC Cortex-M3 port from the
+		// external freertos-kernel-cm3 SDK pack (never embedded in TileMCU)
+		// while preserving its vendor license files verbatim.
+		if portC, portmacroH, legalFiles, _, err := loadExternalFreeRTOSCM3Port(allowPackFetch); err == nil {
+			add("Core/Inc/portmacro.h", portmacroH)
+			add("Core/Src/freertos_port_gcc.c", portC)
+			for rel, content := range legalFiles {
+				add("Drivers/freertos-kernel-cm3/"+rel, content)
+			}
+		} else {
+			base.Warnings = append(base.Warnings, "未加载外部 FreeRTOS GCC 移植支持包（freertos-kernel-cm3）："+err.Error())
+		}
 	}
 	// Folder-imported projects: original main.c is excluded from the build so
 	// its main() does not collide with the generated main(). Keep a build-only
@@ -627,8 +737,10 @@ func applyRealSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, 
 			add(name, m)
 		}
 	}
-	// SDK files.
-	sdkFiles, err := sdkCopyFilesOpts(pack, target, targetKey, layout, base, allowPackFetch)
+	// SDK files (with on-demand HAL driver pruning while preserving all vendor
+	// headers, licenses, directory layout, and unmodified source files).
+	neededHAL := collectNeededHALModules(p, out)
+	sdkFiles, sdkReport, err := sdkCopyFilesOpts(pack, target, targetKey, layout, base, neededHAL, allowPackFetch)
 	if err != nil {
 		if isBrowserRuntime() || sdkPackIsVirtual(pack) {
 			fallback := applyCMSISFallbackProjectOpts(p, base, chip, allowPackFetch)
@@ -795,6 +907,9 @@ func applyRealSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, 
 		add(f.Path, f.Content)
 	}
 	add("README.md", realSDKReadme(p, layout, pack, targetKey, target, gccStartup, linkerPath, scatterPath))
+	if sdkReport != nil {
+		add("THIRD_PARTY_NOTICES.md", buildThirdPartyNotices(pack, sdkReport.LegalFiles, sdkReport.KeptModules, sdkReport.PrunedModules, sdkReport.ModNotes))
+	}
 
 	targetPlatform := effectiveExportTargetKey(p)
 	res := &GeneratedProject{
@@ -1080,42 +1195,49 @@ func importedMainBuildSources(p *Project) []string {
 	return out
 }
 
-// addLegacySPLF1Fallback copies the bundled STM32F10x StdPeriph pack into the
+// addLegacySPLF1Fallback copies the external STM32F10x StdPeriph pack into the
 // generated project when the imported folder did not carry its own Library
-// tree. Sources already present in the imported project are never duplicated.
-func addLegacySPLF1Fallback(origUserSources []string, add func(string, string)) {
+// tree. Sources already present in the imported project are never duplicated,
+// and all vendor license/notice files are preserved verbatim.
+func addLegacySPLF1Fallback(origUserSources []string, allowPackFetch bool, add func(string, string)) error {
+	incFiles, srcFiles, legalFiles, _, err := loadExternalSPLF1Files(allowPackFetch)
+	if err != nil {
+		return err
+	}
 	existing := map[string]bool{}
 	for _, src := range origUserSources {
 		existing[strings.ToLower(filepath.Base(strings.ReplaceAll(src, "\\", "/")))] = true
 	}
-	for _, sub := range []string{"inc", "src"} {
-		dir := "templates/spl_f1/" + sub
-		entries, err := splF1Pack.ReadDir(dir)
-		if err != nil {
+	incNames := make([]string, 0, len(incFiles))
+	for name := range incFiles {
+		incNames = append(incNames, name)
+	}
+	sort.Strings(incNames)
+	for _, name := range incNames {
+		add("Core/Inc/spl/"+name, incFiles[name])
+	}
+	srcNames := make([]string, 0, len(srcFiles))
+	for name := range srcFiles {
+		srcNames = append(srcNames, name)
+	}
+	sort.Strings(srcNames)
+	for _, name := range srcNames {
+		low := strings.ToLower(name)
+		if existing[low] {
 			continue
 		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			low := strings.ToLower(e.Name())
-			if sub == "src" {
-				if existing[low] {
-					continue
-				}
-				existing[low] = true
-			}
-			data, err := splF1Pack.ReadFile(dir + "/" + e.Name())
-			if err != nil {
-				continue
-			}
-			if sub == "src" {
-				add("Core/Src/spl/"+e.Name(), string(data))
-			} else {
-				add("Core/Inc/spl/"+e.Name(), string(data))
-			}
-		}
+		existing[low] = true
+		add("Core/Src/spl/"+name, srcFiles[name])
 	}
+	legalPaths := make([]string, 0, len(legalFiles))
+	for rel := range legalFiles {
+		legalPaths = append(legalPaths, rel)
+	}
+	sort.Strings(legalPaths)
+	for _, rel := range legalPaths {
+		add("Drivers/st-spl-f1/"+rel, legalFiles[rel])
+	}
+	return nil
 }
 
 // stripImportedHeaderIncludes removes quoted includes of imported project

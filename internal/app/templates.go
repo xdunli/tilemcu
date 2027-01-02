@@ -217,6 +217,35 @@ func buildPresetTemplateProject(id string) *Project {
 	return p
 }
 
+type templateHayEntry struct {
+	name string
+	desc string
+	hay  string
+}
+
+var (
+	templateHayMu    sync.RWMutex
+	templateHayCache = map[string]templateHayEntry{}
+)
+
+func templateSearchHaystack(t ProjectTemplate) string {
+	if t.ID != "" {
+		templateHayMu.RLock()
+		e, ok := templateHayCache[t.ID]
+		templateHayMu.RUnlock()
+		if ok && e.name == t.Name && e.desc == t.Description {
+			return e.hay
+		}
+	}
+	hay := strings.ToLower(t.Name + " " + t.Description + " " + t.Badge + " " + t.Chip + " " + t.ID + " " + t.ShareCode + " " + TemplateCategoryOf(t))
+	if t.ID != "" {
+		templateHayMu.Lock()
+		templateHayCache[t.ID] = templateHayEntry{name: t.Name, desc: t.Description, hay: hay}
+		templateHayMu.Unlock()
+	}
+	return hay
+}
+
 // filterTemplatesByQuery filters templates by a case-insensitive keyword across
 // name, description, badge, chip, category and ID. Empty query returns the
 // original slice unchanged.
@@ -225,12 +254,9 @@ func filterTemplatesByQuery(templates []ProjectTemplate, query string) []Project
 	if q == "" {
 		return templates
 	}
-	out := make([]ProjectTemplate, 0, len(templates))
+	out := make([]ProjectTemplate, 0, 32)
 	for _, t := range templates {
-		haystack := strings.ToLower(strings.Join([]string{
-			t.Name, t.Description, t.Badge, t.Chip, t.ID, t.ShareCode, TemplateCategoryOf(t),
-		}, " "))
-		if strings.Contains(haystack, q) {
+		if strings.Contains(templateSearchHaystack(t), q) {
 			out = append(out, t)
 		}
 	}

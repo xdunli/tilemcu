@@ -64,7 +64,10 @@ static int ` + prefix + `_build_frame(const uint8_t *cmd, int cmdlen, uint8_t *o
 static int ` + prefix + `_check_ack(const uint8_t *ack, int len)
 {
     if (!ack || len < 6) return 0;
-    if (ack[0] == 0x01) ack++; /* I2C RDY 字节 */
+    if (ack[0] == 0x01) {
+        if (len < 7) return 0;
+        ack++; /* I2C RDY 字节 */
+    }
     return ack[0] == 0x00 && ack[1] == 0x00 && ack[2] == 0xFF &&
            ack[3] == 0x00 && ack[4] == 0xFF && ack[5] == 0x00;
 }
@@ -84,7 +87,7 @@ static void ` + prefix + `_init(const char *bus)
     const uint8_t sam[4] = {0x14, 0x01, 0x00, 0x00}; /* SAMCONFIGURATION: normal, IRQ off */
     uint8_t resp[32];
     ` + prefix + `_send_cmd(bus, sam, 4);
-    (void)` + prefix + `_read_response(bus, resp, (int)sizeof(resp));
+    if (` + prefix + `_wait_ack(bus)) (void)` + prefix + `_read_response(bus, resp, (int)sizeof(resp));
 }
 
 static int ` + prefix + `_wait_ack(const char *bus)
@@ -102,25 +105,25 @@ static int ` + prefix + `_wait_ack(const char *bus)
     return 0;
 }
 
-/* 读取一帧 PN532 响应：out[0]=TF(0xD5), out[1]=响应命令, 后续为数据+DCS。 */
+static uint8_t ` + prefix + `_g_uid[4] = {0, 0, 0, 0};
+
+/* 读取一帧 PN532 响应：单次 I2C 事务完整读出，避免 STOP 中断响应帧；out[0]=TF(0xD5) */
 static int ` + prefix + `_read_response(const char *bus, uint8_t *out, int cap)
 {
-    uint8_t hdr[7];
-    int guard = 80, len, got;
+    uint8_t raw[64];
+    int guard = 80, len, got, want, i;
     if (!out || cap < 8) return 0;
+    want = cap + 8;
+    if (want > (int)sizeof(raw)) want = (int)sizeof(raw);
     for (;;) {
-        got = tile_i2c_read_bytes(bus, 0x24, hdr, 7);
-        if (got == 7 && hdr[0] == 0x01 && hdr[1] == 0x00 && hdr[2] == 0x00 && hdr[3] == 0xFF) break;
+        got = tile_i2c_read_bytes(bus, 0x24, raw, want);
+        if (got >= 8 && raw[0] == 0x01 && raw[1] == 0x00 && raw[2] == 0x00 && raw[3] == 0xFF) break;
         if (--guard <= 0) return 0;
         tile_delay_ms(1);
     }
-    len = hdr[4];
-    if (len < 2 || ((hdr[4] + hdr[5]) & 0xFF) != 0 || len > cap) return 0;
-    out[0] = hdr[6];
-    if (len > 1) {
-        got = tile_i2c_read_bytes(bus, 0x24, out + 1, len - 1);
-        if (got != len - 1) return 0;
-    }
+    len = raw[4];
+    if (len < 2 || ((raw[4] + raw[5]) & 0xFF) != 0 || len > cap || 6 + len > got) return 0;
+    for (i = 0; i < len; ++i) out[i] = raw[6 + i];
     return len;
 }
 
@@ -155,20 +158,22 @@ static int ` + prefix + `_read_passive_target(const char *bus, uint8_t *uid, int
     if (uid && cap > 0) {
         for (i = 0; i < cap; ++i) uid[i] = resp[8 + i];
     }
+    for (i = 0; i < 4 && i < idlen; ++i) ` + prefix + `_g_uid[i] = resp[8 + i];
     if (uid_len) *uid_len = cap;
     return 1;
 }
 
 static void ` + prefix + `_mifare_auth(const char *bus, uint8_t block, const uint8_t key[6], int key_b)
 {
-    uint8_t cmd[10];
+    uint8_t cmd[14];
     uint8_t resp[32];
+    uint8_t i;
     cmd[0] = 0x40; cmd[1] = 0x01; /* InDataExchange */
     cmd[2] = key_b ? 0x61 : 0x60; /* MIFARE_AUTH_KEY_A / KEY_B */
     cmd[3] = block;
-    if (key) { uint8_t i; for (i = 0; i < 6; ++i) cmd[4 + i] = key[i]; }
-    else { uint8_t i; for (i = 0; i < 6; ++i) cmd[4 + i] = 0xFF; }
-    ` + prefix + `_send_cmd(bus, cmd, 10);
+    for (i = 0; i < 6; ++i) cmd[4 + i] = key ? key[i] : 0xFF;
+    for (i = 0; i < 4; ++i) cmd[10 + i] = ` + prefix + `_g_uid[i];
+    ` + prefix + `_send_cmd(bus, cmd, 14);
     if (` + prefix + `_wait_ack(bus)) (void)` + prefix + `_read_response(bus, resp, (int)sizeof(resp));
 }
 
@@ -252,14 +257,18 @@ static int ` + prefix + `_transceive(const uint8_t *tx, int txlen, uint8_t *rx, 
     uint8_t irq;
     int i, n;
     if (!tx || txlen <= 0 || txlen > 64) return 0;
+    ` + prefix + `_write_reg(0x04, 0x7F); /* ComIrqReg: clear all pending IRQs */
     ` + prefix + `_write_reg(0x0A, 0x80); /* FIFOLevelReg: FlushBuffer */
     for (i = 0; i < txlen; ++i) ` + prefix + `_write_reg(0x09, tx[i]); /* FIFODataReg */
     ` + prefix + `_write_reg(0x01, ` + prefix + `_CMD_TRANSCEIVE);
+    ` + prefix + `_write_reg(0x0D, (uint8_t)(` + prefix + `_read_reg(0x0D) | 0x80U)); /* BitFramingReg: StartSend */
+    irq = 0;
     for (i = 0; i < 2000; ++i) {
         irq = ` + prefix + `_read_reg(0x04); /* ComIrqReg */
         if (irq & 0x30) break; /* RxIRq | IdleIRq */
         tile_delay_ms(1);
     }
+    ` + prefix + `_write_reg(0x0D, (uint8_t)(` + prefix + `_read_reg(0x0D) & 0x7FU)); /* clear StartSend */
     if (!(irq & 0x30)) {
         ` + prefix + `_write_reg(0x01, ` + prefix + `_CMD_IDLE);
         return 0; /* transceive timeout: do not return stale FIFO data */
@@ -278,19 +287,34 @@ static int ` + prefix + `_transceive(const uint8_t *tx, int txlen, uint8_t *rx, 
 static int ` + prefix + `_request_a(uint8_t atqa[2])
 {
     uint8_t req = ` + prefix + `_PICC_REQA;
-    int len = 2;
-    return ` + prefix + `_transceive(&req, 1, atqa, &len) && len == 2;
+    int len = 2, ok;
+    ` + prefix + `_write_reg(0x0D, 0x07); /* 7-bit short frame for REQA */
+    ok = ` + prefix + `_transceive(&req, 1, atqa, &len) && len == 2;
+    ` + prefix + `_write_reg(0x0D, 0x00);
+    return ok;
 }
 
 static int ` + prefix + `_mifare_auth(const uint8_t uid[4], uint8_t block, const uint8_t key[6], int key_b)
 {
-    uint8_t cmd[12];
-    int i, len = 0;
+    uint8_t cmd[12], irq = 0;
+    int i;
+    if (!uid) return 0;
     cmd[0] = key_b ? ` + prefix + `_PICC_AUTH_B : ` + prefix + `_PICC_AUTH_A;
     cmd[1] = block;
     for (i = 0; i < 6; ++i) cmd[2 + i] = key ? key[i] : 0xFF;
-    for (i = 0; i < 4 && uid; ++i) cmd[8 + i] = uid[i];
-    return ` + prefix + `_transceive(cmd, 12, NULL, &len);
+    for (i = 0; i < 4; ++i) cmd[8 + i] = uid[i];
+    ` + prefix + `_write_reg(0x01, ` + prefix + `_CMD_IDLE);
+    ` + prefix + `_write_reg(0x04, 0x7F);
+    ` + prefix + `_write_reg(0x0A, 0x80);
+    for (i = 0; i < 12; ++i) ` + prefix + `_write_reg(0x09, cmd[i]);
+    ` + prefix + `_write_reg(0x01, ` + prefix + `_CMD_AUTHENT);
+    for (i = 0; i < 200; ++i) {
+        irq = ` + prefix + `_read_reg(0x04);
+        if (irq & 0x10) break; /* IdleIRq */
+        tile_delay_ms(1);
+    }
+    ` + prefix + `_write_reg(0x01, ` + prefix + `_CMD_IDLE);
+    return (irq & 0x10) && !(` + prefix + `_read_reg(0x06) & 0x1F) && (` + prefix + `_read_reg(0x08) & 0x08);
 }
 
 static int ` + prefix + `_mifare_read_block(uint8_t block, uint8_t data[16])
@@ -324,18 +348,17 @@ func writeP1DW1000(b *strings.Builder, m catalog.ModuleSpec, prefix string) {
 #define ` + prefix + `_SPI_WRITE_SUB  0xC0U
 #define ` + prefix + `_SPI_READ_SUB   0x40U
 #define ` + prefix + `_DEV_ID         0x00
-#define ` + prefix + `_CLK_CTRL       0x01
-#define ` + prefix + `_CHAN_CTRL      0x02
-#define ` + prefix + `_TX_FCTRL       0x04
-#define ` + prefix + `_TX_BUF         0x04
-#define ` + prefix + `_DX_TIME        0x04
-#define ` + prefix + `_RX_FINFO       0x04
-#define ` + prefix + `_RX_BUF         0x04
-#define ` + prefix + `_FCTRL          0x0E
-#define ` + prefix + `_SYS_CTRL       0x0F
+#define ` + prefix + `_SYS_CFG        0x04
+#define ` + prefix + `_TX_FCTRL       0x08
+#define ` + prefix + `_TX_BUF         0x09
+#define ` + prefix + `_DX_TIME        0x0A
+#define ` + prefix + `_SYS_CTRL       0x0D
+#define ` + prefix + `_SYS_MASK       0x0E
 #define ` + prefix + `_SYS_STATUS     0x0F
-#define ` + prefix + `_AAT            0x11
+#define ` + prefix + `_RX_FINFO       0x10
+#define ` + prefix + `_RX_BUF         0x11
 #define ` + prefix + `_RX_TIME        0x15
+#define ` + prefix + `_CHAN_CTRL      0x1F
 #define ` + prefix + `_DIST_PER_TICK  0.0046917639786159
 
 static const char *` + prefix + `_g_spi = "SPI1";
@@ -392,7 +415,8 @@ static uint32_t ` + prefix + `_read_dev_id(const char *spi, const char *cs)
 {
     uint8_t b[4] = {0, 0, 0, 0};
     ` + prefix + `_read(spi, cs, ` + prefix + `_DEV_ID, 0xFF, b, 4);
-    return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    /* DW1000 registers are little-endian (DEV_ID = 0xDECA0130). */
+    return ((uint32_t)b[3] << 24) | ((uint32_t)b[2] << 16) | ((uint32_t)b[1] << 8) | b[0];
 }
 
 /* DS-TWR 测距公式，时间戳单位均为 DW1000 40-bit 时隙 (约 15.65 ps)。 */
@@ -500,7 +524,7 @@ static void ` + prefix + `_init(const char *spi, const char *cs, const char *dc,
     ` + prefix + `_cmd(` + prefix + `_CMD_ENTRYMODE); ` + prefix + `_data(0x03);
     ` + prefix + `_cmd(0x3C); ` + prefix + `_data(0x03);        /* border */
     ` + prefix + `_cmd(0x2C); ` + prefix + `_data(0x36);        /* VCOM */
-    ` + prefix + `_cmd(0x01); ` + prefix + `_data(0x00); ` + prefix + `_data(0x00); ` + prefix + `_data(0x00);
+    ` + prefix + `_cmd(0x01); ` + prefix + `_data(0x27); ` + prefix + `_data(0x01); ` + prefix + `_data(0x00); /* MUX=295 (296 lines) */
     ` + prefix + `_cmd(` + prefix + `_CMD_RAM_XPTR); ` + prefix + `_data(0x01);
     ` + prefix + `_cmd(` + prefix + `_CMD_RAM_YPTR); ` + prefix + `_data(0x00); ` + prefix + `_data(0x00);
 }
@@ -653,20 +677,18 @@ static const char *` + prefix + `_g_uart = "USART2";
 
 static void ` + prefix + `_frame(uint8_t cmd, uint8_t p1, uint8_t p2)
 {
-    uint8_t f[10], end = 0xEF;
+    uint8_t f[10];
     uint16_t chk = (uint16_t)(-(0xFF + 0x06 + cmd + p1 + p2) & 0xFFFF);
     f[0] = 0x7E; f[1] = 0xFF; f[2] = 0x06;
-    f[3] = cmd; f[4] = 0x00; f[5] = p1; f[6] = 0x00; f[7] = p2;
-    f[8] = (uint8_t)(chk >> 8); f[9] = (uint8_t)(chk & 0xFF);
-    tile_uart_send_bytes(` + prefix + `_g_uart, f, 8); /* 8 bytes before checksum */
-    tile_uart_send_bytes(` + prefix + `_g_uart, f + 8, 2);
-    tile_uart_send_bytes(` + prefix + `_g_uart, &end, 1);
+    f[3] = cmd; f[4] = 0x00; f[5] = p1; f[6] = p2;
+    f[7] = (uint8_t)(chk >> 8); f[8] = (uint8_t)(chk & 0xFF); f[9] = 0xEF;
+    tile_uart_send_bytes(` + prefix + `_g_uart, f, 10);
     tile_delay_ms(10);
 }
 
 static void ` + prefix + `_init(const char *uart) { if (uart && uart[0]) ` + prefix + `_g_uart = uart; }
-static void ` + prefix + `_play_track(uint8_t track) { ` + prefix + `_frame(` + prefix + `_PLAY_TRACK, track, 0); }
-static void ` + prefix + `_set_volume(uint8_t vol) { ` + prefix + `_frame(` + prefix + `_SET_VOL, vol > 30 ? 30 : vol, 0); }
+static void ` + prefix + `_play_track(uint8_t track) { ` + prefix + `_frame(` + prefix + `_PLAY_TRACK, 0, track); }
+static void ` + prefix + `_set_volume(uint8_t vol) { ` + prefix + `_frame(` + prefix + `_SET_VOL, 0, vol > 30 ? 30 : vol); }
 static void ` + prefix + `_play(void) { ` + prefix + `_frame(` + prefix + `_PLAY, 0, 0); }
 static void ` + prefix + `_pause(void) { ` + prefix + `_frame(` + prefix + `_PAUSE, 0, 0); }
 static void ` + prefix + `_stop(void) { ` + prefix + `_frame(` + prefix + `_STOP, 0, 0); }
@@ -686,22 +708,26 @@ static const char *` + prefix + `_g_uart = "USART2";
 static void ` + prefix + `_init(const char *uart) { if (uart && uart[0]) ` + prefix + `_g_uart = uart; }
 static void ` + prefix + `_speak(const char *gbk_text, uint8_t volume)
 {
-    uint8_t hdr[5];
-    int len;
+    uint8_t hdr[5], xsum = 0;
+    int len, i;
     if (!gbk_text) return;
     len = (int)strlen(gbk_text);
     hdr[0] = 0xFD;
-    hdr[1] = (uint8_t)((len + 2) >> 8);
-    hdr[2] = (uint8_t)((len + 2) & 0xFF);
+    hdr[1] = (uint8_t)((len + 3) >> 8);
+    hdr[2] = (uint8_t)((len + 3) & 0xFF);
     hdr[3] = ` + prefix + `_CMD_SPEAK;
     hdr[4] = (uint8_t)((volume & 0x0F) << 4);
+    for (i = 0; i < 5; ++i) xsum ^= hdr[i];
+    for (i = 0; i < len; ++i) xsum ^= (uint8_t)gbk_text[i];
     tile_uart_send_bytes(` + prefix + `_g_uart, hdr, 5);
     tile_uart_send_bytes(` + prefix + `_g_uart, (const uint8_t *)gbk_text, len);
+    tile_uart_send_bytes(` + prefix + `_g_uart, &xsum, 1);
 }
 static void ` + prefix + `_stop(void)
 {
-    uint8_t f[5] = {0xFD, 0x00, 0x02, ` + prefix + `_CMD_STOP, 0x00};
-    tile_uart_send_bytes(` + prefix + `_g_uart, f, 5);
+    uint8_t f[6] = {0xFD, 0x00, 0x03, ` + prefix + `_CMD_STOP, 0x00, 0x00};
+    f[5] = (uint8_t)(f[0] ^ f[1] ^ f[2] ^ f[3] ^ f[4]);
+    tile_uart_send_bytes(` + prefix + `_g_uart, f, 6);
 }
 `)
 }
@@ -760,7 +786,6 @@ static void ` + prefix + `_sdi_send(const uint8_t *data, int len)
     if (!data || len <= 0) return;
     tile_gpio_write(` + prefix + `_g_cs_sci, 1);
     tile_gpio_write(` + prefix + `_g_cs_sdi, 0);
-    tile_spi_transfer(` + prefix + `_g_sci, 0x00); /* SDI 调度字节 */
     for (i = 0; i < len; ++i) tile_spi_transfer(` + prefix + `_g_sci, data[i]);
     tile_gpio_write(` + prefix + `_g_cs_sdi, 1);
 }
@@ -858,6 +883,14 @@ static const char *` + prefix + `_g_cs  = "PA4";
 
 static uint8_t ` + prefix + `_xfer(uint8_t v) { return tile_spi_transfer(` + prefix + `_g_spi, v); }
 static void ` + prefix + `_cs(int level) { tile_gpio_write(` + prefix + `_g_cs, level); }
+
+static void ` + prefix + `_init(const char *spi, const char *cs)
+{
+    if (spi && spi[0]) ` + prefix + `_g_spi = spi;
+    if (cs && cs[0]) ` + prefix + `_g_cs = cs;
+    tile_gpio_init(` + prefix + `_g_cs, TILE_GPIO_OUT_PP);
+    tile_gpio_write(` + prefix + `_g_cs, 1);
+}
 
 static void ` + prefix + `_jedec_id(uint8_t id[3])
 {
@@ -972,25 +1005,27 @@ static int ` + prefix + `_check_crc(const uint8_t *packet, int total_len)
  * 命令写入帧固定 7 字节：word_addr=0x03, count=5(opcode+mode+param2+CRC16), 3 字节命令, CRC16。 */
 static int ` + prefix + `_info(const char *bus, uint8_t mode, uint8_t out[4])
 {
-    uint8_t frame[7];
+    uint8_t frame[8];
     uint8_t raw[66];
     int got, total, payload, i;
     uint16_t crc;
+    if (!out) return 0;
     frame[0] = 0x03;
-    frame[1] = 0x05; /* count: opcode + mode + param2 + CRC16 */
+    frame[1] = 0x07; /* count: count + opcode + param1(mode) + param2(2B) + CRC16(2B) */
     frame[2] = ` + prefix + `_CMD_INFO;
     frame[3] = mode;
-    frame[4] = 0x00; /* param2 */
-    crc = ` + prefix + `_crc16(frame + 2, 3);
-    frame[5] = (uint8_t)(crc & 0xFF);
-    frame[6] = (uint8_t)(crc >> 8);
-    tile_i2c_write_raw(bus, ` + prefix + `_ADDR, frame, 7);
+    frame[4] = 0x00; /* param2 lo */
+    frame[5] = 0x00; /* param2 hi */
+    crc = ` + prefix + `_crc16(frame + 1, 5);
+    frame[6] = (uint8_t)(crc & 0xFF);
+    frame[7] = (uint8_t)(crc >> 8);
+    tile_i2c_write_raw(bus, ` + prefix + `_ADDR, frame, 8);
     tile_delay_ms(2);
     got = tile_i2c_read_bytes(bus, ` + prefix + `_ADDR, raw, (int)sizeof(raw));
     if (got < 4) return 0;
     total = (int)raw[0];
     if (total < 4 || total > got) return 0;
-    if (!` + prefix + `_check_crc(raw + 1, total - 1)) return 0;
+    if (!` + prefix + `_check_crc(raw, total)) return 0;
     payload = total - 3;
     if (payload > 4) payload = 4;
     for (i = 0; i < payload; ++i) out[i] = raw[1 + i];
@@ -1053,8 +1088,10 @@ func writeP1Camera(b *strings.Builder, m catalog.ModuleSpec, prefix string) {
 
 static int ` + prefix + `_read_id(const char *i2c, uint8_t *pid, uint8_t *ver)
 {
-    int p = tile_i2c_read_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_PID);
-    int v = tile_i2c_read_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_VER);
+    int p, v;
+    tile_i2c_write_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_PAGE, 0x01); /* sensor bank */
+    p = tile_i2c_read_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_PID);
+    v = tile_i2c_read_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_VER);
     if (p < 0 || v < 0) return 0;
     if (pid) *pid = (uint8_t)p;
     if (ver) *ver = (uint8_t)v;
@@ -1063,7 +1100,7 @@ static int ` + prefix + `_read_id(const char *i2c, uint8_t *pid, uint8_t *ver)
 
 static void ` + prefix + `_soft_reset(const char *i2c)
 {
-    tile_i2c_write_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_PAGE, 0x00);
+    tile_i2c_write_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_PAGE, 0x01); /* sensor bank */
     tile_i2c_write_reg(i2c, ` + prefix + `_SCCB_ADDR, ` + prefix + `_REG_COM7, 0x80);
     tile_delay_ms(20);
 }

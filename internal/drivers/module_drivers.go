@@ -89,7 +89,7 @@ func writeP1ModuleDriverBranch(b *strings.Builder, m catalog.ModuleSpec, prefix 
 	if !p1ModuleHasDedicatedDriver(m) {
 		return false
 	}
-	WriteP1ModuleDriver(b, m, prefix)
+	writeP1ModuleDriverBody(b, m, prefix)
 	return true
 }
 
@@ -147,7 +147,7 @@ func writeSPIBase(b *strings.Builder, m catalog.ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "static %s_Callback %s_g_on_event = NULL;\n", prefix, prefix)
 	fmt.Fprintf(b, "static int %s_g_event = 0;\n\n", prefix)
 	busyFallback := ""
-	if m.Profile == "sx126x" || m.Profile == "lr1121" || m.Profile == "lr2021" {
+	if m.Profile == "sx126x" || m.Profile == "sx128x" || m.Profile == "lr1121" || m.Profile == "lr2021" {
 		busyFallback = "        /* BUSY 引脚未接时用保守延时等待芯片完成当前命令，避免连续 SPI 命令被忽略 */\n        tile_delay_ms(1);\n"
 	}
 	fmt.Fprintf(b, "static void %s_WaitBusy(void)\n{\n    unsigned guard = 0;\n    if (!%s_g_busy || %s_g_busy[0] == 0 || strcmp(%s_g_busy, \"-\") == 0) {\n%s        return;\n    }\n    while (tile_gpio_read(%s_g_busy) && guard++ < 2000U) tile_delay_ms(1);\n}\n\n",
@@ -163,7 +163,7 @@ func writeSPIBase(b *strings.Builder, m catalog.ModuleSpec, prefix string) {
 	fmt.Fprintf(b, "    tile_gpio_init(%s_g_cs, TILE_GPIO_OUT_PP);\n", prefix)
 	fmt.Fprintf(b, "    tile_gpio_write(%s_g_cs, 1);\n", prefix)
 	fmt.Fprintf(b, "    if (%s_g_irq && %s_g_irq[0] && strcmp(%s_g_irq, \"-\") != 0) tile_gpio_init(%s_g_irq, TILE_GPIO_IN_PULLDOWN);\n", prefix, prefix, prefix, prefix)
-	fmt.Fprintf(b, "    if (%s_g_busy[0] && strcmp(%s_g_busy, \"-\") != 0) tile_gpio_init(%s_g_busy, TILE_GPIO_IN_PULLUP);\n", prefix, prefix, prefix)
+	fmt.Fprintf(b, "    if (%s_g_busy[0] && strcmp(%s_g_busy, \"-\") != 0) tile_gpio_init(%s_g_busy, TILE_GPIO_IN_FLOATING);\n", prefix, prefix, prefix)
 	fmt.Fprintf(b, "    if (%s_g_rst[0] && strcmp(%s_g_rst, \"-\") != 0) {\n", prefix, prefix)
 	fmt.Fprintf(b, "        tile_gpio_init(%s_g_rst, TILE_GPIO_OUT_PP);\n", prefix)
 	fmt.Fprintf(b, "        tile_gpio_write(%s_g_rst, 0);\n        tile_delay_ms(10);\n        tile_gpio_write(%s_g_rst, 1);\n        tile_delay_ms(20);\n    }\n    %s_WaitBusy();\n}\n\n", prefix, prefix, prefix)
@@ -217,7 +217,7 @@ func writeGenericSPIDriver(b *strings.Builder, m catalog.ModuleSpec, prefix stri
 	fmt.Fprintf(b, "    /* 通用 SPI 驱动无寄存器级接收协议：请按芯片数据手册补充读取 FIFO/状态。 */\n")
 	fmt.Fprintf(b, "    return 0;\n}\n\n")
 	fmt.Fprintf(b, "static void %s_Command(const char *cmd)\n{\n    if (cmd) %s_SendText(cmd);\n}\n\n", prefix, prefix)
-	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    if (%s_g_irq[0] && strcmp(%s_g_irq, \"-\") != 0) tile_exti_attach(%s_g_irq, TILE_EDGE_FALLING, NULL);\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix)
+	fmt.Fprintf(b, "static void %s_OnReceive(%s_Callback handler)\n{\n    %s_g_on_receive = handler;\n    if (%s_g_irq[0] && strcmp(%s_g_irq, \"-\") != 0) tile_exti_attach(%s_g_irq, TILE_EDGE_FALLING, handler);\n}\n\n", prefix, prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_OnEvent(int event, %s_Callback handler)\n{\n    %s_g_on_event = handler;\n    %s_g_event = event;\n    (void)%s_g_event;\n}\n\n", prefix, prefix, prefix, prefix, prefix)
 	fmt.Fprintf(b, "static void %s_Sleep(void)\n{\n    /* 通用 SPI 驱动：把 CS/RST 拉低进入待机（具体低功耗寄存器需按芯片补充）。 */\n    %s_Cs(1);\n}\n\n", prefix, prefix)
 	fmt.Fprintf(b, "static void %s_DeepSleep(int duration_ms)\n{\n    %s_Sleep();\n    if (duration_ms > 0) tile_delay_ms((unsigned)duration_ms);\n}\n\n", prefix, prefix)

@@ -578,11 +578,11 @@ static int __P__Receive(uint8_t *buf, int max_len)
     for (i = 0; i < 32; ++i) tmp[i] = (uint8_t)(__P__ReadFifoByte() & 0xFFu);
     /* RFPDK config: node ID=0 (4 bytes), variable length: NodeID+Length+Data.
      * Some firmware drops the header; detect all documented layouts. */
-    if (tmp[0] == 0 && tmp[1] == 0 && tmp[2] == 0 && tmp[3] == 0 && tmp[4] >= 1 && tmp[4] <= 32) {
+    if (tmp[0] == 0 && tmp[1] == 0 && tmp[2] == 0 && tmp[3] == 0 && tmp[4] >= 1 && tmp[4] <= 27) {
         n = tmp[4];
         if (n > max_len) n = max_len;
         for (i = 0; i < n; ++i) buf[i] = tmp[5 + i];
-    } else if (tmp[0] >= 1 && tmp[0] <= 32 && tmp[0] <= len) {
+    } else if (tmp[0] >= 1 && tmp[0] <= 31 && tmp[0] <= len) {
         n = tmp[0];
         if (n > max_len) n = max_len;
         for (i = 0; i < n; ++i) buf[i] = tmp[1 + i];

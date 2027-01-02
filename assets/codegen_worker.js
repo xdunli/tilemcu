@@ -10,7 +10,6 @@ const chunkCache = Object.create(null);
 const CODEGEN_ASSET_CHUNK_FILES = {
   chip_catalog: 'chunks/chip_catalog.json.gz',
   templates: 'chunks/templates.json.gz',
-  spl_f1: 'chunks/spl_f1.json.gz',
   hzk16: 'chunks/hzk16.bin.gz',
   codegen_templates: 'chunks/codegen_templates.json.gz',
   codegen_extras: 'chunks/codegen_extras.json.gz',
@@ -167,7 +166,7 @@ async function initCodegenWorker(msg) {
       codegenReady = true;
       // Kick off the remaining shared chunks in the background so the first
       // preview/export request usually hits a warm worker cache.
-      for (const kind of ['chip_catalog', 'templates', 'spl_f1', 'hzk16', 'codegen_templates', 'codegen_extras', 'drivers']) {
+      for (const kind of ['chip_catalog', 'templates', 'hzk16', 'codegen_templates', 'codegen_extras', 'drivers']) {
         loadCodegenChunk(kind).catch(() => {});
       }
       return;

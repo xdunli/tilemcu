@@ -37,13 +37,13 @@ func t4WiredClassify(m catalog.ModuleSpec) t4WiredKind {
 	up := strings.ToUpper(m.Name + " " + m.Summary)
 	// CAN transceivers / isolated CAN modules need an external CAN controller
 	// (e.g. MCP2515) on the MCU side; they have no AT command set.
-	if strings.Contains(up, "CAN") {
+	if strings.Contains(up, "CAN") || strings.Contains(up, "ISO1042") {
 		return t4CANUnavailable
 	}
 	// Isolated / half-duplex RS-485 transceivers: real UART + DE/RE direction
 	// control driver (writeRS485Driver provides the actual GPIO toggling).
 	if strings.Contains(up, "485") || strings.Contains(up, "RSM") ||
-		strings.Contains(up, "ISO1042") || strings.Contains(up, "ADM2483") {
+		strings.Contains(up, "ADM2483") {
 		return t4RS485DE
 	}
 	// RS232 / isolated RS232 / USB-UART bridge / Ethernet bridge / power brick

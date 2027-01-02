@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,14 +15,16 @@ func dfpIsCortexM(core string) bool {
 }
 
 func dfpPackFileWanted(rel string) bool {
+	if isSDKLegalFile(rel) {
+		return true
+	}
 	low := strings.ToLower(rel)
-	for _, ext := range []string{".h", ".c", ".s", ".inc", ".ld", ".sct", ".icf", ".pdsc"} {
+	for _, ext := range []string{".h", ".c", ".s", ".inc", ".ld", ".sct", ".icf"} {
 		if strings.HasSuffix(low, ext) {
 			return true
 		}
 	}
-	return (strings.Contains(low, "license") || strings.Contains(low, "readme")) &&
-		(strings.HasSuffix(low, ".txt") || strings.HasSuffix(low, ".md"))
+	return false
 }
 
 // dfpCopyPack copies the real vendor device-support files from a harvested
@@ -645,6 +648,7 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 	add("Core/Src/bsp_cmsis.c", dfpAdaptBSPCMSSource(pruneBSPForProject(bspCMSISSource, p), out))
 
 	// Startup files.
+	dfpModNotes := []sdkModifiedFileNote{}
 	gccStartup := "Core/Startup/gcc/startup_generic.s"
 	gccStartupData := ""
 	if strings.TrimSpace(target.GCCStartup) != "" {
@@ -660,12 +664,22 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 		// identifiers actually referenced by the vendor sources.
 		if strings.Contains(gccStartupData, "g_pfnVectors") {
 			alias := ""
+			addedIdents := []string{}
 			for _, ident := range []string{"__Vectors", "__vector_table"} {
 				if !strings.Contains(gccStartupData, ident) && dfpSDKHasIdentifier(out, ident) {
 					alias += "\n/* Compatibility alias: vendor SystemInit() references " + ident + ". */\n.global " + ident + "\n" + ident + " = g_pfnVectors\n"
+					addedIdents = append(addedIdents, ident)
 				}
 			}
-			gccStartupData += alias
+			if alias != "" {
+				change := "Added vector table compatibility symbol alias(es): " + strings.Join(addedIdents, ", ")
+				gccStartupData = insertTileMCUModNotice(gccStartupData+alias, "c", target.GCCStartup, pack, []string{change})
+				dfpModNotes = append(dfpModNotes, sdkModifiedFileNote{
+					ExportPath:     gccStartup,
+					BaseVendorFile: target.GCCStartup,
+					Changes:        []string{change},
+				})
+			}
 		}
 		add(gccStartup, gccStartupData)
 	}
@@ -676,7 +690,18 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 	if strings.TrimSpace(target.ARMStartup) != "" {
 		if data, err := sdkPackReadFileOpts(pack, target.ARMStartup, allowPackFetch); err == nil {
 			armStartup = "Core/Startup/arm/" + filepath.Base(target.ARMStartup)
-			add(armStartup, tuneCortexMStartupStack(string(data), layout.RAMKB))
+			orig := string(data)
+			tuned := tuneCortexMStartupStack(orig, layout.RAMKB)
+			if tuned != orig {
+				change := fmt.Sprintf("Tuned Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
+				tuned = insertTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
+				dfpModNotes = append(dfpModNotes, sdkModifiedFileNote{
+					ExportPath:     armStartup,
+					BaseVendorFile: target.ARMStartup,
+					Changes:        []string{change},
+				})
+			}
+			add(armStartup, tuned)
 		}
 	}
 	if !emitted[armStartup] {
@@ -686,7 +711,18 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 	if strings.TrimSpace(target.Linker) != "" {
 		if data, err := sdkPackReadFileOpts(pack, target.Linker, allowPackFetch); err == nil {
 			linkerPath = "Core/Linker/" + filepath.Base(target.Linker)
-			add(linkerPath, tuneGNULinkerStack(string(data), layout.RAMKB))
+			orig := string(data)
+			tuned := tuneGNULinkerStack(orig, layout.RAMKB)
+			if tuned != orig {
+				change := fmt.Sprintf("Tuned _Min_Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
+				tuned = insertTileMCUModNotice(tuned, "c", target.Linker, pack, []string{change})
+				dfpModNotes = append(dfpModNotes, sdkModifiedFileNote{
+					ExportPath:     linkerPath,
+					BaseVendorFile: target.Linker,
+					Changes:        []string{change},
+				})
+			}
+			add(linkerPath, tuned)
 		}
 	}
 	if !emitted[linkerPath] {
@@ -858,6 +894,13 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 		add(f.Path, f.Content)
 	}
 	add("README.md", dfpReadme(p, layout, pack, targetKey, target, gccStartup, linkerPath))
+	dfpLegalFiles := []string{}
+	for _, f := range out {
+		if strings.HasPrefix(f.Path, "SDK/") && isSDKLegalFile(f.Path) {
+			dfpLegalFiles = append(dfpLegalFiles, f.Path)
+		}
+	}
+	add("THIRD_PARTY_NOTICES.md", buildThirdPartyNotices(pack, dfpLegalFiles, nil, nil, dfpModNotes))
 
 	targetPlatform := effectiveExportTargetKey(p)
 	return &GeneratedProject{

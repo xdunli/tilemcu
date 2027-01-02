@@ -141,7 +141,7 @@ func TestSub1GFrequencyAndFrameVectors(t *testing.T) {
 		want(p, "%s_CMD_RESET=0xC0"), want(p, "%s_CMD_WRITE=0x02"), want(p, "%s_CMD_READ=0x03"),
 		want(p, "%s_CMD_BIT_MODIFY=0x05"), want(p, "%s_CMD_LOAD_TX0=0x40"), want(p, "%s_CMD_RTS_TX0=0x81"),
 		want(p, "%s_CMD_READ_RX0=0x90"), want(p, "%s_CMD_READ_STATUS=0xA0"), want(p, "%s_CMD_RX_STATUS=0xB0"),
-		want(p, "%s_REG_CNF1=0x2A"), want(p, "%s_REG_CNF2=0x2B"), want(p, "%s_REG_CNF3=0x2C"),
+		want(p, "%s_REG_CNF1=0x2A"), want(p, "%s_REG_CNF2=0x29"), want(p, "%s_REG_CNF3=0x28"),
 		want(p, "%s_REG_TXB0CTRL=0x30"), want(p, "%s_REG_RXB0CTRL=0x60"), want(p, "%s_REG_CANCTRL=0x0F"),
 		"c1=0x01; c2=0xB8; c3=0x05;",
 	} {
@@ -157,9 +157,9 @@ func TestSub1GFrequencyAndFrameVectors(t *testing.T) {
 	for _, want := range []string{
 		want(p, "%s_OP_READ=0x0F"), want(p, "%s_OP_WRITE=0xF0"), want(p, "%s_COMMON_MR=0x00"),
 		want(p, "%s_COMMON_SIPR=0x0F"), want(p, "%s_SN_MR=0x00"), want(p, "%s_SN_CR=0x01"),
-		want(p, "%s_SN_DPORT=0x0C"), want(p, "%s_SN_RXBUF_SIZE=0x1E"),
+		want(p, "%s_SN_DPORT=0x10"), want(p, "%s_SN_RXBUF_SIZE=0x1E"),
 		want(p, "%s_SN_CR_OPEN=0x01"), want(p, "%s_SN_CR_CONNECT=0x04"), want(p, "%s_SN_CR_SEND=0x20"),
-		"(bsb & 0x07u) << 3", "op == " + p + "OP_READ ? 0x03u : 0x02u",
+		"(bsb & 0x1Fu) << 3", "op == " + p + "OP_WRITE ? 0x04u : 0x00u",
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("W5x00 driver missing %q", want)

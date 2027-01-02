@@ -9,7 +9,6 @@ const IMPORT_CHUNK_FILES = {
   core_catalog: 'chunks/core_catalog.json.gz',
   chip_catalog: 'chunks/chip_catalog.json.gz',
   templates: 'chunks/templates.json.gz',
-  spl_f1: 'chunks/spl_f1.json.gz',
   hzk16: 'chunks/hzk16.bin.gz',
   ai_prompts: 'chunks/ai_prompts.json.gz',
   codegen_templates: 'chunks/codegen_templates.json.gz',

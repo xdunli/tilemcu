@@ -81,7 +81,7 @@ func writeRUI3LoRaWANDriver(b *strings.Builder, m catalog.ModuleSpec, prefix str
 	fmt.Fprintf(b, "    if (!ok) ok = %s_AtCommand(\"AT+JOIN\", \"OK\", 3000, resp, sizeof(resp));\n", prefix)
 	fmt.Fprintf(b, "    /* Wait for network joined indication in URC/response */\n")
 	fmt.Fprintf(b, "    if (ok) {\n        unsigned t0 = tile_millis();\n        while ((int)(tile_millis() - t0) < timeout_ms) {\n            int n = tile_uart_recv(%s_g_uart, (uint8_t*)resp, (int)sizeof(resp)-1);\n            if (n > 0) {\n                resp[n] = 0;\n                if (strstr(resp, \"+EVT:JOINED\") || strstr(resp, \"JOINED\") || strstr(resp, \"Network joined\")) { %s_g_joined = 1; return 1; }\n                if (strstr(resp, \"JOIN FAILED\") || strstr(resp, \"+EVT:JOIN FAILED\")) { %s_g_joined = 0; return 0; }\n            }\n            tile_delay_ms(100);\n        }\n    }\n", prefix, prefix, prefix)
-	fmt.Fprintf(b, "    %s_g_joined = ok ? 1 : 0;\n    return %s_g_joined;\n}\n\n", prefix, prefix)
+	fmt.Fprintf(b, "    %s_g_joined = 0;\n    return 0;\n}\n\n", prefix)
 
 	// Send
 	fmt.Fprintf(b, "static int %s_SendText(const char *text, int port)\n{\n", prefix)
@@ -98,7 +98,7 @@ func writeRUI3LoRaWANDriver(b *strings.Builder, m catalog.ModuleSpec, prefix str
 	fmt.Fprintf(b, "    char resp[256];\n    int n;\n")
 	fmt.Fprintf(b, "    if (!buf || max_len <= 0) return 0;\n")
 	fmt.Fprintf(b, "    /* Poll last RX; RUI3 reports +EVT:RX_xx or AT+RECV=? */\n")
-	fmt.Fprintf(b, "    if (%s_AtCommand(\"AT+RECV=?\", \"OK\", 1500, resp, sizeof(resp))) {\n        /* parse simple hex after ':' if present */\n        char *p = strchr(resp, ':');\n        if (p) {\n            int i = 0; p++;\n            while (*p && i < max_len) {\n                unsigned v; if (sscanf(p, \"%%2x\", &v) == 1) { buf[i++] = (uint8_t)v; p += 2; } else { break; }\n            }\n            return i;\n        }\n    }\n", prefix)
+	fmt.Fprintf(b, "    if (%s_AtCommand(\"AT+RECV=?\", \"OK\", 1500, resp, sizeof(resp))) {\n        /* parse simple hex after ':' if present */\n        char *p = strchr(resp, ':');\n        if (p) {\n            int i = 0; p++;\n            while (p[0] && p[1] && i < max_len) {\n                unsigned v; if (sscanf(p, \"%%2x\", &v) == 1) { buf[i++] = (uint8_t)v; p += 2; } else { break; }\n            }\n            return i;\n        }\n    }\n", prefix)
 	fmt.Fprintf(b, "    n = tile_uart_recv(%s_g_uart, buf, max_len);\n    return n > 0 ? n : 0;\n}\n\n", prefix)
 
 	// GetSignal
