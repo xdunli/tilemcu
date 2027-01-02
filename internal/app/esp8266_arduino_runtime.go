@@ -88,15 +88,9 @@ int tile_esp8266_mqtt_publish(const char *broker, int port, const char *client_i
 const esp8266ArduinoRuntimeHeader = `/* ESP8266 原生网络层（Arduino WiFi 核心）实现
  * 与 AT 层（宿主 MCU 通过 UART 发送 AT 指令）和 ESP-IDF 层（ESP32）完全独立。
  * 由 --target arduino 导出到 Sketch 目录，使用 esp8266:esp8266 核心编译。
+ * 注意：头文件保持纯 C 兼容（不得引入 Arduino C++ 头），因为 bsp_components.c
+ * 会以 C 编译单元包含 bsp_hal.h -> tilemcu_esp8266_runtime.h。
  */
-#include <Arduino.h>
-#include <ESP8266WiFi.h>
-#include <WiFiClient.h>
-#include <WiFiUdp.h>
-#include <ESP8266HTTPClient.h>
-#include <WiFiClientSecure.h>
-#include <string.h>
-
 #ifndef TILEMCU_ESP8266_RUNTIME_H
 #define TILEMCU_ESP8266_RUNTIME_H
 
@@ -404,5 +398,133 @@ int bsp_uart_recv(const char *instance, uint8_t *buf, int len) {
 }
 unsigned bsp_millis(void) { return (unsigned)millis(); }
 void bsp_delay_ms(unsigned ms) { delay(ms); }
+}
+`
+
+// esp8266ArduinoBSPHooksSource is appended to the ESP8266 Arduino runtime .cpp.
+// It provides strong implementations of the weak bsp_hw_* hooks used by the
+// pruned component BSP (I2C via Wire, ADC via A0, SPI via SPI, PWM via
+// analogWrite) and the SPI bus init that the Arduino runtime owns.
+const esp8266ArduinoBSPHooksSource = `
+#include <Wire.h>
+#include <SPI.h>
+
+extern "C" {
+int bsp_hw_i2c_read_bytes(const char *instance, int addr, uint8_t *buf, int len);
+int bsp_hw_i2c_read_reg_bytes(const char *instance, int addr, int reg, uint8_t *buf, int len);
+void bsp_hw_i2c_write_raw(const char *instance, int addr, const uint8_t *data, int len);
+static int g_tile_esp8266_spi_sck = 14;
+static int g_tile_esp8266_spi_mosi = 13;
+static int g_tile_esp8266_spi_miso = 12;
+
+void bsp_spi_init(const char *instance, const char *sck, const char *mosi, const char *miso, const char *cs) {
+    (void)instance;
+    /* ESP8266 SPIClass 只支持固定硬件引脚且仅提供无参 begin()；这里用
+     * GPIO 软件 SPI，任意 Sketch 引脚都能真实收发，避免引脚与硬件 SPI 不符。 */
+    g_tile_esp8266_spi_sck = tile_arduino_pin(sck && sck[0] ? sck : "D5");
+    g_tile_esp8266_spi_mosi = tile_arduino_pin(mosi && mosi[0] ? mosi : "D7");
+    g_tile_esp8266_spi_miso = tile_arduino_pin(miso && miso[0] ? miso : "D6");
+    pinMode(g_tile_esp8266_spi_sck, OUTPUT);
+    pinMode(g_tile_esp8266_spi_mosi, OUTPUT);
+    pinMode(g_tile_esp8266_spi_miso, INPUT);
+    digitalWrite(g_tile_esp8266_spi_sck, LOW);
+    if (cs && cs[0]) {
+        int csp = tile_arduino_pin(cs);
+        pinMode(csp, OUTPUT);
+        digitalWrite(csp, HIGH);
+    }
+}
+uint8_t bsp_hw_spi_transfer(const char *instance, uint8_t value) {
+    (void)instance;
+    uint8_t rx = 0;
+    for (int bit = 7; bit >= 0; --bit) {
+        digitalWrite(g_tile_esp8266_spi_mosi, (value >> bit) & 1);
+        digitalWrite(g_tile_esp8266_spi_sck, HIGH);
+        delayMicroseconds(1);
+        rx = (uint8_t)((rx << 1) | (digitalRead(g_tile_esp8266_spi_miso) ? 1 : 0));
+        digitalWrite(g_tile_esp8266_spi_sck, LOW);
+        delayMicroseconds(1);
+    }
+    return rx;
+}
+void bsp_hw_i2c_init(const char *instance, int speed, const char *scl, const char *sda) {
+    (void)instance;
+    int sclp = tile_arduino_pin(scl && scl[0] ? scl : "D1");
+    int sdap = tile_arduino_pin(sda && sda[0] ? sda : "D2");
+    Wire.begin(sdap, sclp);
+    if (speed > 0) Wire.setClock((uint32_t)speed);
+    else Wire.setClock(100000);
+}
+void bsp_hw_i2c_write_raw(const char *instance, int addr, const uint8_t *data, int len) {
+    (void)instance;
+    if (!data || len <= 0) return;
+    Wire.beginTransmission((uint8_t)addr);
+    Wire.write(data, (size_t)len);
+    Wire.endTransmission();
+}
+int bsp_hw_i2c_read_bytes(const char *instance, int addr, uint8_t *buf, int len) {
+    (void)instance;
+    if (!buf || len <= 0) return 0;
+    size_t got = Wire.requestFrom((uint8_t)addr, (size_t)len);
+    int n = 0;
+    while (n < len && Wire.available()) buf[n++] = (uint8_t)Wire.read();
+    return (int)got == len ? n : 0;
+}
+void bsp_hw_i2c_write_reg(const char *instance, int addr, int reg, int value) {
+    (void)instance;
+    Wire.beginTransmission((uint8_t)addr);
+    Wire.write((uint8_t)(reg & 0xFF));
+    Wire.write((uint8_t)(value & 0xFF));
+    Wire.endTransmission();
+}
+int bsp_hw_i2c_read_reg_bytes(const char *instance, int addr, int reg, uint8_t *buf, int len) {
+    (void)instance;
+    if (!buf || len <= 0) return 0;
+    Wire.beginTransmission((uint8_t)addr);
+    Wire.write((uint8_t)(reg & 0xFF));
+    Wire.endTransmission(false);
+    return bsp_hw_i2c_read_bytes(instance, addr, buf, len);
+}
+int bsp_hw_i2c_read_reg(const char *instance, int addr, int reg) {
+    uint8_t v = 0;
+    if (bsp_hw_i2c_read_reg_bytes(instance, addr, reg, &v, 1) != 1) return 0;
+    return (int)v;
+}
+void bsp_hw_i2c_write_bytes(const char *instance, int addr, int control, const uint8_t *data, int len) {
+    (void)instance;
+    if (!data || len <= 0) return;
+    Wire.beginTransmission((uint8_t)addr);
+    Wire.write((uint8_t)(control & 0xFF));
+    Wire.write(data, (size_t)len);
+    Wire.endTransmission();
+}
+void bsp_hw_uart_write(const char *instance, const uint8_t *data, int len) {
+    (void)instance;
+    if (data && len > 0) Serial.write(data, (size_t)len);
+}
+int bsp_hw_uart_read(const char *instance, uint8_t *buf, int max_len) {
+    (void)instance;
+    if (!buf || max_len <= 0) return 0;
+    int n = 0;
+    while (n < max_len && Serial.available()) buf[n++] = (uint8_t)Serial.read();
+    return n;
+}
+int bsp_hw_adc_read(const char *instance, int channel) {
+    (void)instance; (void)channel;
+#ifdef A0
+    return analogRead(A0) * 4;
+#else
+    return analogRead(17) * 4;
+#endif
+}
+void bsp_hw_pwm_output(const char *timer, const char *channel, int hz, int duty) {
+    (void)timer; (void)channel;
+    int p = tile_arduino_pin(channel && channel[0] ? channel : "D1");
+    if (hz > 0) analogWriteFreq((uint32_t)hz);
+    if (duty < 0) duty = 0;
+    if (duty > 100) duty = 100;
+    analogWriteRange(1023);
+    analogWrite(p, (int)((duty * 1023) / 100));
+}
 }
 `
