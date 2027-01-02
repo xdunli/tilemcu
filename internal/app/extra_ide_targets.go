@@ -63,6 +63,20 @@ func projectIsSTM32ArduinoChip(p *Project) bool {
 	return strings.HasPrefix(up, "STM32F1") || strings.HasPrefix(up, "STM32F4")
 }
 
+func arduinoSTM32FamilyDefine(p *Project) string {
+	if p == nil {
+		return ""
+	}
+	chip := strings.ToUpper(strings.TrimSpace(p.Chip))
+	switch {
+	case strings.HasPrefix(chip, "STM32F4"):
+		return "#ifndef BSP_FAMILY_F4\n#define BSP_FAMILY_F4 1\n#endif\n"
+	case strings.HasPrefix(chip, "STM32F1"):
+		return "#ifndef BSP_FAMILY_F1\n#define BSP_FAMILY_F1 1\n#endif\n"
+	}
+	return ""
+}
+
 // projectIsESP8266ArduinoChip reports whether the project targets the ESP8266
 // Arduino core (esp8266:esp8266) instead of STM32duino. This is the native
 // ESP8266 network layer, distinct from the UART AT layer and ESP-IDF layer.

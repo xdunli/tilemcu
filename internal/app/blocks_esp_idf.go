@@ -23,8 +23,8 @@ func buildESPIDFBlockDefs() []*BlockDef {
 		Description: "初始化 NVS、网络接口和事件循环并连接 WiFi；等待连接成功，结果变量为 1 表示已连接、0 表示失败或超时。",
 		Inputs:      ioIn, Outputs: ioOut,
 		Params: []ParamDef{
-			{Key: "ssid", Label: "WiFi 名称 (SSID)", Kind: "text", Default: "Hi90"},
-			{Key: "password", Label: "WiFi 密码", Kind: "text", Default: "10241024"},
+			{Key: "ssid", Label: "WiFi 名称 (SSID)", Kind: "text", Default: "YOUR_WIFI_SSID"},
+			{Key: "password", Label: "WiFi 密码", Kind: "text", Default: "YOUR_WIFI_PASSWORD"},
 			{Key: "timeout_ms", Label: "连接超时 (ms)", Kind: "number", Default: "20000"},
 			{Key: "variable", Label: "结果变量（1=已连接）", Kind: "variable", Default: "wifi_ok"},
 		},
@@ -190,8 +190,8 @@ func espPinNumberParam(b *Block, key string, def int) int {
 func emitESPIDFBlock(out *strings.Builder, g *genCtx, b *Block, pad string) {
 	switch b.Type {
 	case "wifi.sta_connect":
-		ssid := firstNonEmpty(b.Params["ssid"], "Hi90")
-		password := b.Params["password"]
+		ssid := firstNonEmpty(b.Params["ssid"], "YOUR_WIFI_SSID")
+		password := firstNonEmpty(b.Params["password"], "YOUR_WIFI_PASSWORD")
 		timeout := cIntValue(b.Params["timeout_ms"], 20000)
 		v := g.addVar(firstNonEmpty(b.Params["variable"], "wifi_ok"))
 		fmt.Fprintf(out, "%s%s = tile_wifi_sta_connect(%s, %s, %d);\n", pad, v, cStringLit(ssid), cStringLit(password), timeout)

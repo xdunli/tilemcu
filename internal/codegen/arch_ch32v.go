@@ -18,7 +18,16 @@ func ApplyCH32VHardwareHooks(s string) string {
 	if start < 0 || end <= start {
 		return s
 	}
-	return s[:start] + ch32vHardwareHooksSource + "\n\n" + s[end:]
+	out := s[:start] + ch32vHardwareHooksSource + "\n\n" + s[end:]
+	// CH32V exports do not rely on a startup vector table / SysTick interrupt:
+	// the timer hook uses the core SysTick as a 24-bit free-running counter and
+	// accumulates milliseconds in polling mode, so bsp_millis()/bsp_delay_ms()
+	// work on bare MounRiver projects without editing startup_*.S.
+	out = strings.Replace(out, "__WEAK void bsp_arch_timer_init(void) { }\n\n", "", 1)
+	out = strings.Replace(out,
+		"unsigned bsp_millis(void)\n{\n    return (unsigned)g_bsp_ticks;\n}",
+		"unsigned bsp_millis(void)\n{\n    ch32v_systick_poll();\n    return (unsigned)g_ch32v_tick_ms;\n}", 1)
+	return out
 }
 
 const ch32vHardwareHooksSource = `/* ===== CH32V30x real hardware hooks (WCH QingKe, 8 MHz HSI default) ===== */
@@ -27,6 +36,52 @@ const ch32vHardwareHooksSource = `/* ===== CH32V30x real hardware hooks (WCH Qin
 #else
 #define CH32V_OPT_O2
 #endif
+#define CH32V_SYSTICK_CTRL (*(volatile uint32_t *)0xE000E010UL)
+#define CH32V_SYSTICK_LOAD (*(volatile uint32_t *)0xE000E014UL)
+#define CH32V_SYSTICK_VAL  (*(volatile uint32_t *)0xE000E018UL)
+static uint32_t g_ch32v_systick_ready;
+static uint32_t g_ch32v_last_val;
+static uint32_t g_ch32v_tick_frac;
+static uint32_t g_ch32v_tick_ms;
+
+/* SysTick polling timebase: no interrupt vector required, keeps counting while
+ * bsp_delay_ms() runs and is accurate to sub-millisecond remainder. */
+static void ch32v_systick_poll(void)
+{
+    uint32_t cur, last, delta, ticks_per_ms;
+    if (!g_ch32v_systick_ready) {
+        CH32V_SYSTICK_CTRL = 0u;
+        CH32V_SYSTICK_LOAD = 0x00FFFFFFUL;
+        CH32V_SYSTICK_VAL = 0u;
+        CH32V_SYSTICK_CTRL = 5u; /* CLKSOURCE | ENABLE, no interrupt */
+        g_ch32v_last_val = CH32V_SYSTICK_VAL & 0x00FFFFFFUL;
+        g_ch32v_systick_ready = 1u;
+        return;
+    }
+    cur = CH32V_SYSTICK_VAL & 0x00FFFFFFUL;
+    last = g_ch32v_last_val;
+    if (cur <= last) delta = last - cur;
+    else delta = last + (0x01000000UL - cur);
+    g_ch32v_last_val = cur;
+    ticks_per_ms = SystemCoreClock / 1000u;
+    if (ticks_per_ms == 0u) ticks_per_ms = 8000u;
+    g_ch32v_tick_frac += delta;
+    while (g_ch32v_tick_frac >= ticks_per_ms) {
+        g_ch32v_tick_frac -= ticks_per_ms;
+        g_ch32v_tick_ms++;
+    }
+}
+
+static uint32_t ch32v_millis(void)
+{
+    ch32v_systick_poll();
+    return g_ch32v_tick_ms;
+}
+
+void bsp_arch_timer_init(void)
+{
+    ch32v_systick_poll();
+}
 #define CH32V_RCC_BASE   0x40021000UL
 #define CH32V_GPIOA_BASE 0x40010800UL
 #define CH32V_GPIOB_BASE 0x40010C00UL
@@ -486,13 +541,96 @@ int bsp_hw_i2c_read_reg_bytes(const char *instance, int addr, int reg, uint8_t *
     return len;
 }
 
-/* ---------- USART (PA9/PA10 -> USART1, PA2/PA3 -> USART2, PB10/PB11 -> USART3) ---------- */
+/* ---------- USART (PA9/PA10 -> USART1, PA2/PA3 -> USART2, PB10/PB11 -> USART3) ----------
+ * RXNE interrupt + 1024-byte ring buffer per USART. AT/JSON responses from
+ * Ai-M61/ESP8266 (300+ bytes at 115200) arrive continuously while the main
+ * loop is busy, so reading directly from the single-byte DATAR register would
+ * lose bytes once ORE is set. */
+#define CH32V_UART_RX_BUF_SIZE 1024u
+#define CH32V_UART_RX_BUF_MASK (CH32V_UART_RX_BUF_SIZE - 1u)
+#define CH32V_PFIC_IENR ((volatile uint32_t *)0xE000E100UL)
 typedef struct {
     char name[14];
     ch32v_usart_t *reg;
 } ch32v_uart_slot_t;
 static ch32v_uart_slot_t g_ch32v_uarts[8];
 static int g_ch32v_uart_count = 0;
+static volatile uint8_t g_ch32v_uart_rx_buf[3][CH32V_UART_RX_BUF_SIZE];
+static volatile uint32_t g_ch32v_uart_rx_head[3];
+static volatile uint32_t g_ch32v_uart_rx_tail[3];
+static volatile uint32_t g_ch32v_uart_rx_dropped[3];
+
+static int ch32v_uart_slot_of(ch32v_usart_t *reg)
+{
+    if (reg == (ch32v_usart_t *)CH32V_USART1_BASE) return 0;
+    if (reg == (ch32v_usart_t *)CH32V_USART2_BASE) return 1;
+    if (reg == (ch32v_usart_t *)CH32V_USART3_BASE) return 2;
+    return -1;
+}
+
+static void ch32v_uart_rx_reset(int slot)
+{
+    if (slot < 0 || slot > 2) return;
+    g_ch32v_uart_rx_head[slot] = 0u;
+    g_ch32v_uart_rx_tail[slot] = 0u;
+    g_ch32v_uart_rx_dropped[slot] = 0u;
+}
+
+static void ch32v_uart_rx_push(int slot, uint8_t byte)
+{
+    uint32_t head, next;
+    if (slot < 0 || slot > 2) return;
+    head = g_ch32v_uart_rx_head[slot];
+    next = (head + 1u) & CH32V_UART_RX_BUF_MASK;
+    if (next == g_ch32v_uart_rx_tail[slot]) {
+        g_ch32v_uart_rx_dropped[slot]++;
+        return;
+    }
+    g_ch32v_uart_rx_buf[slot][head] = byte;
+    g_ch32v_uart_rx_head[slot] = next;
+}
+
+static void ch32v_uart_irq_enable(int slot)
+{
+    static const uint8_t irqns[3] = {37u, 38u, 39u}; /* USART1/2/3_IRQn on CH32V30x */
+    if (slot < 0 || slot > 2) return;
+    CH32V_PFIC_IENR[irqns[slot] >> 5] = 1u << (irqns[slot] & 31u);
+    __asm__ volatile ("fence.i" ::: "memory");
+}
+
+static void ch32v_uart_irq_service(int slot)
+{
+    ch32v_usart_t *reg;
+    uint32_t guard = 0u;
+    if (slot < 0 || slot > 2) return;
+    if (slot == 0) reg = (ch32v_usart_t *)CH32V_USART1_BASE;
+    else if (slot == 1) reg = (ch32v_usart_t *)CH32V_USART2_BASE;
+    else reg = (ch32v_usart_t *)CH32V_USART3_BASE;
+    while (guard++ < 4096u) {
+        uint16_t sr = reg->STATR;
+        if ((sr & 0x20u) != 0u) { /* RXNE */
+            uint8_t byte = (uint8_t)(reg->DATAR & 0xFFu);
+            ch32v_uart_rx_push(slot, byte);
+            continue;
+        }
+        if ((sr & 0x08u) != 0u) { /* ORE: STATR read + DATAR read clears the flag */
+            (void)reg->DATAR;
+            continue;
+        }
+        if ((sr & 0x06u) != 0u) { /* FE / NE: clear by reading DATAR */
+            (void)reg->DATAR;
+            continue;
+        }
+        break;
+    }
+}
+
+void USART1_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void USART2_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void USART3_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void USART1_IRQHandler(void) { ch32v_uart_irq_service(0); }
+void USART2_IRQHandler(void) { ch32v_uart_irq_service(1); }
+void USART3_IRQHandler(void) { ch32v_uart_irq_service(2); }
 
 static void ch32v_uart_store(const char *name, ch32v_usart_t *reg)
 {
@@ -525,7 +663,7 @@ void bsp_hw_uart_init(const char *instance, int baud, const char *tx, const char
 {
     ch32v_usart_t *reg;
     ch32v_gpio_t *tx_port = 0, *rx_port = 0;
-    int tx_bit = 0, rx_bit = 0;
+    int tx_bit = 0, rx_bit = 0, slot;
     char tx_pc = 0, rx_pc = 0;
     const char *use_tx = "PA9";
     const char *use_rx = "PA10";
@@ -572,7 +710,14 @@ void bsp_hw_uart_init(const char *instance, int baud, const char *tx, const char
     brr = (clk + (uint32_t)baud / 2u) / (uint32_t)baud;
     if (brr < 1u) brr = 1u;
     reg->BRR = (uint16_t)brr;
-    reg->CTLR1 = (uint16_t)(0x2000u | 0x0008u | 0x0004u); /* UE | TE | RE */
+    slot = ch32v_uart_slot_of(reg);
+    if (slot >= 0) {
+        ch32v_uart_rx_reset(slot);
+        (void)reg->STATR;
+        (void)reg->DATAR;
+    }
+    reg->CTLR1 = (uint16_t)(0x2000u | 0x0008u | 0x0004u | 0x0020u); /* UE | TE | RE | RXNEIE */
+    if (slot >= 0) ch32v_uart_irq_enable(slot);
     ch32v_uart_store(instance && instance[0] ? instance : "debug", reg);
     if (instance && instance[0]) ch32v_uart_store("debug", reg);
 }
@@ -602,14 +747,27 @@ void bsp_hw_uart_write(const char *instance, const uint8_t *data, int len)
 int bsp_hw_uart_read(const char *instance, uint8_t *buf, int max_len)
 {
     ch32v_usart_t *reg;
+    int slot;
+    uint32_t tail, head;
     int n = 0;
     if (!buf || max_len <= 0) return 0;
     reg = ch32v_uart_resolve(instance);
     if (!reg) return 0;
-    while (n < max_len) {
-        if ((reg->STATR & 0x20u) == 0) break;
-        buf[n++] = (uint8_t)(reg->DATAR & 0xFFu);
+    slot = ch32v_uart_slot_of(reg);
+    if (slot < 0) {
+        while (n < max_len) {
+            if ((reg->STATR & 0x20u) == 0) break;
+            buf[n++] = (uint8_t)(reg->DATAR & 0xFFu);
+        }
+        return n;
     }
+    tail = g_ch32v_uart_rx_tail[slot];
+    head = g_ch32v_uart_rx_head[slot];
+    while (n < max_len && tail != head) {
+        buf[n++] = (uint8_t)g_ch32v_uart_rx_buf[slot][tail & CH32V_UART_RX_BUF_MASK];
+        tail = (tail + 1u) & CH32V_UART_RX_BUF_MASK;
+    }
+    g_ch32v_uart_rx_tail[slot] = tail;
     return n;
 }
 
@@ -718,9 +876,144 @@ int bsp_hw_adc_read(const char *instance, int channel)
     return ch32v_adc_read_channel(channel);
 }
 
+typedef struct {
+    volatile uint32_t CR1;
+    volatile uint32_t CR2;
+    volatile uint32_t SMCR;
+    volatile uint32_t DIER;
+    volatile uint32_t SR;
+    volatile uint32_t EGR;
+    volatile uint32_t CCMR1;
+    volatile uint32_t CCMR2;
+    volatile uint32_t CCER;
+    volatile uint32_t CNT;
+    volatile uint32_t PSC;
+    volatile uint32_t ARR;
+    volatile uint32_t RCR;
+    volatile uint32_t CCR[4];
+} ch32v_tim_t;
+
+static int ch32v_pwm_channel(const char *channel)
+{
+    const char *p = channel;
+    if (!p) return 1;
+    while (*p) {
+        if (*p >= '1' && *p <= '4') return (int)(*p - '0');
+        p++;
+    }
+    return 1;
+}
+
+static int ch32v_pwm_timer(const char *timer, ch32v_tim_t **out, int *is_apb2)
+{
+    const char *p = timer;
+    int n = 0;
+    if (!p) return 0;
+    while (*p) {
+        if (*p >= '0' && *p <= '9') { n = *p - '0'; break; }
+        p++;
+    }
+    if (n == 1) {
+        *out = (ch32v_tim_t *)0x40012C00UL;
+        if (is_apb2) *is_apb2 = 1;
+        return 1;
+    } else if (n == 2) {
+        *out = (ch32v_tim_t *)0x40000000UL;
+        if (is_apb2) *is_apb2 = 0;
+        return 1;
+    } else if (n == 3) {
+        *out = (ch32v_tim_t *)0x40000400UL;
+        if (is_apb2) *is_apb2 = 0;
+        return 1;
+    } else if (n == 4) {
+        *out = (ch32v_tim_t *)0x40000800UL;
+        if (is_apb2) *is_apb2 = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static const char *ch32v_pwm_default_pin(int timer_num, int ch)
+{
+    static const char *const tim1_pins[4] = {"PA8", "PA9", "PA10", "PA11"};
+    static const char *const tim2_pins[4] = {"PA0", "PA1", "PA2", "PA3"};
+    static const char *const tim3_pins[4] = {"PA6", "PA7", "PB0", "PB1"};
+    static const char *const tim4_pins[4] = {"PB6", "PB7", "PB8", "PB9"};
+    int c = ch - 1;
+    if (c < 0 || c > 3) c = 0;
+    if (timer_num == 1) return tim1_pins[c];
+    if (timer_num == 3) return tim3_pins[c];
+    if (timer_num == 4) return tim4_pins[c];
+    return tim2_pins[c];
+}
+
+static void ch32v_pwm_apply(const char *timer, const char *channel, const char *pin, int hz, int duty)
+{
+    ch32v_tim_t *tim = 0;
+    int is_apb2 = 0, ch = 0, tn = 0;
+    const char *p = timer;
+    if (!timer || !ch32v_pwm_timer(timer, &tim, &is_apb2) || !tim) return;
+    while (p && *p) {
+        if (*p >= '0' && *p <= '9') { tn = *p - '0'; break; }
+        p++;
+    }
+    ch = ch32v_pwm_channel(channel);
+    if (ch < 1) ch = 1;
+    if (ch > 4) ch = 4;
+    if (hz <= 0 || duty <= 0) {
+        tim->CCER &= ~(1u << (4 * (ch - 1)));
+        tim->CCR[ch - 1] = 0;
+        return;
+    }
+    if (duty > 100) duty = 100;
+    if (is_apb2) {
+        ch32v_rcc_apb2_enable((uint32_t)1u << 11); /* TIM1EN */
+    } else if (tn >= 2 && tn <= 4) {
+        ch32v_rcc_apb1_enable((uint32_t)1u << (tn - 2)); /* TIM2/3/4EN */
+    }
+    {
+        const char *use_pin = (pin && pin[0]) ? pin : ch32v_pwm_default_pin(tn, ch);
+        ch32v_gpio_t *port = 0;
+        int bit = -1;
+        char pc = 0;
+        if (ch32v_pin_parse(use_pin, &port, &bit, &pc) && port) {
+            ch32v_gpio_clock(pc);
+            /* Alternate-function push-pull output, 50 MHz. */
+            ch32v_gpio_config(port, bit, 0xBu);
+        }
+    }
+    {
+        uint32_t clk = SystemCoreClock ? SystemCoreClock : 8000000UL;
+        uint32_t psc = clk / (uint32_t)hz / 65536u + 1u;
+        uint32_t arr;
+        uint32_t ccr;
+        uint32_t shift = (ch == 1 || ch == 3) ? 0u : 8u;
+        uint32_t *ccmr = (ch <= 2) ? &tim->CCMR1 : &tim->CCMR2;
+        if (psc == 0) psc = 1;
+        arr = clk / psc / (uint32_t)hz;
+        if (arr == 0) arr = 1;
+        if (arr > 65535u) arr = 65535u;
+        tim->CR1 &= ~1u;
+        tim->PSC = psc - 1u;
+        tim->ARR = arr;
+        *ccmr = (*ccmr & ~(0xFFu << shift)) | ((0x60u | 0x08u) << shift);
+        ccr = (arr + 1u) * (uint32_t)duty / 100u;
+        if (ccr > arr) ccr = arr;
+        tim->CCR[ch - 1] = ccr;
+        tim->CCER |= (1u << (4 * (ch - 1)));
+        tim->EGR = 1u;
+        tim->CR1 |= 1u;
+    }
+}
+
+void bsp_hw_pwm_output_pin(const char *timer, const char *channel, const char *pin, int hz, int duty)
+{
+    ch32v_pwm_apply(timer, channel, pin, hz, duty);
+}
+
 void bsp_hw_pwm_output(const char *timer, const char *channel, int hz, int duty)
 {
-    (void)timer; (void)channel; (void)hz; (void)duty;
+    ch32v_pwm_apply(timer, channel, 0, hz, duty);
 }
 
 uint8_t bsp_hw_spi_transfer(const char *instance, uint8_t value)
@@ -846,24 +1139,72 @@ static CH32V_OPT_O2 uint8_t ch32v_ds18b20_read_byte(ch32v_ow_t *ow)
     return v;
 }
 
+typedef struct {
+    char pin[16];
+    int used;
+    int started;
+    int last_x10;
+    unsigned start_ms;
+} ch32v_ds_cache_t;
+static ch32v_ds_cache_t g_ch32v_ds_cache[4];
+
+static uint8_t ch32v_ow_crc8(const uint8_t *data, int len)
+{
+    uint8_t crc = 0;
+    int i, j;
+    for (i = 0; i < len; ++i) {
+        uint8_t x = data[i];
+        for (j = 0; j < 8; ++j) {
+            uint8_t mix = (uint8_t)((crc ^ x) & 1U);
+            crc >>= 1;
+            if (mix) crc ^= (uint8_t)0x8C;
+            x >>= 1;
+        }
+    }
+    return crc;
+}
+
+/* 非阻塞 DS18B20 转换缓存：首次调用启动 12bit 转换，750ms 后读取并重启。 */
 static int ch32v_ds18b20_read_x10(const char *pin)
 {
-    uint8_t lsb, msb;
+    uint8_t sp[9];
     int16_t raw;
+    int slot = -1, k;
+    unsigned now;
     ch32v_ow_t ow;
-    if (!pin || !pin[0]) return 0;
-    if (!ch32v_ow_begin(pin, &ow)) return 0;
-    if (!ch32v_ds18b20_reset(&ow)) return 0;
-    ch32v_ds18b20_write_byte(&ow, 0xCC);
-    ch32v_ds18b20_write_byte(&ow, 0x44);
-    bsp_delay_ms(750);
-    if (!ch32v_ds18b20_reset(&ow)) return 0;
-    ch32v_ds18b20_write_byte(&ow, 0xCC);
-    ch32v_ds18b20_write_byte(&ow, 0xBE);
-    lsb = ch32v_ds18b20_read_byte(&ow);
-    msb = ch32v_ds18b20_read_byte(&ow);
-    raw = (int16_t)(((uint16_t)msb << 8) | lsb);
-    return ((int)raw * 10) / 16;
+    ch32v_ds_cache_t *c = 0;
+    const char *pname = pin ? pin : "PA0";
+    for (k = 0; k < 4; ++k) {
+        if (g_ch32v_ds_cache[k].used && strncmp(g_ch32v_ds_cache[k].pin, pname, 15) == 0) { slot = k; break; }
+        if (slot < 0 && !g_ch32v_ds_cache[k].used) slot = k;
+    }
+    if (slot < 0) slot = 0;
+    c = &g_ch32v_ds_cache[slot];
+    if (!c->used) {
+        c->used = 1;
+        strncpy(c->pin, pname, sizeof(c->pin) - 1);
+        c->pin[sizeof(c->pin) - 1] = '\0';
+    }
+    now = ch32v_millis();
+    if (c->started && (unsigned)(now - c->start_ms) < 750U) return c->last_x10;
+    if (!pin || !pin[0]) return c->last_x10;
+    if (c->started && ch32v_ow_begin(pin, &ow) && ch32v_ds18b20_reset(&ow)) {
+        ch32v_ds18b20_write_byte(&ow, 0xCC);
+        ch32v_ds18b20_write_byte(&ow, 0xBE);
+        for (k = 0; k < 9; ++k) sp[k] = ch32v_ds18b20_read_byte(&ow);
+        if (ch32v_ow_crc8(sp, 8) == sp[8]) {
+            raw = (int16_t)(((uint16_t)sp[1] << 8) | sp[0]);
+            c->last_x10 = ((int)raw * 10) / 16;
+        }
+    }
+    if (ch32v_ow_begin(pin, &ow) && ch32v_ds18b20_reset(&ow)) {
+        ch32v_ds18b20_write_byte(&ow, 0xCC);
+        ch32v_ds18b20_write_byte(&ow, 0x44);
+        ch32v_ow_high(&ow);
+        c->start_ms = now;
+        c->started = 1;
+    }
+    return c->last_x10;
 }
 
 int bsp_hw_component_read_model(int driver_id, const char *model, const char *pin, const char *channel, int *out)

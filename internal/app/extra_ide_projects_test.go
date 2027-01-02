@@ -394,11 +394,9 @@ func TestArduinoIDEExportSTM32(t *testing.T) {
 		sketch + "/main.c",
 		sketch + "/blocks.c",
 		sketch + "/bsp_stm32.c",
+		sketch + "/bsp_stm32_arduino_glue.cpp",
 		sketch + "/tilemcu_bsp_hal.h",
-		sketch + "/tilemcu_stm32f1xx_hal.h",
-		sketch + "/stm32f1xx_hal_gpio.c",
-		sketch + "/tilemcu_stm32f1xx_hal_conf.h",
-		sketch + "/tilemcu_stm32f103xb.h",
+		sketch + "/arduino_demo.ino",
 		"README.md",
 	} {
 		if _, ok := files[want]; !ok {
@@ -411,13 +409,19 @@ func TestArduinoIDEExportSTM32(t *testing.T) {
 		sketch + "/stm32f1xx_hal_msp_template.c",
 		sketch + "/stm32f1xx_hal_timebase_tim_template.c",
 		sketch + "/stm32_assert_template.h",
+		// STM32duino core owns HAL/CMSIS sources and config; keeping prefixed
+		// copies would clash with SrcWrapper's HAL_* definitions at link time.
+		sketch + "/tilemcu_stm32f1xx_hal.h",
+		sketch + "/tilemcu_stm32f1xx_hal_conf.h",
+		sketch + "/stm32f1xx_hal_gpio.c",
+		sketch + "/tilemcu_stm32f103xb.h",
 	} {
 		if _, ok := files[unwanted]; ok {
 			t.Fatalf("arduino export should not contain %s", unwanted)
 		}
 	}
 	mainC := files[sketch+"/main.c"]
-	if !strings.Contains(mainC, `#include "tilemcu_bsp_hal.h"`) || !strings.Contains(mainC, `#include "tilemcu_stm32f1xx_hal.h"`) {
+	if !strings.Contains(mainC, `#include "tilemcu_bsp_hal.h"`) {
 		t.Fatalf("arduino main.c includes were not rewritten to prefixed headers:\n%s", mainC)
 	}
 	for path := range files {

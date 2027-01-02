@@ -182,6 +182,13 @@ func applyESPIDFProject(p *Project, base *GeneratedProject, pack *SDKPack, targe
 	}
 	add("Core/Inc/esp_idf_port.h", espIDFPortHeaderSource())
 	add("Core/Src/esp_idf_port.c", espIDFPortSource())
+	// Reuse the pruned CMSIS component BSP (sensors/OLED/GPIO/UART/I2C) plus
+	// ESP-IDF hardware hooks; without this, component blocks leave undefined
+	// bsp_component_* / bsp_gpio_* symbols in every non-weather ESP-IDF export.
+	if bsp := espIDFComponentBSP(p); bsp != "" {
+		add("Core/Src/bsp_components.c", bsp)
+	}
+	add("Core/Src/esp_idf_bsp_hooks.c", espIDFBSPSupportSource)
 	if mustBaseFile(base, "Core/Inc/tile_esp8266_port.h") != "" {
 		if v := mustBaseFile(base, "Core/Src/tile_esp8266_port.c"); v != "" {
 			add("Core/Src/bsp_esp8266_port.c", renameArchPortableSymbols(v))
@@ -304,12 +311,12 @@ func espIDFProjectReadme(p *Project, idfTarget, device string) string {
 	b.WriteString("## 运行流程\n\n")
 	b.WriteString("1. 初始化 NVS 与 WiFi STA，等待连接热点；\n")
 	b.WriteString("2. 请求 `http://ip-api.com/json/?lang=en` 解析 `city` 字段；\n")
-	b.WriteString("3. 请求心知天气实时天气接口，解析城市、温度与更新时间；\n")
+	b.WriteString("3. 请求 TileMCU 天气接口（服务端代理），解析城市、温度与更新时间；\n")
 	b.WriteString("4. 初始化 ST7789 与 LVGL，创建天气卡片背景及时间、温度、城市三个标签；\n")
 	b.WriteString("5. 主循环等待天气数据就绪后刷新标签文本。\n\n")
 	b.WriteString("## 配置项\n\n")
 	b.WriteString("- 在 `wifi.sta_connect` 积木修改 WiFi 名称与密码；\n")
-	b.WriteString("- 在 `http.request` 积木替换心知天气 API Key（`key=` 参数）与城市拼音；\n")
+	b.WriteString("- 在 `http.request` 积木修改天气接口的 `location` 城市拼音（默认 `maoming`）；\n")
 	b.WriteString("- 内置 `custom_cjk32` 字库包含「茂名市」，切换到其他中文城市时需在 `lvgl_weather_font.c` 补充对应 32×32 字模，或将城市改用英文。\n")
 	return b.String()
 }

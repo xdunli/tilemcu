@@ -63,8 +63,8 @@ func vendorBSPC(p *Project) string {
 	if idx := strings.Index(s, "void bsp_platform_init(void)"); idx >= 0 {
 		s = s[:idx] + "void bsp_arch_timer_init(void) { }\n\n" + s[idx:]
 	}
-	oldDelay := "void bsp_delay_ms(unsigned ms)\n{\n    uint32_t start = g_bsp_ticks;\n    while ((g_bsp_ticks - start) < ms) {\n        __WFI();\n    }\n}"
-	newDelay := "void bsp_delay_ms(unsigned ms)\n{\n    while (ms--) {\n        volatile uint32_t n = 2000U;\n        while (n--) { }\n    }\n}\n\nvoid bsp_arch_tick_irq(void)\n{\n    g_bsp_ticks++;\n}"
+	oldDelay := "void bsp_delay_ms(unsigned ms)\n{\n    uint32_t start = g_bsp_ticks;\n    while ((g_bsp_ticks - start) < ms) {\n        bsp_background_tick();\n        __WFI();\n    }\n}"
+	newDelay := "void bsp_delay_ms(unsigned ms)\n{\n    while (ms--) {\n        volatile uint32_t n = 2000U;\n        while (n--) { bsp_background_tick(); }\n    }\n}\n\nvoid bsp_arch_tick_irq(void)\n{\n    g_bsp_ticks++;\n}"
 	if strings.Contains(s, oldDelay) {
 		s = strings.Replace(s, oldDelay, newDelay, 1)
 	}

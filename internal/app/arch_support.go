@@ -95,7 +95,7 @@ func archBSPC(arch string, chip *ChipSpec, p *Project) string {
 	if idx := strings.Index(s, "void bsp_platform_init(void)"); idx >= 0 {
 		s = s[:idx] + "__WEAK void bsp_arch_timer_init(void) { }\n\n" + s[idx:]
 	}
-	oldDelay := "void bsp_delay_ms(unsigned ms)\n{\n    uint32_t start = g_bsp_ticks;\n    while ((g_bsp_ticks - start) < ms) {\n        __WFI();\n    }\n}"
+	oldDelay := "void bsp_delay_ms(unsigned ms)\n{\n    uint32_t start = g_bsp_ticks;\n    while ((g_bsp_ticks - start) < ms) {\n        bsp_background_tick();\n        __WFI();\n    }\n}"
 	delayAttr := ""
 	delayVar := "volatile uint32_t n"
 	if arch == "riscv-gcc" {
@@ -105,13 +105,19 @@ func archBSPC(arch string, chip *ChipSpec, p *Project) string {
 		delayVar = "uint32_t n"
 	}
 	newDelay := delayAttr + "void bsp_delay_ms(unsigned ms)\n{\n    while (ms--) {\n        " + delayVar + " = (SystemCoreClock / 4000U) + 1U;\n        while (n--) { __asm__ volatile(\"nop\"); }\n        bsp_wave_tick_hook();\n    }\n}\n\nvoid bsp_arch_tick_irq(void)\n{\n    g_bsp_ticks++;\n    bsp_wave_tick_hook();\n}"
+	isCH32V := arch == "riscv-gcc" && chip != nil && strings.HasPrefix(strings.ToUpper(chip.Name), "CH32V")
+	if isCH32V {
+		// CH32V uses the polling SysTick timebase injected by
+		// ApplyCH32VHardwareHooks; keep key scanning alive while waiting.
+		newDelay = "#if defined(__GNUC__) && !defined(__ARMCC_VERSION)\n__attribute__((optimize(\"O2\")))\n#endif\nvoid bsp_delay_ms(unsigned ms)\n{\n    unsigned start = ch32v_millis();\n    while ((unsigned)(ch32v_millis() - start) < ms) {\n        bsp_background_tick();\n        bsp_wave_tick_hook();\n    }\n}\n\nvoid bsp_arch_tick_irq(void)\n{\n    g_bsp_ticks++;\n    bsp_wave_tick_hook();\n}"
+	}
 	if strings.Contains(s, oldDelay) {
 		s = strings.Replace(s, oldDelay, newDelay, 1)
 	}
 	if arch == "riscv-gcc" && !strings.Contains(s, "bsp_wave_tick_hook(void);") {
 		s = strings.Replace(s, `#include "bsp_hal.h"`, "#include \"bsp_hal.h\"\nvoid bsp_wave_tick_hook(void);", 1)
 	}
-	if arch == "riscv-gcc" && chip != nil && strings.HasPrefix(strings.ToUpper(chip.Name), "CH32V") {
+	if isCH32V {
 		s = applyCH32VHardwareHooks(s)
 	}
 	s = pruneBSPForProject(s, p)
@@ -124,8 +130,78 @@ func archBSPC(arch string, chip *ChipSpec, p *Project) string {
 // style APIs), while bsp_arch.c only implements the CMSIS-compatible subset.
 // Keeping the software layer in a separate translation unit avoids duplicate
 // symbol definitions and keeps the weak hardware hooks overridable.
-func archBSPSoftSource() string {
-	return renameArchPortableSymbols(bspRiscvSoftSource)
+//
+// Only functions reachable from the generated project sources (or custom user
+// sources) are emitted. Without this pass every RISC-V / Cortex-A project
+// carried the full waveform/scope/LVGL/Mesh software layer even when it only
+// used a sensor, wasting flash on small parts.
+func archBSPSoftSource(p *Project, externalRefs string) string {
+	src := renameArchPortableSymbols(bspRiscvSoftSource)
+	if strings.TrimSpace(externalRefs) == "" {
+		return src
+	}
+	out := pruneBSPUnreachablePublicFunctions(src, externalRefs+" bsp_wave_tick_hook bsp_hw_pwm_output ")
+	if out == "" || len(out) < 512 || !cBracesOutsideLiteralsBalanced(out) {
+		return src
+	}
+	return out
+}
+
+// pruneBSPUnreachablePublicFunctions removes top-level bsp_* functions that are
+// not referenced from externalRefs or from any other kept function. Global
+// (non-function) text is also scanned so function pointers stored in tables
+// keep their targets alive.
+func pruneBSPUnreachablePublicFunctions(src, externalRefs string) string {
+	funcs := parseBSPTopFunctions(src)
+	if len(funcs) == 0 {
+		return src
+	}
+	byName := map[string][]*bspTopFunc{}
+	for i := range funcs {
+		name := funcs[i].name
+		byName[name] = append(byName[name], &funcs[i])
+	}
+	reachable := map[string]bool{}
+	var queue []string
+	add := func(name string) {
+		if name == "" || reachable[name] || len(byName[name]) == 0 {
+			return
+		}
+		reachable[name] = true
+		queue = append(queue, name)
+	}
+	scan := func(text string) {
+		for _, id := range cIdentifiers(text) {
+			add(id)
+		}
+	}
+	scan(externalRefs)
+	// Non-function text (global tables) can reference functions by name.
+	last := 0
+	for i := range funcs {
+		if funcs[i].start > last {
+			scan(stripBSPStaticPrototypes(src[last:funcs[i].start]))
+		}
+		last = funcs[i].end
+	}
+	if last < len(src) {
+		scan(stripBSPStaticPrototypes(src[last:]))
+	}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		for _, f := range byName[name] {
+			scan(src[f.bodyStart:f.bodyEnd])
+		}
+	}
+	for i := len(funcs) - 1; i >= 0; i-- {
+		f := funcs[i]
+		if reachable[f.name] {
+			continue
+		}
+		src = src[:f.start] + src[f.end:]
+	}
+	return src
 }
 
 func archDeviceHeader(arch, device, core string, flashKB, ramKB int, clockHz int, flashBase uint32) string {
@@ -181,6 +257,166 @@ func riscvMArchForChip(chip *ChipSpec) (arch, abi string) {
 		return "rv32ec", "ilp32e"
 	}
 	return "rv32imac", "ilp32"
+}
+
+// ch32v30xExternalIRQNames lists the WCH CH32V30x (D8) external interrupt
+// vector entries in hardware order (IRQn 0..). Empty strings are reserved
+// slots that must stay as 0 to keep USART1/2/3 at vector indices 53/54/55.
+var ch32v30xExternalIRQNames = []string{
+	"WWDG_IRQHandler", "PVD_IRQHandler", "TAMPER_IRQHandler", "RTC_IRQHandler",
+	"FLASH_IRQHandler", "RCC_IRQHandler", "EXTI0_IRQHandler", "EXTI1_IRQHandler",
+	"EXTI2_IRQHandler", "EXTI3_IRQHandler", "EXTI4_IRQHandler",
+	"DMA1_Channel1_IRQHandler", "DMA1_Channel2_IRQHandler", "DMA1_Channel3_IRQHandler",
+	"DMA1_Channel4_IRQHandler", "DMA1_Channel5_IRQHandler", "DMA1_Channel6_IRQHandler",
+	"DMA1_Channel7_IRQHandler", "ADC1_2_IRQHandler", "USB_HP_CAN1_TX_IRQHandler",
+	"USB_LP_CAN1_RX0_IRQHandler", "CAN1_RX1_IRQHandler", "CAN1_SCE_IRQHandler",
+	"EXTI9_5_IRQHandler", "TIM1_BRK_IRQHandler", "TIM1_UP_IRQHandler",
+	"TIM1_TRG_COM_IRQHandler", "TIM1_CC_IRQHandler", "TIM2_IRQHandler",
+	"TIM3_IRQHandler", "TIM4_IRQHandler", "I2C1_EV_IRQHandler", "I2C1_ER_IRQHandler",
+	"I2C2_EV_IRQHandler", "I2C2_ER_IRQHandler", "SPI1_IRQHandler", "SPI2_IRQHandler",
+	"USART1_IRQHandler", "USART2_IRQHandler", "USART3_IRQHandler",
+	"EXTI15_10_IRQHandler", "RTCAlarm_IRQHandler", "USBWakeUp_IRQHandler",
+	"TIM8_BRK_IRQHandler", "TIM8_UP_IRQHandler", "TIM8_TRG_COM_IRQHandler",
+	"TIM8_CC_IRQHandler", "RNG_IRQHandler", "",
+	"SDIO_IRQHandler", "TIM5_IRQHandler", "SPI3_IRQHandler", "UART4_IRQHandler",
+	"UART5_IRQHandler", "TIM6_IRQHandler", "TIM7_IRQHandler",
+	"DMA2_Channel1_IRQHandler", "DMA2_Channel2_IRQHandler", "DMA2_Channel3_IRQHandler",
+	"DMA2_Channel4_IRQHandler", "DMA2_Channel5_IRQHandler",
+	"", "", "", "", "", "",
+	"USBFS_IRQHandler", "", "", "",
+	"UART6_IRQHandler", "UART7_IRQHandler", "UART8_IRQHandler",
+	"TIM9_BRK_IRQHandler", "TIM9_UP_IRQHandler", "TIM9_TRG_COM_IRQHandler",
+	"TIM9_CC_IRQHandler", "TIM10_BRK_IRQHandler", "TIM10_UP_IRQHandler",
+	"TIM10_TRG_COM_IRQHandler", "TIM10_CC_IRQHandler",
+	"DMA2_Channel6_IRQHandler", "DMA2_Channel7_IRQHandler", "DMA2_Channel8_IRQHandler",
+	"DMA2_Channel9_IRQHandler", "DMA2_Channel10_IRQHandler", "DMA2_Channel11_IRQHandler",
+}
+
+func isCH32V30xChip(chip *ChipSpec) bool {
+	if chip == nil {
+		return false
+	}
+	up := strings.ToUpper(chip.Name + " " + chip.Core + " " + chip.Vendor)
+	return strings.Contains(up, "CH32V30")
+}
+
+// ch32v30xStartupSource follows WCH's official startup_ch32v30x_D8.S layout:
+// .init jumps to handle_reset, .vector starts at a 64-byte aligned address and
+// contains 16 core exception entries plus the CH32V30x external IRQ table.
+// handle_reset configures pipeline/prediction, interrupt nesting + hardware
+// stack, FPU + global interrupt, and mtvec = _vector_base | 3 before main.
+func ch32v30xStartupSource() string {
+	var b strings.Builder
+	b.WriteString(`/* TileMCU generated CH32V30x RISC-V GCC startup (WCH QingKe vector table) */
+  .section .init, "ax", @progbits
+  .globl _start
+  .align 1
+_start:
+    j handle_reset
+
+  .section .vector, "ax", @progbits
+  .balign 64
+  .globl _vector_base
+_vector_base:
+    .option norvc
+    .word _start
+    .word 0
+    .word NMI_Handler
+    .word HardFault_Handler
+    .word 0
+    .word Ecall_M_Mode_Handler
+    .word 0
+    .word 0
+    .word Ecall_U_Mode_Handler
+    .word Break_Point_Handler
+    .word 0
+    .word 0
+    .word SysTick_Handler
+    .word 0
+    .word SW_Handler
+    .word 0
+`)
+	for _, name := range ch32v30xExternalIRQNames {
+		if name == "" {
+			b.WriteString("    .word 0\n")
+		} else {
+			b.WriteString("    .word " + name + "\n")
+		}
+	}
+	b.WriteString("    .option rvc\n\n")
+	weak := []string{
+		"NMI_Handler", "HardFault_Handler", "Ecall_M_Mode_Handler", "Ecall_U_Mode_Handler",
+		"Break_Point_Handler", "SysTick_Handler", "SW_Handler", "Default_IRQHandler",
+	}
+	seen := map[string]bool{}
+	for _, n := range weak {
+		seen[n] = true
+	}
+	for _, n := range ch32v30xExternalIRQNames {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			weak = append(weak, n)
+		}
+	}
+	b.WriteString("  .section .text.vector_handler, \"ax\", @progbits\n")
+	for _, n := range weak {
+		b.WriteString("  .weak " + n + "\n")
+	}
+	for _, n := range weak {
+		b.WriteString(n + ":\n")
+	}
+	b.WriteString(`1:
+    j 1b
+
+  .section .text.handle_reset, "ax", @progbits
+  .weak handle_reset
+  .align 1
+handle_reset:
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    la sp, _eusrstack
+/* Load data section from flash to RAM */
+    la a0, _data_lma
+    la a1, _data_vma
+    la a2, _edata
+    bgeu a1, a2, 2f
+1:
+    lw t0, (a0)
+    sw t0, (a1)
+    addi a0, a0, 4
+    addi a1, a1, 4
+    bltu a1, a2, 1b
+2:
+/* Clear bss section */
+    la a0, _sbss
+    la a1, _ebss
+    bgeu a0, a1, 2f
+1:
+    sw zero, (a0)
+    addi a0, a0, 4
+    bltu a0, a1, 1b
+2:
+/* Configure pipelining and instruction prediction */
+    li t0, 0x1f
+    csrw 0xbc0, t0
+/* Enable interrupt nesting and hardware stack */
+    li t0, 0x0b
+    csrw 0x804, t0
+/* Enable floating point and global interrupt, configure privileged mode */
+    li t0, 0x6088
+    csrw mstatus, t0
+/* Configure mtvec vectored mode (base | 3) */
+    la t0, _vector_base
+    ori t0, t0, 3
+    csrw mtvec, t0
+    jal SystemInit
+    la t0, main
+    csrw mepc, t0
+    mret
+`)
+	return b.String()
 }
 
 const riscvStartupSource = `/* TileMCU generated RISC-V GCC startup */
@@ -298,16 +534,38 @@ func archLinkerScript(chip *ChipSpec, arch string, flashBaseOverride ...uint32) 
 	entry := "_start"
 	vec := "KEEP(*(.init))"
 	archLine := ""
+	vectorSection := ""
 	if arch == "arm-a-gcc" {
 		entry = "Reset_Handler"
 		vec = "KEEP(*(.vectors))"
 		archLine = "OUTPUT_ARCH(arm)\n"
 	} else if arch == "riscv-gcc" {
 		archLine = "OUTPUT_ARCH(riscv)\n"
+		if isCH32V30xChip(chip) {
+			// WCH CH32V30x: .init sits at flash base, .vector follows at a
+			// 64-byte aligned address (mtvec = _vector_base | 3). Keep the
+			// whole table even with --gc-sections.
+			vec = ""
+			vectorSection = `  .init :
+  {
+    KEEP(*(SORT_NONE(.init)))
+    . = ALIGN(4);
+  } >FLASH AT>FLASH
+
+  .vector :
+  {
+    . = ALIGN(64);
+    KEEP(*(.vector))
+    . = ALIGN(64);
+  } >FLASH AT>FLASH
+
+`
+		}
 	}
 	return fmt.Sprintf(`/* TileMCU generated GNU linker script for %s (%s) */
 %sENTRY(%s)
 _estack = ORIGIN(RAM) + LENGTH(RAM);
+PROVIDE(_eusrstack = _estack);
 
 MEMORY
 {
@@ -317,7 +575,7 @@ MEMORY
 
 SECTIONS
 {
-  .text :
+%s  .text :
   {
     %s
     *(.text)
@@ -367,14 +625,24 @@ SECTIONS
     end = .;
     _end = .;
   } >RAM
+
+  PROVIDE(_data_vma = _sdata);
+  PROVIDE(_data_lma = _sidata);
+  PROVIDE(_sbss = _bss_start);
+  PROVIDE(_ebss = _bss_end);
 }
-`, chip.Name, chip.Core, archLine, entry, flashBase, flash, ram, vec)
+`, chip.Name, chip.Core, archLine, entry, flashBase, flash, ram, vectorSection, vec)
 }
 
-func riscvMakefile(projectName, march, abi, ldscript string, defines, includes []string) string {
+func riscvMakefile(projectName, march, abi, ldscript string, defines, includes []string, usePrintfFloat ...bool) string {
 	if ldscript == "" {
 		ldscript = "Core/Linker/generated_flash.ld"
 	}
+	linkFlags := "-nostartfiles -Wl,--gc-sections -Wl,-Map=$(PROJECT).map -specs=nano.specs -specs=nosys.specs"
+	if len(usePrintfFloat) > 0 && usePrintfFloat[0] {
+		linkFlags += " -u _printf_float"
+	}
+	linkFlags += " -lm"
 	var b strings.Builder
 	b.WriteString("# TileMCU RISC-V GCC project\n")
 	b.WriteString("PROJECT := " + projectName + "\n")
@@ -390,7 +658,7 @@ func riscvMakefile(projectName, march, abi, ldscript string, defines, includes [
 	b.WriteString("SRC := $(wildcard Core/Src/*.c)\n")
 	b.WriteString("STARTUP := Core/Startup/gcc/startup_riscv.s\nLDSCRIPT := " + ldscript + "\n\n")
 	b.WriteString("all: $(PROJECT).elf $(PROJECT).bin\n\n")
-	b.WriteString("$(PROJECT).elf: $(SRC) $(STARTUP) $(LDSCRIPT)\n\t$(CC) $(CFLAGS) $(INCLUDES) -x assembler-with-cpp $(STARTUP) -x none $(SRC) $(ARCH_FLAGS) -T $(LDSCRIPT) -nostartfiles -Wl,--gc-sections -Wl,-Map=$(PROJECT).map -specs=nano.specs -specs=nosys.specs -u _printf_float -lm -o $@\n\t$(SIZE) $@\n\n")
+	b.WriteString("$(PROJECT).elf: $(SRC) $(STARTUP) $(LDSCRIPT)\n\t$(CC) $(CFLAGS) $(INCLUDES) -x assembler-with-cpp $(STARTUP) -x none $(SRC) $(ARCH_FLAGS) -T $(LDSCRIPT) " + linkFlags + " -o $@\n\t$(SIZE) $@\n\n")
 	b.WriteString("$(PROJECT).bin: $(PROJECT).elf\n\t$(OBJCOPY) -O binary $< $@\n\n")
 	b.WriteString("clean:\n\t-$(RM) $(PROJECT).elf $(PROJECT).bin $(PROJECT).map\n")
 	return b.String()
@@ -509,7 +777,23 @@ func applyArchGCCProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 	add("Core/Inc/device.h", archDeviceHeader(arch, layout.Device, layout.Core, layout.FlashKB, layout.RAMKB, 8000000, flashBase))
 	add("Core/Src/system_device.c", archSystemSource(8000000))
 	add("Core/Src/bsp_arch.c", archBSPC(arch, chip, p))
-	add("Core/Src/bsp_soft.c", archBSPSoftSource())
+	var softRefs strings.Builder
+	for _, f := range out {
+		// Only scan implementation files; bsp_hal.h declares every API and would
+		// otherwise root the entire software layer.
+		if !strings.HasSuffix(strings.ToLower(f.Path), ".c") && !strings.HasSuffix(strings.ToLower(f.Path), ".cpp") {
+			continue
+		}
+		softRefs.WriteString(f.Content)
+		softRefs.WriteByte('\n')
+	}
+	for _, files := range []map[string]string{p.ExtraSources, p.ImportedFiles} {
+		for _, text := range files {
+			softRefs.WriteString(renameArchPortableSymbols(text))
+			softRefs.WriteByte('\n')
+		}
+	}
+	add("Core/Src/bsp_soft.c", archBSPSoftSource(p, softRefs.String()))
 	startup := "Core/Startup/gcc/startup_riscv.s"
 	linker := "Core/Linker/generated_flash.ld"
 	linkerContent := archLinkerScript(chip, arch, flashBase)
@@ -550,9 +834,14 @@ func applyArchGCCProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 		add("Makefile", armAMakefile(layout.ProjectName, cpu, linker, cleanDefs, includes))
 		toolchainDesc = "GNU Arm Embedded GCC (" + cpu + ")"
 	} else {
-		add(startup, riscvStartupSource)
+		if isCH32V30xChip(chip) {
+			add(startup, ch32v30xStartupSource())
+		} else {
+			add(startup, riscvStartupSource)
+		}
 		march, abi = riscvMArchForChip(chip)
-		add("Makefile", riscvMakefile(layout.ProjectName, march, abi, linker, cleanDefs, includes))
+		useFloatPrintf := generatedFilesNeedPrintfFloat(base.Files)
+		add("Makefile", riscvMakefile(layout.ProjectName, march, abi, linker, cleanDefs, includes, useFloatPrintf))
 		toolchainDesc = "RISC-V GCC (" + march + "/" + abi + ")"
 	}
 	targetPlatform := effectiveExportTargetKey(p)
@@ -574,7 +863,7 @@ func applyArchGCCProject(p *Project, base *GeneratedProject, pack *SDKPack, targ
 			mrsIncludes = append(mrsIncludes, inc)
 		}
 		readme = mounRiverReadme(p, layout, march, abi)
-		for _, f := range mounRiverProjectFiles(p, layout, linker, march, abi, mrsIncludes, cleanDefs) {
+		for _, f := range mounRiverProjectFiles(p, layout, linker, march, abi, mrsIncludes, cleanDefs, generatedFilesNeedPrintfFloat(base.Files)) {
 			add(f.Path, f.Content)
 		}
 	}

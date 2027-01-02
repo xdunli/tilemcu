@@ -262,7 +262,8 @@ func mounRiverProjectFile(l platformLayout) string {
 	return b.String()
 }
 
-func mounRiverCProjectFile(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string) string {
+func mounRiverCProjectFile(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string, usePrintfFloat ...bool) string {
+	printfFloat := len(usePrintfFloat) > 0 && usePrintfFloat[0]
 	name := l.ProjectName
 	if name == "" {
 		name = "tilemcu_project"
@@ -418,7 +419,7 @@ func mounRiverCProjectFile(p *Project, l platformLayout, linkerPath, march, abi 
 	b.WriteString("                </option>\n")
 	b.WriteString(opt("c.linker.nostart", "true", "boolean"))
 	b.WriteString(opt("c.linker.usenewlibnano", "true", "boolean"))
-	b.WriteString(opt("c.linker.useprintffloat", "true", "boolean"))
+	b.WriteString(boolOpt("c.linker.useprintffloat", printfFloat))
 	b.WriteString(opt("c.linker.usenewlibnosys", "true", "boolean"))
 	b.WriteString("                <option IS_BUILTIN_EMPTY=\"false\" IS_VALUE_EMPTY=\"true\" id=\"" + mrsOptBase + "c.linker.otherobjs.16994550\" name=\"Other objects\" superClass=\"" + mrsOptBase + "c.linker.otherobjs\" useByScannerDiscovery=\"false\" valueType=\"userObjs\"/>\n")
 	b.WriteString("                <option IS_BUILTIN_EMPTY=\"false\" IS_VALUE_EMPTY=\"true\" id=\"" + mrsOptBase + "c.linker.flags.1125808200\" name=\"Linker flags (-Xlinker [option])\" superClass=\"" + mrsOptBase + "c.linker.flags\" useByScannerDiscovery=\"false\" valueType=\"stringList\"/>\n")
@@ -440,7 +441,7 @@ func mounRiverCProjectFile(p *Project, l platformLayout, linkerPath, march, abi 
 	b.WriteString("                </option>\n")
 	b.WriteString(opt("cpp.linker.nostart", "true", "boolean"))
 	b.WriteString(opt("cpp.linker.usenewlibnano", "true", "boolean"))
-	b.WriteString(opt("cpp.linker.useprintffloat", "true", "boolean"))
+	b.WriteString(boolOpt("cpp.linker.useprintffloat", printfFloat))
 	b.WriteString("              </tool>\n")
 
 	b.WriteString("              <tool id=\"" + mrsArchiverID + "\" name=\"GNU RISC-V Cross Archiver\" superClass=\"ilg.gnumcueclipse.managedbuild.cross.riscv.tool.archiver\"/>\n")
@@ -621,14 +622,14 @@ func mounRiverLaunchFile(p *Project, l platformLayout) string {
 	return b.String()
 }
 
-func mounRiverProjectFiles(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string) []GeneratedFile {
+func mounRiverProjectFiles(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string, usePrintfFloat ...bool) []GeneratedFile {
 	name := l.ProjectName
 	if name == "" {
 		name = "tilemcu_project"
 	}
 	return []GeneratedFile{
 		{Path: ".project", Content: mounRiverProjectFile(l)},
-		{Path: ".cproject", Content: mounRiverCProjectFile(p, l, linkerPath, march, abi, includes, defines)},
+		{Path: ".cproject", Content: mounRiverCProjectFile(p, l, linkerPath, march, abi, includes, defines, usePrintfFloat...)},
 		{Path: ".template", Content: mounRiverTemplateFile(p, l)},
 		{Path: ".launch", Content: mounRiverLaunchFile(p, l)},
 		{Path: name + ".wvproj", Content: ""},

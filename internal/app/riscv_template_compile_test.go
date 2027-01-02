@@ -281,7 +281,7 @@ func TestRiscvCompileAllTemplates(t *testing.T) {
 	only := strings.TrimSpace(os.Getenv("TILEMCU_RISCV_ONLY"))
 	reportPath := strings.TrimSpace(os.Getenv("TILEMCU_RISCV_REPORT"))
 	if reportPath == "" {
-		reportPath = filepath.Join(`D:\tilemcu`, "riscv_template_test_report.json")
+		reportPath = filepath.Join(os.TempDir(), "tilemcu-riscv-template-report.json")
 	}
 
 	type job struct {

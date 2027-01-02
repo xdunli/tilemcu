@@ -1094,6 +1094,17 @@ func arduinoProjectFiles(p *Project, gen *GeneratedProject, layout platformLayou
 		if !arduinoSketchSourceAllowed(fp) {
 			continue
 		}
+		// STM32duino core already ships the ST HAL/CMSIS implementation
+		// (SrcWrapper + CMSIS headers) and system_stm32xxxx.c. Pulling our
+		// vendored Drivers/ copies too would define HAL_* twice at link time.
+		if arduinoSTM32FamilyDefine(p) != "" {
+			low := strings.ToLower(fp)
+			if strings.HasPrefix(fp, "Drivers/") ||
+				(strings.HasPrefix(fp, "Core/Inc/") && strings.HasSuffix(low, "_hal_conf.h")) ||
+				(strings.HasPrefix(fp, "Core/Src/") && strings.HasPrefix(strings.ToLower(path.Base(fp)), "system_stm32")) {
+				continue
+			}
+		}
 		base := path.Base(fp)
 		pairKey := strings.ToLower(base) + "\x00" + f.Content
 		if seenPair[pairKey] {
@@ -1169,6 +1180,12 @@ func arduinoProjectFiles(p *Project, gen *GeneratedProject, layout platformLayou
 			}
 			return line
 		})
+		if fam := arduinoSTM32FamilyDefine(p); fam != "" {
+			if strings.EqualFold(c.base, "bsp_stm32.c") {
+				content = stm32ArduinoBSPForExport(content)
+			}
+			content = fam + content
+		}
 		files = append(files, GeneratedFile{Path: sketchDir + "/" + c.outName, Content: content})
 	}
 	chip := ChipByName(p.Chip)
@@ -1191,6 +1208,9 @@ func arduinoProjectFiles(p *Project, gen *GeneratedProject, layout platformLayou
 	ino.WriteString("#include <Arduino.h>\n\n")
 	ino.WriteString("void setup() {\n  /* TileMCU 应用入口在 main.c 的 main()，此处保持为空。 */\n}\n\n")
 	ino.WriteString("void loop() {\n  /* main() 内的 TileMCU 主循环不会返回，这里不会被执行。 */\n}\n")
+	if arduinoSTM32FamilyDefine(p) != "" {
+		files = append(files, GeneratedFile{Path: sketchDir + "/bsp_stm32_arduino_glue.cpp", Content: stm32ArduinoBSPGlueSource})
+	}
 	files = append(files, GeneratedFile{Path: sketchDir + "/" + sketchName + ".ino", Content: ino.String()})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
@@ -1199,8 +1219,8 @@ func arduinoProjectFiles(p *Project, gen *GeneratedProject, layout platformLayou
 	rb.WriteString("## Arduino IDE 工程（STM32duino Sketch）\n\n")
 	rb.WriteString("- 打开方式：用 Arduino IDE 打开 `" + sketchDir + "/" + sketchName + ".ino`（文件夹名与 `.ino` 同名，可直接打开）。\n")
 	rb.WriteString("- 开发板核心：" + arduinoBoardHint(p) + "。\n")
-	rb.WriteString("- 说明：已将 `Core/Src`、`Core/Inc`、`drivers` 等项目源码扁平化放进 Sketch 目录，头文件统一加 `tilemcu_` 前缀避免与 STM32duino 核心同名头文件冲突；已排除 `Core/Startup`、`Core/Linker`、Keil/IAR/CMake/Makefile 配置、与核心冲突的 `syscalls_gcc.c` / `tilemcu_cmsis_gcc.c`，以及 HAL `*_template.c/.h` 模板文件。\n")
-	rb.WriteString("- 工程保留 TileMCU 生成的 HAL、BSP 与 `main()` 入口，STM32duino 核心负责提供启动文件与链接脚本；`setup()/loop()` 为空是预期设计，业务代码请继续在 TileMCU 中修改后重新导出。\n")
+	rb.WriteString("- 说明：已将 `Core/Src`、`Core/Inc`、`drivers` 等项目源码扁平化放进 Sketch 目录，头文件统一加 `tilemcu_` 前缀避免与 STM32duino 核心同名头文件冲突；已排除 `Core/Startup`、`Core/Linker`、Keil/IAR/CMake/Makefile 配置、与核心冲突的 `syscalls_gcc.c` / `tilemcu_cmsis_gcc.c`、HAL `*_template.c/.h` 模板文件，以及 `Drivers/` 下的 ST HAL/CMSIS 源码与 `*_hal_conf.h`/`system_stm32*.c`（直接复用 STM32duino 核心自带 HAL，避免重复符号）。\n")
+	rb.WriteString("- 工程保留 TileMCU 生成的 `main()` 入口与 `bsp_stm32.c`，STM32duino 核心负责提供启动文件、链接脚本与 HAL 实现；`setup()/loop()` 为空是预期设计，业务代码请继续在 TileMCU 中修改后重新导出。\n")
 	rb.WriteString("- 上传：根据开发板选择 ST-Link 或串口下载；若 Flash/RAM 识别不对，请在开发板菜单选择与芯片容量一致的 Board part number。\n")
 	return files, rb.String()
 }
@@ -1296,8 +1316,16 @@ func esp8266ArduinoProjectFiles(p *Project, gen *GeneratedProject) ([]GeneratedF
 	})
 	files = append(files, GeneratedFile{
 		Path:    sketchDir + "/tilemcu_esp8266_runtime.cpp",
-		Content: esp8266ArduinoRuntimeSource,
+		Content: esp8266ArduinoRuntimeSource + esp8266ArduinoBSPHooksSource,
 	})
+	// Reuse the pruned component BSP (sensor/OLED drivers and dispatcher) as a
+	// C translation unit; the Arduino runtime above owns the platform HAL.
+	if bsp := esp8266ComponentBSPForExport(p); bsp != "" {
+		files = append(files, GeneratedFile{
+			Path:    sketchDir + "/bsp_components.c",
+			Content: bsp,
+		})
+	}
 	var ino strings.Builder
 	ino.WriteString("/*\n")
 	ino.WriteString(" * " + p.Name + " - TileMCU ESP8266 原生网络 Arduino IDE sketch\n")

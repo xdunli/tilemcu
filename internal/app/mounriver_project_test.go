@@ -141,7 +141,7 @@ func TestMounRiverProjectCH32V307(t *testing.T) {
 		}
 	}
 	linkerScript := files["Core/Linker/generated_flash.ld"]
-	if !strings.Contains(linkerScript, "KEEP(*(.init))") {
+	if !strings.Contains(linkerScript, "KEEP(*(SORT_NONE(.init)))") {
 		t.Fatalf("RISC-V linker script should keep .init with valid syntax:\n%s", linkerScript)
 	}
 	if !strings.Contains(linkerScript, "FLASH (rx)  : ORIGIN = 0x00000000") {
@@ -397,20 +397,19 @@ func TestCH32VRealHardwareP0Fixes(t *testing.T) {
 	for _, want := range []string{
 		".option norelax",
 		"la gp, __global_pointer$",
-		"la sp, _estack",
+		"la sp, _eusrstack",
 	} {
 		if !strings.Contains(startup, want) {
 			t.Fatalf("CH32V startup missing %q:\n%s", want, startup)
 		}
 	}
 	cproj := files[".cproject"]
-	for _, want := range []string{
+	for _, opt := range []string{
 		"ilg.gnumcueclipse.managedbuild.cross.riscv.option.c.linker.useprintffloat",
 		"ilg.gnumcueclipse.managedbuild.cross.riscv.option.cpp.linker.useprintffloat",
-		`value="true" valueType="boolean"`,
 	} {
-		if !strings.Contains(cproj, want) {
-			t.Fatalf("CH32V .cproject missing %q", want)
+		if !regexp.MustCompile(`option id="` + regexp.QuoteMeta(opt) + `\.\d+"[^>]*value="false" valueType="boolean"`).MatchString(cproj) {
+			t.Fatalf("CH32V .cproject should disable float printf option %q:\n%s", opt, cproj)
 		}
 	}
 	bsp := files["Core/Src/bsp_arch.c"]

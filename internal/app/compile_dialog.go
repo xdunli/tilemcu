@@ -163,7 +163,7 @@ func (a *App) compileDialog(c *ui.Context, p palette) {
 	if !a.compileOpen {
 		return
 	}
-	ui.DialogBase(c, &a.compileOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.compileOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

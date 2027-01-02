@@ -550,17 +550,26 @@ func compileProjectSyntaxOnly(p *Project, preferred string) *CompileResult {
 		return res
 	}
 
-	// Keil C51/C351 (8051) sources use sfr/sbit and cannot be parsed by host
+	// Keil C51/C251 (8051/251) sources use sfr/sbit and cannot be parsed by host
 	// gcc/armclang. Keep the exported files and point at the preserved original
 	// Keil project instead of reporting hundreds of bogus syntax errors.
-	if comp.Family == "hostgcc" && !chipIsCortexM(core) && (proj.Settings.Toolchain == "c51" || projectNeedsC51Toolchain(proj, buildRoot)) {
+	if comp.Family == "hostgcc" && !chipIsCortexM(core) &&
+		(is8051Project(proj) || strings.EqualFold(proj.Settings.Toolchain, "c51") || projectNeedsC51Toolchain(proj, buildRoot)) {
 		res.Skipped = append(res.Skipped, "c51-compiler")
-		res.Message = fmt.Sprintf("未生成固件：当前是 Keil C51/C351（8051）工程，主机 GCC 不支持 sfr/sbit 语法；请用 Keil C51 / 长缨-I 打开原工程（%s）编译。本次仅在临时目录检查，未改动导出目录和源码。", originalKeilProjectFile(proj.ImportedFiles))
+		res.Message = fmt.Sprintf("未生成固件：当前是 Keil C51/C251（8051/251）工程，主机 GCC 不支持 sfr/sbit 语法；请用 Keil C51/C251 打开原工程（%s）编译。本次仅在临时目录检查，未改动导出目录和源码。", originalKeilProjectFile(proj.ImportedFiles))
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
 
 	gp := GenerateProjectForTarget(proj)
+	if comp.Family == "hostgcc" && gp != nil && gp.RealSDK && gp.SDKID == "esp-idf" {
+		// ESP-IDF projects include esp-idf headers and target intrinsics that
+		// host GCC does not ship; avoid reporting bogus missing-header errors.
+		res.Skipped = append(res.Skipped, "esp-idf-compiler")
+		res.Message = "未生成固件：当前是 ESP-IDF 工程，主机 GCC 缺少 ESP-IDF 头文件与目标架构内建函数；请安装 ESP-IDF 工具链后用 idf.py build 编译。本次仅在临时目录检查，未改动导出目录和源码。"
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
 	layout := platformLayoutFor(proj, gp.Files)
 	sources := []string{}
 	seenSrc := map[string]bool{}
