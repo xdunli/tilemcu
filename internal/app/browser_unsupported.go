@@ -115,7 +115,7 @@ func (a *App) browserUnsupportedDialog(c *ui.Context, p palette) {
 		a.browserUnsupportedOpen = false
 		a.browserUnsupportedDetail = ""
 	}
-	ui.DialogBase(c, &a.browserUnsupportedOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.browserUnsupportedOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.54))
 		modalCard(c, panel, p, 600, 430)
 		panel.Children(func() {

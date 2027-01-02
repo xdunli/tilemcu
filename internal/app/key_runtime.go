@@ -28,6 +28,10 @@ typedef struct {
     unsigned char pending_click;
     unsigned char pending_second;
     unsigned char event;
+    unsigned char queue[8];
+    unsigned char q_head;
+    unsigned char q_tail;
+    unsigned char q_count;
     unsigned debounce_ms;
     unsigned long_ms;
     unsigned double_ms;
@@ -72,6 +76,9 @@ static unsigned long tile_key_elapsed(unsigned long now, unsigned long then)
 {
     return (unsigned long)(now - then);
 }
+
+void tile_key_scan(void);
+void tile_keypad_scan(void);
 
 static int tile_key_is_pressed(const tile_key_state_t *k)
 {
@@ -140,11 +147,19 @@ void tile_key_init(int index, const char *pin, int active_high, int pull_mode,
     k->raw_since = now;
     k->press_since = now;
     k->release_since = now;
+#ifndef __C51__
+    tile_background_register(tile_key_scan);
+#endif
 }
 
 static void tile_key_emit(tile_key_state_t *k, int event)
 {
     k->event = (unsigned char)event;
+    if (k->q_count < 8U) {
+        k->queue[k->q_tail] = (unsigned char)event;
+        k->q_tail = (unsigned char)((k->q_tail + 1U) & 7U);
+        k->q_count++;
+    }
 }
 
 static void tile_key_scan_one(tile_key_state_t *k, unsigned long now)
@@ -262,6 +277,9 @@ void tile_keypad_init(const char *rows, const char *cols, int active_high,
     p->raw_since = now;
     p->press_since = now;
     p->release_since = now;
+#ifndef __C51__
+    tile_background_register(tile_keypad_scan);
+#endif
 }
 
 static void tile_keypad_press(tile_keypad_state_t *p, unsigned char key, unsigned long now)
@@ -368,7 +386,13 @@ int tile_key_event(int index)
     tile_key_scan();
     k = &g_tile_keys[index];
     if (!k->configured) return TILE_KEY_EVENT_NONE;
-    ev = (int)k->event;
+    if (k->q_count > 0U) {
+        ev = (int)k->queue[k->q_head];
+        k->q_head = (unsigned char)((k->q_head + 1U) & 7U);
+        k->q_count--;
+    } else {
+        ev = TILE_KEY_EVENT_NONE;
+    }
     k->event = TILE_KEY_EVENT_NONE;
     return ev;
 }

@@ -26,13 +26,13 @@ import (
 )
 
 const (
-	defaultCSV             = `D:\tilemcu-gap-catalog\TileMCU-真实器件缺口清单-10000.csv`
-	defaultSDKCSV          = `D:\tilemcu-gap-catalog\TileMCU-官方SDK与调用说明补齐清单.csv`
-	defaultProbCSV         = `D:\tilemcu-gap-catalog\TileMCU-缺口模组字段问题清单.csv`
-	defaultSensorFamilyCSV = `D:\tilemcu-gap-catalog\TileMCU-缺口传感器家族说明.csv`
-	defaultSensorModelCSV  = `D:\tilemcu-gap-catalog\TileMCU-缺口传感器型号明细-含SDK建议.csv`
-	defaultPartDescCSV     = `D:\tilemcu-gap-catalog\TileMCU-缺口芯片与元器件分类说明.csv`
-	defaultCommunityCSV    = `D:\tilemcu-gap-catalog\TileMCU-社区开源资料核验清单.csv`
+	defaultCSV             = `gap-catalog/TileMCU-真实器件缺口清单-10000.csv`
+	defaultSDKCSV          = `gap-catalog/TileMCU-官方SDK与调用说明补齐清单.csv`
+	defaultProbCSV         = `gap-catalog/TileMCU-缺口模组字段问题清单.csv`
+	defaultSensorFamilyCSV = `gap-catalog/TileMCU-缺口传感器家族说明.csv`
+	defaultSensorModelCSV  = `gap-catalog/TileMCU-缺口传感器型号明细-含SDK建议.csv`
+	defaultPartDescCSV     = `gap-catalog/TileMCU-缺口芯片与元器件分类说明.csv`
+	defaultCommunityCSV    = `gap-catalog/TileMCU-社区开源资料核验清单.csv`
 )
 
 type row struct {
@@ -1542,15 +1542,24 @@ func makeSensorFamily(cat2 string, items []row, idx int, refs map[string]sensorR
 		summary += "官方资料见 " + ref.OfficialSDK
 	}
 	summary += "；共 " + strconv.Itoa(len(items)) + " 款型号"
+	canInit, canRead := true, true
+	readChannels := "value / raw / temperature / humidity / pressure / distance / current / voltage"
+	writeChannels := "value / on_off / angle / speed / color / text"
+	if id == "gap_parts_s17" {
+		// 图像传感器（MIPI/DVP/CCD）需要专用采集 SDK 与帧缓冲，当前 BSP
+		// 仅保留目录占位、无法初始化或读取像素；不要对外宣称可读。
+		canInit, canRead = false, false
+		readChannels, writeChannels = "", ""
+	}
 	return sensorFamily{
 		ID: id, Group: "缺口目录传感器 / " + cat2, Name: cat2 + "（缺口目录）",
 		Interface: iface, Models: strings.Join(models, " / "),
 		Summary:     summary,
 		OfficialSDK: ref.OfficialSDK, OfficialURL: ref.OfficialURL, UsageNote: ref.UsageNote,
-		CanInit: true, CanRead: true, CanWrite: false,
+		CanInit: canInit, CanRead: canRead, CanWrite: false,
 		DefaultBus: def.Bus, DefaultPin: def.Pin, DefaultPin2: def.Pin2, DefaultAddr: def.Addr,
-		ReadChannels:  "value / raw / temperature / humidity / pressure / distance / current / voltage",
-		WriteChannels: "value / on_off / angle / speed / color / text",
+		ReadChannels:  readChannels,
+		WriteChannels: writeChannels,
 	}
 }
 

@@ -77,13 +77,17 @@ func Main() {
 	syncMyGoLocale(activeLocaleCode())
 	app := newApp()
 	incomingTemplateShare := false
+	incomingInviteCode := ""
 	if isBrowserRuntime() {
+		installBrowserCloseMarker()
 		// Start fetching the lightweight chip catalogue chunk immediately so
 		// it can update the picker live once the UI is visible.
 		requestLazyAsset(lazyAssetKindChipCatalog, nil)
-		if _, found, _ := ParseTemplateShareLink(browserPageURL()); found {
+		pageURL := browserPageURL()
+		if _, found, _ := ParseTemplateShareLink(pageURL); found {
 			incomingTemplateShare = true
 		}
+		incomingInviteCode = parseInviteCodeFromURL(pageURL)
 	}
 	var queued []string
 	for _, arg := range os.Args[1:] {
@@ -93,17 +97,33 @@ func Main() {
 		}
 	}
 	pendingBrowserRestore := false
-	if isBrowserRuntime() && len(queued) == 0 && !incomingTemplateShare {
+	if isBrowserRuntime() && len(queued) == 0 && !incomingTemplateShare && incomingInviteCode == "" {
 		// Restoring a project that uses a catalogue-only chip requires the
 		// chip chunk first; defer it until the UI is up and the chunk lands.
 		// A template share link takes priority over restoring the last session.
-		pendingBrowserRestore = true
+		// 浏览器端已恢复崩溃草稿时直接留在编辑器，不再显示导览台。
+		pendingBrowserRestore = !app.recoveredDraftAtStartup
 	}
 	if len(queued) == 0 && !isBrowserRuntime() {
-		// Reopen the project that was open when the app last closed. A
-		// recovered autosave draft takes priority over the on-disk file.
-		app.restoreStartupSession()
+		// 上一次正常关闭 -> 下次打开进入导览台；异常退出 -> 自动恢复工程编辑器。
+		// 崩溃草稿（recoveredDraftAtStartup）优先，直接进入编辑器。
+		if !app.recoveredDraftAtStartup && !app.restoreStartupSession() {
+			app.showHome()
+		}
 	}
+	if isBrowserRuntime() && pendingBrowserRestore {
+		// 浏览器端先显示导览台；若检测到上次异常退出的活跃会话且芯片目录
+		// 就绪，再恢复编辑器（adoptProject 会把 homeOpen 置回 false）。
+		app.showHome()
+	}
+	if isBrowserRuntime() && incomingInviteCode != "" {
+		// 邀请海报落地页：先进入导览台，再在 Window ready 后弹出已预填
+		// 邀请码的注册框。
+		app.showHome()
+	}
+	// Prepare the large model-block search index off the UI thread shortly
+	// after launch so the first palette search does not stall a frame.
+	app.startBackgroundWarmup()
 
 	mygo.App.WhenReady(func() {
 		opts := mygo.WindowOptions{
@@ -151,7 +171,20 @@ func Main() {
 		if len(iconPNG) > 0 {
 			_ = app.win.SetIcon(iconPNG)
 		}
+		if incomingInviteCode != "" && !app.cloud.hasSession {
+			// Poster QR landing link: pre-fill the invite code and open the
+			// register dialog so a scan can be completed in one step.
+			app.openAuthDialogForInvite(incomingInviteCode)
+		}
 		go app.initLanguageRuntime()
+		if app.cloud.hasSession {
+			// 已登录用户启动后在后台刷新用户信息、云端工程与邀请码，
+			// 不阻塞首屏渲染。
+			go app.refreshCloudAsync(false)
+		}
+		// 云控配置（更新、公告、协议、关于页）：启动立即检查一次，之后按服务端
+		// 下发间隔不定时轮询；桌面端才有更新提示，WASM 端只拉公告/协议/关于。
+		go app.startRemoteMonitor()
 		if !isBrowserRuntime() {
 			startDesktopSDKIndexRefresh(app)
 			app.prefetchGeneratedSDKPack()
@@ -199,20 +232,18 @@ func Main() {
 			}()
 		}
 		app.win.OnClose(func(e *mygo.CloseEvent) {
-			if app.forceClose || !app.projectDirty {
-				// Remember which project was open so the next launch reopens it.
-				app.rememberLastSession()
-				// Clean projects never have unsaved work worth recovering; make
-				// sure a stale recovery draft is not mistaken for a crash next time.
-				if !app.projectDirty {
-					app.clearAutoSaveDraft()
-				}
+			if app.forceClose || !app.projectDirty || app.homeOpen {
+				// 正常关闭：标记会话已正常结束并清掉自动保存草稿，下次启动
+				// 固定进入导览台。停留在导览台时，隐藏的编辑器状态也按正常
+				// 关闭处理，避免 alt+F4 / 关闭按钮残留草稿被误判为崩溃恢复。
+				app.markLastSessionClosedCleanly()
+				app.clearAutoSaveDraft()
 				return
 			}
 			e.PreventDefault()
 			app.guardUnsaved("退出 TileMCU（未保存的修改将丢失）", func() {
 				app.clearAutoSaveDraft()
-				app.rememberLastSession()
+				app.markLastSessionClosedCleanly()
 				app.forceClose = true
 				if app.win != nil {
 					app.win.Close()

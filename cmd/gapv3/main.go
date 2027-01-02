@@ -1,5 +1,5 @@
 // Command gapv3 builds the third real-device parts catalog batch (gap_parts_v3)
-// from the live-enriched expansion ledger (D:\tilemcu-gap-catalog\ledger\expansion).
+// from the live-enriched expansion ledger (gap-catalog/ledger/expansion).
 //
 // It is deterministic and idempotent:
 //
@@ -43,9 +43,9 @@ import (
 )
 
 const (
-	defaultItems    = `D:\tilemcu-gap-catalog\ledger\expansion\N_EXPANSION\items.jsonl`
-	defaultEnriched = `D:\tilemcu-gap-catalog\ledger\expansion\enriched_live.jsonl`
-	defaultRawGlob  = `D:\tilemcu-gap-catalog\ledger\expansion\raw_cat_*.jsonl`
+	defaultItems    = `gap-catalog/ledger/expansion/N_EXPANSION/items.jsonl`
+	defaultEnriched = `gap-catalog/ledger/expansion/enriched_live.jsonl`
+	defaultRawGlob  = `gap-catalog/ledger/expansion/raw_cat_*.jsonl`
 	defaultLimit    = 11242
 
 	// accessDate is the observation date of the LCSC/JLCPCB live snapshot and

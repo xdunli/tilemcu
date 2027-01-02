@@ -24,6 +24,10 @@ func (a *App) view(c *ui.Context) {
 	p := a.currentPalette()
 	c.SetTheme(p.Theme())
 	c.SetMenuPresentation(ui.PopoverMenus)
+	if a.onboarding.active {
+		a.onboarding.targets = map[string]ui.Rect{}
+		a.syncOnboardingProgress()
+	}
 
 	if a.pendingToast != "" {
 		msg := a.pendingToast
@@ -32,94 +36,100 @@ func (a *App) view(c *ui.Context) {
 	}
 
 	// Global shortcuts.
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Cmd, ui.KeyY) {
-		a.redoAction()
-	} else if c.Shortcut(ui.Cmd, ui.KeyZ) {
-		a.undoAction()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyO) && !a.anyModalOpen() {
-		a.startImport()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) && !a.anyModalOpen() {
-		a.startOpenProject()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyE) && !a.anyModalOpen() {
-		a.startExport()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.anyModalOpen() {
-		a.openAIModal()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyK) && !a.anyModalOpen() {
-		a.openChipPicker("header")
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) && !a.anyModalOpen() {
-		a.openSearchDialog()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyH) && !a.anyModalOpen() {
-		a.openSearchDialog()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyP) && !a.anyModalOpen() {
-		a.openCommandPalette()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyP) && !a.anyModalOpen() {
-		a.openCommandPalette()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyI) && !a.anyModalOpen() {
-		a.openQuickInsertPalette()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) && !a.anyModalOpen() {
-		a.openSerialDialog()
-	}
-	if c.Shortcut(0, ui.KeyF7) && !a.anyModalOpen() {
-		a.startCompile()
-	}
-	if c.Shortcut(0, ui.KeyF8) && !a.anyModalOpen() {
-		a.triggerBuildFlashShortcut()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyS) && !a.anyModalOpen() {
-		a.startSaveProject(true)
-	} else if c.Shortcut(ui.Cmd, ui.KeyS) {
-		if a.sourceOpen {
-			if !a.sourceReadOnly {
-				a.saveSourceFile()
+	if a.homeOpen {
+		if !a.anyModalOpen() && (c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) || c.Shortcut(ui.Cmd, ui.KeyO)) {
+			a.homeStartOpen()
+		}
+	} else {
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Cmd, ui.KeyY) {
+			a.redoAction()
+		} else if c.Shortcut(ui.Cmd, ui.KeyZ) {
+			a.undoAction()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyO) && !a.anyModalOpen() {
+			a.startImport()
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) && !a.anyModalOpen() {
+			a.startOpenProject()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyE) && !a.anyModalOpen() {
+			a.startExport()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyB) && !a.anyModalOpen() {
+			a.openAIModal()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyK) && !a.anyModalOpen() {
+			a.openChipPicker("header")
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyF) && !a.anyModalOpen() {
+			a.openSearchDialog()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyH) && !a.anyModalOpen() {
+			a.openSearchDialog()
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyP) && !a.anyModalOpen() {
+			a.openCommandPalette()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyP) && !a.anyModalOpen() {
+			a.openCommandPalette()
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyI) && !a.anyModalOpen() {
+			a.openQuickInsertPalette()
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) && !a.anyModalOpen() {
+			a.openSerialDialog()
+		}
+		if c.Shortcut(0, ui.KeyF7) && !a.anyModalOpen() {
+			a.startCompile()
+		}
+		if c.Shortcut(0, ui.KeyF8) && !a.anyModalOpen() {
+			a.triggerBuildFlashShortcut()
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyS) && !a.anyModalOpen() {
+			a.startSaveProject(true)
+		} else if c.Shortcut(ui.Cmd, ui.KeyS) {
+			if a.sourceOpen {
+				if !a.sourceReadOnly {
+					a.saveSourceFile()
+				}
+			} else if !a.anyModalOpen() {
+				a.startSaveProject(false)
 			}
-		} else if !a.anyModalOpen() {
-			a.startSaveProject(false)
 		}
-	}
-	// Delete / Backspace removes the focused canvas selection. Focused text
-	// fields consume these keys first, so editing a parameter never deletes a
-	// block. Guarded by the modal check so dialogs keep their own editing keys.
-	if !a.anyModalOpen() && a.linkFromID != "" && c.Shortcut(0, ui.KeyEscape) {
-		a.clearLinkState()
-		a.status = "已取消端点连线"
-	}
-	if !a.anyModalOpen() && (c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace)) {
-		a.deleteSelectionAction()
-	}
-	// Block clipboard shortcuts only on the canvas and while a text field is
-	// not focused, so editing parameter/source text keeps normal edit keys.
-	if !a.anyModalOpen() && a.centerTab == 0 && !c.FocusTakesText() {
-		if c.Shortcut(ui.Cmd, ui.KeyC) {
-			a.copySelectedBlocks(false)
+		// Delete / Backspace removes the focused canvas selection. Focused text
+		// fields consume these keys first, so editing a parameter never deletes a
+		// block. Guarded by the modal check so dialogs keep their own editing keys.
+		if !a.anyModalOpen() && a.linkFromID != "" && c.Shortcut(0, ui.KeyEscape) {
+			a.clearLinkState()
+			a.status = "已取消端点连线"
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyX) {
-			a.cutSelectedBlocks()
+		if !a.anyModalOpen() && (c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace)) {
+			a.deleteSelectionAction()
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyV) {
-			a.pasteClipboard(false, 0, 0)
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyD) {
-			a.duplicateSelectedBlock()
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyA) {
-			a.selectAllCanvasBlocks()
-		}
-		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
-			a.connectSelectedBlocks()
-		}
-		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyK) {
-			a.selectSimilarBlocksAction()
+		// Block clipboard shortcuts only on the canvas and while a text field is
+		// not focused, so editing parameter/source text keeps normal edit keys.
+		if !a.anyModalOpen() && a.centerTab == 0 && !c.FocusTakesText() {
+			if c.Shortcut(ui.Cmd, ui.KeyC) {
+				a.copySelectedBlocks(false)
+			}
+			if c.Shortcut(ui.Cmd, ui.KeyX) {
+				a.cutSelectedBlocks()
+			}
+			if c.Shortcut(ui.Cmd, ui.KeyV) {
+				a.pasteClipboard(false, 0, 0)
+			}
+			if c.Shortcut(ui.Cmd, ui.KeyD) {
+				a.duplicateSelectedBlock()
+			}
+			if c.Shortcut(ui.Cmd, ui.KeyA) {
+				a.selectAllCanvasBlocks()
+			}
+			if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
+				a.connectSelectedBlocks()
+			}
+			if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyK) {
+				a.selectSimilarBlocksAction()
+			}
 		}
 	}
 
@@ -136,6 +146,15 @@ func (a *App) view(c *ui.Context) {
 	})
 	root.Children(func() {
 		winW, _ := c.Size()
+		if a.homeOpen {
+			if isMobileLayoutWidth(winW) {
+				a.homeMobile(c, p, winW)
+			} else {
+				a.windowTitleBar(c, p)
+				a.homeView(c, p, winW)
+			}
+			return
+		}
 		if isMobileLayoutWidth(winW) {
 			a.mobileHeader(c, p)
 			a.mobileMain(c, p)
@@ -176,6 +195,29 @@ func (a *App) view(c *ui.Context) {
 		a.sdkDownloadCorner(c, p)
 	})
 
+	if a.homeOpen {
+		// 导览台只需要与工程打开/新建、引导、未保存确认和用户系统相关的弹窗。
+		a.guideDialog(c, p)
+		a.templateDialog(c, p)
+		a.templateSaveDialog(c, p)
+		a.browserUnsupportedDialog(c, p)
+		a.cloudAuthDialog(c, p)
+		a.cloudUserCenterDialog(c, p)
+		a.cloudDeactivateDialog(c, p)
+		a.invitePosterDialog(c, p)
+		a.cloudConfirmDialog(c, p)
+		a.remoteUpdateDialog(c, p)
+		a.remoteChangelogDialog(c, p)
+		a.remoteAnnouncementDialog(c, p)
+		a.cloudLegalDialog(c, p)
+		a.remoteAnnouncementCenterDialog(c, p)
+		// 未保存确认弹窗必须最后渲染，才能盖在可能触发 guardUnsaved 的
+		// 用户中心 / 云端恢复弹窗之上，避免确认框被遮挡。
+		a.unsavedDialog(c, p)
+		a.renderOnboardingUI(c, p)
+		return
+	}
+
 	a.pinoutDialog(c, p)
 	a.sourceDialog(c, p)
 	a.guideDialog(c, p)
@@ -185,7 +227,6 @@ func (a *App) view(c *ui.Context) {
 	a.versionDialog(c, p)
 	a.compileDialog(c, p)
 	a.exportDialog(c, p)
-	a.unsavedDialog(c, p)
 	a.chipPickerDialog(c, p)
 	a.renameDialog(c, p)
 	a.batchParamDialog(c, p)
@@ -202,6 +243,19 @@ func (a *App) view(c *ui.Context) {
 	a.mobileCodePickerDialog(c, p)
 	a.mobileContextDialog(c, p)
 	a.browserUnsupportedDialog(c, p)
+	a.cloudAuthDialog(c, p)
+	a.cloudUserCenterDialog(c, p)
+	a.cloudDeactivateDialog(c, p)
+	a.invitePosterDialog(c, p)
+	a.cloudConfirmDialog(c, p)
+	a.remoteUpdateDialog(c, p)
+	a.remoteChangelogDialog(c, p)
+	a.remoteAnnouncementDialog(c, p)
+	a.cloudLegalDialog(c, p)
+	a.remoteAnnouncementCenterDialog(c, p)
+	// 未保存确认弹窗最后渲染，保证盖在触发它的云端弹窗之上。
+	a.unsavedDialog(c, p)
+	a.renderOnboardingUI(c, p)
 }
 
 // ---- Header ----
@@ -212,7 +266,7 @@ func (a *App) header(c *ui.Context, p palette) {
 		// Desktop windows already show the brand mark and title in the custom
 		// title bar, so the header skips the large logo there; the web build
 		// has no custom title bar and keeps it.
-		showBrand := isBrowserRuntime()
+		showBrand := showBrandLockup(winW)
 		fixedW := float32(0)
 		fixedCount := 0
 		if showBrand {
@@ -262,6 +316,26 @@ func (a *App) header(c *ui.Context, p palette) {
 			})
 			_ = titleCol
 		}
+
+		// 返回工程导览台 + 账号入口
+		homeBtn := iconButtonCompact(c, "dashboard-line", "导览台", "返回工程导览台")
+		if homeBtn.Clicked() {
+			a.returnToHome()
+		}
+		addFixed(64)
+		acctTip := "登录 / 注册"
+		if a.cloud.hasSession {
+			acctTip = "用户中心（" + cloudUserDisplayName(a.cloud.user) + "）"
+		}
+		acctBtn := iconOnlyButton(c, "shield-keyhole-line", acctTip)
+		if acctBtn.Clicked() && !a.dialogBusy {
+			if a.cloud.hasSession {
+				a.openUserCenter(cloudTabProfile)
+			} else {
+				a.openAuthDialog("login")
+			}
+		}
+		addFixed(iconOnlyButtonW())
 
 		nameW := float32(190)
 		showName := winW >= 760
@@ -337,6 +411,11 @@ func (a *App) header(c *ui.Context, p palette) {
 				a.copyTextValue("芯片型号", a.proj.Chip)
 			}
 		})
+		if a.onboarding.active {
+			if bx, by := chipBtn.LocalToWindow(0, 0); by > 0 {
+				a.recordOnboardingTarget("chip-button", ui.Rect{X: bx, Y: by, W: approxTextWidth(chipLabel, 12) + 42, H: 34})
+			}
+		}
 		addFixed(textButtonW(chipLabel, 12))
 
 		ui.Box(c).Grow(1)
@@ -491,6 +570,11 @@ func (a *App) header(c *ui.Context, p palette) {
 				disabled: a.dialogBusy,
 				render: func() {
 					btn := iconButton(c, "export-line", "导出", expTip)
+					if a.onboarding.active {
+						if bx, by := btn.LocalToWindow(0, 0); by > 0 {
+							a.recordOnboardingTarget("export-button", ui.Rect{X: bx, Y: by, W: approxTextWidth("导出", 12) + 42, H: 34})
+						}
+					}
 					if btn.Clicked() && !a.dialogBusy {
 						a.startExport()
 					}
@@ -654,7 +738,7 @@ func (a *App) leftSidebarWith(c *ui.Context, p palette, width float32, mobile bo
 	if mobile {
 		col = col.Grow(1).FillWidth()
 	} else {
-		col = col.Width(width).Shrink(0)
+		col = col.Key("left-sidebar-pane").Width(width).Shrink(0).Transition(sidebarTransition(true))
 	}
 	col.Children(func() {
 		hideDesktopTabs := !mobile && a.isSimpleMode()
@@ -782,7 +866,7 @@ func (a *App) clearPaletteSearch() {
 }
 
 func (a *App) paletteTab(c *ui.Context, p palette) {
-	ui.Row(c).FillWidth().Height(32).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(8).Children(func() {
+	searchRow := ui.Row(c).FillWidth().Height(32).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(8).Children(func() {
 		if a.uiMode == uiModePro {
 			snippetBtn := iconOnlyButton(c, "stack-line", "代码片段库（保存 / 插入常用积木组合）")
 			if snippetBtn.Clicked() {
@@ -806,6 +890,15 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 			a.applyPaletteSearch()
 		}
 	})
+	if a.onboarding.active {
+		if bx, by := searchRow.LocalToWindow(0, 0); by > 0 {
+			w := float32(a.effectiveLeftSidebarWidth()) - 20
+			if w < 160 {
+				w = 260
+			}
+			a.recordOnboardingTarget("palette-search", ui.Rect{X: bx, Y: by, W: w, H: 34})
+		}
+	}
 	query := strings.ToLower(strings.TrimSpace(a.paletteSearch))
 	a.renderPaletteList(c, p, query)
 }
@@ -871,6 +964,17 @@ func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, lab
 	// Capture the palette row origin while the element is alive this pass; input
 	// callbacks run after the build and must not touch expired Elements.
 	bx, by := item.LocalToWindow(0, 0)
+	if a.onboarding.active && kindL == "gpio.toggle" && by > 0 {
+		rowH := float32(44)
+		if compact {
+			rowH = 34
+		}
+		w := float32(a.effectiveLeftSidebarWidth()) - 24
+		if w < 160 {
+			w = 260
+		}
+		a.recordOnboardingTarget("palette-toggle", ui.Rect{X: bx, Y: by, W: w, H: rowH})
+	}
 	item = item.HandleInput(func(ev ui.InputEvent) bool {
 		return a.paletteInput(bx, by, kindL, modL, labelL, catL, ev)
 	})
@@ -1419,6 +1523,13 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 // ---- Center area ----
 
 func (a *App) centerArea(c *ui.Context, p palette) {
+	if a.canvasOccludedByHeavyDialog() {
+		// Full-window pickers/browsers hide the editor behind their dim
+		// backdrop; skip rebuilding and painting the code/canvas body while
+		// they are open so scrolling 10k chips or 800 templates stays smooth.
+		ui.Box(c).Grow(1).FillHeight().Background(p.Bg)
+		return
+	}
 	ui.Column(c).Grow(1).FillHeight().Background(p.Bg).Children(func() {
 		a.centerToolbar(c, p)
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.Border)
@@ -1458,6 +1569,11 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 						textT(c, tb.label).FontSize(12).TextColor(col).SingleLine()
 					})
 					btn = pressState(btn, btn.Pressed(), 0.03)
+					if a.onboarding.active && tb.idx == 1 {
+						if bx, by := btn.LocalToWindow(0, 0); by > 0 {
+							a.recordOnboardingTarget("code-tab", ui.Rect{X: bx, Y: by, W: approxTextWidth("生成代码", 12) + 42, H: 30})
+						}
+					}
 					btn = btn.ContextMenu(func(m *ui.Menu) {
 						if menuItem(m, tb.icon, "切换到「"+tb.label+"」").Chosen() {
 							a.centerTab = tb.idx
@@ -1512,9 +1628,7 @@ func (a *App) centerArea(c *ui.Context, p palette) {
 		switch a.centerTab {
 		case 0:
 			canvasEl := a.canvasView(c, p)
-			if a.modeHintVisible {
-				a.modeHintOverlay(c, p, canvasEl)
-			}
+			_ = canvasEl
 		case 1:
 			motionPane(c, "center-code", func() { a.codeTab(c, p) })
 		default:
@@ -1548,7 +1662,7 @@ func (a *App) mobileCenterMenuItems(m *ui.Menu, r *Routine) {
 			}
 			m.Separator()
 		}
-		if ne := len(a.selectedEdgeSet()); ne > 0 {
+		if ne := a.selectedEdgeCount(); ne > 0 {
 			label := "删除连线"
 			if ne > 1 {
 				label = fmt.Sprintf("删除 %d 条连线", ne)
@@ -1589,7 +1703,7 @@ func (a *App) mobileCenterMenuItems(m *ui.Menu, r *Routine) {
 		if menuItem(m, "shape-line", "全选当前画布代码块").Chosen() {
 			a.selectAllCanvasBlocks()
 		}
-		if menuItem(m, "close-circle-line", "取消选择").Disabled(len(sel) == 0 && len(a.selectedEdgeSet()) == 0).Chosen() {
+		if menuItem(m, "close-circle-line", "取消选择").Disabled(len(sel) == 0 && a.selectedEdgeCount() == 0).Chosen() {
 			a.clearSelection()
 		}
 		if menuItem(m, "add-line", "新建子程序画布…").Chosen() {
@@ -1675,7 +1789,7 @@ func (a *App) simpleCenterToolbar(c *ui.Context, p palette, mobile bool) {
 				if del.Clicked() {
 					a.deleteSelectedBlock()
 				}
-			} else if len(a.selectedEdgeSet()) > 0 {
+			} else if a.selectedEdgeCount() > 0 {
 				del := iconOnlyButton(c, "delete-bin-line", "删除连线").Height(30).Width(30).Radius(7).Label(T("删除连线")).Padding(4)
 				if del.Clicked() {
 					a.deleteSelectedEdges()
@@ -1703,7 +1817,7 @@ func (a *App) simpleCenterMenuItems(m *ui.Menu, r *Routine) {
 	m.MaxWidth(320)
 	switch a.centerTab {
 	case 0:
-		if len(a.selectedBlockSet()) > 0 {
+		if a.selectedBlockCount() > 0 {
 			if menuItem(m, "file-copy-line", "复制所选代码块").Chosen() {
 				a.duplicateSelectedBlock()
 			}
@@ -1711,7 +1825,7 @@ func (a *App) simpleCenterMenuItems(m *ui.Menu, r *Routine) {
 				a.deleteSelectedBlock()
 			}
 			m.Separator()
-		} else if len(a.selectedEdgeSet()) > 0 {
+		} else if a.selectedEdgeCount() > 0 {
 			if menuItem(m, "delete-bin-line", "删除所选连线（保留积木）").Chosen() {
 				a.deleteSelectedEdges()
 			}
@@ -1736,7 +1850,7 @@ func (a *App) simpleCenterMenuItems(m *ui.Menu, r *Routine) {
 		if menuItem(m, "command-line", "命令面板…").Chosen() {
 			a.openCommandPalette()
 		}
-		if menuItem(m, "close-circle-line", "取消选择").Disabled(len(a.selectedBlockSet()) == 0 && len(a.selectedEdgeSet()) == 0).Chosen() {
+		if menuItem(m, "close-circle-line", "取消选择").Disabled(a.selectedBlockCount() == 0 && a.selectedEdgeCount() == 0).Chosen() {
 			a.clearSelection()
 		}
 	case 1:
@@ -1930,7 +2044,7 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 
 		actions := make([]overflowAction, 0, 16)
 		if b, _ := a.selectedBlock(); b != nil {
-			n := len(a.selectedBlockSet())
+			n := a.selectedBlockCount()
 			dupLabel, delLabel := "复制块", "删除块"
 			if n > 1 {
 				dupLabel = fmt.Sprintf("复制 %d 块", n)
@@ -1956,7 +2070,7 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 				},
 				run: func() { a.deleteSelectedBlock() },
 			})
-			if ne := len(a.selectedEdgeSet()); ne > 0 {
+			if ne := a.selectedEdgeCount(); ne > 0 {
 				edgeDelLabel := "删除连线"
 				if ne > 1 {
 					edgeDelLabel = fmt.Sprintf("删除 %d 条线", ne)
@@ -2006,7 +2120,7 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 				},
 				run: func() { a.toggleSelectedBlocksDisabled() },
 			})
-		} else if ne := len(a.selectedEdgeSet()); ne > 0 {
+		} else if ne := a.selectedEdgeCount(); ne > 0 {
 			label := "删除连线"
 			if ne > 1 {
 				label = fmt.Sprintf("删除 %d 条连线", ne)
@@ -2126,13 +2240,54 @@ func (a *App) centerToolbar(c *ui.Context, p palette) {
 	})
 }
 
+func (a *App) canvasOccludedByHeavyDialog() bool {
+	// Full-size pickers cover almost the entire canvas; while one is open
+	// (or springing in) skip the block/wire paint behind its dim backdrop so
+	// wheel and animation frames stay light.
+	return a.chipPickerOpen || a.templateOpen
+}
+
 func (a *App) canvasView(c *ui.Context, p palette) ui.Element {
-	wrap := ui.Box(c).Grow(1).FillWidth().Background(p.CanvasBg)
+	// Same keyed transition as the code / business panes so switching the
+	// center tab slides instead of hard-cutting in either direction.
+	wrap := ui.Box(c).Key("center-canvas").Transition(paneTransition()).Grow(1).FillWidth().Background(p.CanvasBg)
 	wrap.Children(func() {
 		winW, _ := c.Size()
 		mobile := isMobileLayoutWidth(winW)
 		canvas := ui.Box(c).Fill().Background(p.CanvasBg).Clip().Focusable()
+		if a.onboarding.active {
+			leftW := a.effectiveLeftSidebarWidth()
+			rightW := a.effectiveRightSidebarWidth()
+			if a.isSimpleMode() && !a.rightSidebarVisible() {
+				rightW = 0
+			}
+			if a.leftSidebarCollapsed {
+				leftW = 0
+			}
+			if a.rightSidebarCollapsed && !a.isSimpleMode() {
+				rightW = 0
+			}
+			cx := leftW + 5
+			cy := float32(97)
+			if mobile {
+				cx, cy = 0, 116
+			}
+			cw := winW - cx - rightW - 6
+			if cw < 200 {
+				cw = 200
+			}
+			if _, h := c.Size(); h > 0 {
+				ch := h - cy - 36
+				if ch > 120 {
+					a.recordOnboardingTarget("center-area", ui.Rect{X: cx, Y: cy, W: cw, H: ch})
+				}
+			}
+		}
 		canvas = canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
+			if a.canvasOccludedByHeavyDialog() {
+				pt.Fill(r, p.CanvasBg, 0)
+				return
+			}
 			a.drawCanvas(pt, r, p)
 		}).HandleInput(func(ev ui.InputEvent) bool {
 			return a.canvasInput(ev)
@@ -2172,12 +2327,12 @@ func (a *App) canvasView(c *ui.Context, p palette) ui.Element {
 			}
 			a.snippetMenu(m)
 			m.Separator()
-			selCount := len(a.selectedBlockSet())
+			selCount := a.selectedBlockCount()
 			a.canvasSelectionMenu(m)
 			if menuItem(m, "shape-line", "全选当前画布代码块").Chosen() {
 				a.selectAllCanvasBlocks()
 			}
-			if menuItem(m, "close-circle-line", "取消选择").Disabled(selCount == 0 && len(a.selectedEdgeSet()) == 0).Chosen() {
+			if menuItem(m, "close-circle-line", "取消选择").Disabled(selCount == 0 && a.selectedEdgeCount() == 0).Chosen() {
 				a.clearSelection()
 			}
 			m.Separator()
@@ -2528,11 +2683,21 @@ func (a *App) rightPanelMobile(c *ui.Context, p palette) {
 }
 
 func (a *App) rightPanelWith(c *ui.Context, p palette, width float32, mobile bool) {
+	if a.onboarding.active && !mobile && width > 0 {
+		winW, winH := c.Size()
+		if winW > 0 && winH > 0 {
+			y := float32(84)
+			h := winH - y - 34
+			if h > 80 {
+				a.recordOnboardingTarget("right-panel", ui.Rect{X: winW - width, Y: y, W: width, H: h})
+			}
+		}
+	}
 	col := ui.Column(c).FillHeight().Background(p.Surface).Padding(12).Gap(8)
 	if mobile {
 		col = col.Grow(1).FillWidth()
 	} else {
-		col = col.Width(width).Shrink(0)
+		col = col.Key("right-panel-pane").Width(width).Shrink(0).Transition(sidebarTransition(false))
 	}
 	col.Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -2615,16 +2780,16 @@ func (a *App) rightPanelWith(c *ui.Context, p palette, width float32, mobile boo
 func (a *App) rightPanelSimpleContent(c *ui.Context, p palette, showVars, showPins, showIssues bool) {
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 14, 2).Children(func() {
-			if selBlock, _ := a.selectedBlock(); selBlock == nil && len(a.selectedEdgeSet()) == 0 {
+			if selBlock, _ := a.selectedBlock(); selBlock == nil && a.selectedEdgeCount() == 0 {
 				if a.simpleInfoPanelOpen {
 					a.variableSection(c, p)
 					a.pinUsageSection(c, p)
 				}
 				return
 			}
-			if len(a.selectedBlockSet()) > 1 {
+			if a.selectedBlockCount() > 1 {
 				ui.Column(c).FillWidth().Padding(8, 10).Gap(3).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
-					textT(c, fmt.Sprintf("已选择 %d 个代码块", len(a.selectedBlockSet()))).FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
+					textT(c, fmt.Sprintf("已选择 %d 个代码块", a.selectedBlockCount())).FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
 				})
 			}
 			a.inspectorSection(c, p)
@@ -2809,20 +2974,20 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 				}
 			}
 			if !simple {
-				if len(a.selectedBlockSet()) == 1 && blockIsBridgeable(r, b.ID) {
+				if a.selectedBlockCount() == 1 && blockIsBridgeable(r, b.ID) {
 					bridge := iconButtonCompact(c, "git-commit-line", "删除并自动接回前后连线", "删除这个积木，同时把前后积木重新连起来").FillWidth()
 					if bridge.Clicked() {
 						a.deleteSelectedWithBridge()
 					}
 				}
-				if len(a.selectedBlockSet()) == 1 && blockIsWireable(b) {
+				if a.selectedBlockCount() == 1 && blockIsWireable(b) {
 					attach := iconButtonCompact(c, "flow-chart", "在所选后接一个积木…", "搜索并添加积木，自动接在它的后面").FillWidth()
 					if attach.Clicked() {
 						a.openQuickInsertPaletteAfterBlock(b.ID)
 					}
 				}
-				if len(a.selectedBlockSet()) > 1 {
-					batch := iconButtonCompact(c, "equalizer-line", fmt.Sprintf("批量设置 %d 个积木的公共参数…", len(a.selectedBlockSet())), "一次修改所选积木共有的参数").FillWidth()
+				if a.selectedBlockCount() > 1 {
+					batch := iconButtonCompact(c, "equalizer-line", fmt.Sprintf("批量设置 %d 个积木的公共参数…", a.selectedBlockCount()), "一次修改所选积木共有的参数").FillWidth()
 					if batch.Clicked() {
 						a.openBatchParamDialog()
 					}
@@ -2840,7 +3005,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 			}
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				dupLabel, delLabel := "复制代码块", "删除代码块"
-				if len(a.selectedBlockSet()) > 1 {
+				if a.selectedBlockCount() > 1 {
 					dupLabel, delLabel = "复制所选", "删除所选"
 				}
 				dup := iconButtonCompact(c, "file-copy-line", dupLabel, "复制选中的代码块").Grow(1)
@@ -2881,7 +3046,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 			if menuItem(m, "shape-line", "选择同类积木（Ctrl+Shift+K）").Chosen() {
 				a.selectSimilarBlocksAction()
 			}
-			if len(a.selectedBlockSet()) > 1 {
+			if a.selectedBlockCount() > 1 {
 				if menuItem(m, "map-pin-line", "批量分配空闲引脚…").Chosen() {
 					a.openBatchPinDialog()
 				}
@@ -2889,12 +3054,12 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 					a.openBatchParamDialog()
 				}
 			}
-			if len(a.selectedBlockSet()) == 1 && blockIsWireable(b) {
+			if a.selectedBlockCount() == 1 && blockIsWireable(b) {
 				if menuItem(m, "flow-chart", "在所选后接一个积木…（自动接线）").Chosen() {
 					a.openQuickInsertPaletteAfterBlock(b.ID)
 				}
 			}
-			if len(a.selectedBlockSet()) == 1 && blockIsBridgeable(r, b.ID) {
+			if a.selectedBlockCount() == 1 && blockIsBridgeable(r, b.ID) {
 				if menuItem(m, "git-commit-line", "删除所选并自动接回连线").Chosen() {
 					a.deleteSelectedWithBridge()
 				}
@@ -2905,7 +3070,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		})
 		return
 	}
-	if len(a.selectedEdgeSet()) > 0 {
+	if a.selectedEdgeCount() > 0 {
 		route := a.currentRoutine()
 		if route == nil {
 			return
@@ -3211,10 +3376,14 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 		ui.Icon(c, remixIcon("shield-check-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 		textT(c, "修复建议").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
 		if fixable > 0 {
-			fixAllBtn := buttonT(c, "一键修复").Padding(3, 7).Radius(6).FontSize(10.5).Background(p.AccentSoft).TextColor(p.Accent).Cursor(ui.CursorPointer).Tooltip(T("自动补齐初始化/字库、串联断链并迁移冲突引脚，不删除积木"))
+			fixAllBtn := buttonT(c, "").Gap(4).Padding(3, 7).Radius(6).FontSize(10.5).Background(p.AccentSoft).TextColor(p.Accent).Cursor(ui.CursorPointer).Tooltip(T("自动补齐初始化/字库、串联断链并迁移冲突引脚，不删除积木"))
 			if fixAllBtn.Clicked() {
 				a.autoFixAllProjectIssues()
 			}
+			fixAllBtn.Children(func() {
+				ui.Icon(c, remixIcon("magic-line")).FontSize(12).TextColor(p.Accent).Shrink(0)
+				textT(c, "一键修复").FontSize(10.5).TextColor(p.Accent).SingleLine()
+			})
 		}
 		if errs > 0 {
 			iconBadge(c, "error-warning-line", fmt.Sprintf("错误 %d", errs), p.Danger, p.DangerSoft)

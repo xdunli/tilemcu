@@ -139,20 +139,20 @@ func TestBrowserParityGapParts(t *testing.T) {
 		t.Fatalf("gap_parts_v2.json parts = %d, want 9000 (batch 2)", len(parts2))
 	}
 	v3Parts := GapPartsV3Catalog()
-	if len(v3Parts) != 11242 {
-		t.Fatalf("gap_parts_v3 catalog rows = %d, want 11242", len(v3Parts))
+	if len(v3Parts) != 12060 {
+		t.Fatalf("gap_parts_v3 catalog rows = %d, want 12060", len(v3Parts))
 	}
 	v4Parts := GapPartsV4Catalog()
-	if len(v4Parts) != 10231 {
-		t.Fatalf("gap_parts_v4 catalog rows = %d, want 10231", len(v4Parts))
+	if len(v4Parts) != 10049 {
+		t.Fatalf("gap_parts_v4 catalog rows = %d, want 10049", len(v4Parts))
 	}
 	if len(parts)+len(parts2)+len(v3Parts)+len(v4Parts) != len(ListParts()) {
 		t.Fatalf("gap_parts assets = %d, want len(ListParts()) = %d", len(parts)+len(parts2)+len(v3Parts)+len(v4Parts), len(ListParts()))
 	}
 
 	byDomain := CountPartsByDomain()
-	if byDomain["芯片"] != 10117 || byDomain["元器件"] != 27856 || byDomain["模组"] != 0 || byDomain["传感器"] != 0 || byDomain["MCU"] != 0 {
-		t.Fatalf("gap_parts combined domain split = %v, want 芯片=10117 元器件=27856（第三/四批仅含芯片/元器件）", byDomain)
+	if byDomain["芯片"] != 9935 || byDomain["元器件"] != 27856 || byDomain["模组"] != 436 || byDomain["传感器"] != 252 || byDomain["MCU"] != 130 {
+		t.Fatalf("gap_parts combined domain split = %v, want 芯片=9935 元器件=27856 模组=436 传感器=252 MCU=130", byDomain)
 	}
 }
 
@@ -365,7 +365,7 @@ func TestBrowserParityWebChunksGzip(t *testing.T) {
 	check("core_catalog.json.gz", len(ListModules()), len(ListComponents()))
 
 	// gap_parts.json.gz / gap_parts_v2.json.gz decode to bare []PartSpec arrays.
-	for name, want := range map[string]int{"gap_parts.json.gz": 7500, "gap_parts_v2.json.gz": 9000, "gap_parts_v4.json.gz": 10231} {
+	for name, want := range map[string]int{"gap_parts.json.gz": 7500, "gap_parts_v2.json.gz": 9000, "gap_parts_v4.json.gz": 10049} {
 		path := filepath.Join("web", "chunks", name)
 		gz, err := os.ReadFile(path)
 		if err != nil {

@@ -35,10 +35,22 @@ func resetActiveLocale() { i18n.ResetActiveLocale() }
 func mygoLocaleFor(code string) string { return i18n.MyGoLocaleFor(code) }
 func syncMyGoLocale(code string)       { i18n.SyncMyGoLocale(code) }
 
-func textT(c *ui.Context, s string) ui.Element       { return i18n.TextT(c, s) }
-func buttonT(c *ui.Context, label string) ui.Element { return i18n.ButtonT(c, label) }
+func textT(c *ui.Context, s string) ui.Element { return i18n.TextT(c, s) }
+func buttonT(c *ui.Context, label string) ui.Element {
+	return tactileButton(i18n.ButtonT(c, label), 0.03)
+}
 func primaryButtonT(c *ui.Context, label string) ui.Element {
-	return i18n.PrimaryButtonT(c, label)
+	return tactileButton(i18n.PrimaryButtonT(c, label), 0.035)
+}
+
+// tactileButton gives platform-styled buttons the same color easing and
+// press-spring feedback as the hand-built controls, so dialogs and forms do
+// not feel static next to the editor chrome.
+func tactileButton(e ui.Element, depth float32) ui.Element {
+	hovered := e.Hovered()
+	pressed := e.Pressed()
+	e = colorsOnly(e)
+	return pressHoverState(e, pressed, hovered, depth)
 }
 func checkboxT(c *ui.Context, bind *bool, label string) ui.Element {
 	return i18n.CheckboxT(c, bind, label)
