@@ -201,6 +201,7 @@ func TestOLEDShowMultilineGeneratedProjectCompiles(t *testing.T) {
 
 func TestOLEDShowMultilineInspectorRendersTextArea(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	p := NewProject("oled_multiline_ui", "STM32F103C8T6")
 	b := p.AddBlock(p.Main(), "oled.show", 100, 100)
 	b.Params["layout"] = "多行"

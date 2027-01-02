@@ -69,7 +69,7 @@ func TestGapPartsNativeTSVParityWithJSON(t *testing.T) {
 			t.Fatalf("%s native TSV differs from JSON in %d parts", label, diffs)
 		}
 	}
-	check("batch1", parseGapPartsTSV(gapPartsTSV), batch1)
+	check("batch1", parseGapPartsTSV(gapPartsCatalogTSV), batch1)
 	check("batch2", parseGapPartsTSV(gapPartsV2TSV), batch2)
 	check("batch3", parseGapPartsV3TSV(gapPartsV3TSV), batch3)
 	check("batch4", parseGapPartsV4TSV(gapPartsV4TSV), batch4)

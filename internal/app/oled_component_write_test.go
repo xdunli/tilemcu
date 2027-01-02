@@ -71,6 +71,7 @@ func TestOLEDComponentWritePreviewMatchesOLEDShow(t *testing.T) {
 	}
 
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	a.syncEditors()

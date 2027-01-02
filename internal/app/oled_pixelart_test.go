@@ -162,6 +162,7 @@ func TestOLEDPixelArtApplyFontAndImage(t *testing.T) {
 	fontB := p.AddBlock(r, "oled.font_pixel", 0, 0)
 	imgB := p.AddBlock(r, "oled.image", 0, 0)
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 
@@ -223,6 +224,7 @@ func TestOLEDPixelArtPointerDrawing(t *testing.T) {
 	p := NewProject("pixel_art_input", "STM32F103C8T6")
 	fontB := p.AddBlock(p.Main(), "oled.font_pixel", 0, 0)
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	a.openPixelArtFont(fontB.ID)
@@ -273,6 +275,7 @@ func TestOLEDPixelArtInspectorAndDialogRender(t *testing.T) {
 	imgB := p.AddBlock(r, "oled.image", 0, 0)
 
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	a.syncEditors()

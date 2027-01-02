@@ -92,6 +92,7 @@ func TestOLEDModelInitVisibleSpeedParam(t *testing.T) {
 	b := p.AddBlock(r, initDef.Type, 0, 0)
 	b.Params["interface"] = "I2C"
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	hasSpeed := false
 	for _, pd := range a.visibleParams(b) {
@@ -149,6 +150,7 @@ func TestI2CModeSwitchParamAndCodegen(t *testing.T) {
 	}
 
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	for _, pd := range a.visibleParams(oled) {
 		if pd.Key == "mode" {
@@ -184,6 +186,7 @@ func TestI2CModeParamHiddenForSPIAndAutoDefault(t *testing.T) {
 	b := p.AddBlock(r, initDef.Type, 0, 0)
 	b.Params["interface"] = "SPI"
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	for _, pd := range a.visibleParams(b) {
 		if pd.Key == "mode" {

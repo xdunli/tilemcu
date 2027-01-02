@@ -64,6 +64,7 @@ func TestOLEDModelInitMatchesNativeInitAndDrivesFramebuffer(t *testing.T) {
 	writeB.Params["value"] = "OK"
 
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	if w, h := oledDisplaySizeForBlock(p, initB); w != 160 || h != 80 {
