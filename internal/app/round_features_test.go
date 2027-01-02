@@ -34,6 +34,11 @@ func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "tilemcu-test-cfg-*")
 	if err == nil {
 		_ = os.Setenv("TILEMCU_CONFIG_DIR", dir)
+		// Treat the shared test config as an install that has already seen the
+		// one-time welcome prompt; fresh-launch onboarding tests isolate their
+		// own temporary config directory via t.Setenv.
+		_ = os.WriteFile(filepath.Join(dir, "preferences.json"),
+			[]byte(`{"uiMode":"pro","uiModeHintSeen":true}`+"\n"), 0o600)
 	}
 	code := m.Run()
 	if err == nil {
@@ -299,6 +304,7 @@ func TestAutoSaveDraftAndCrashRecovery(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(autoSaveDraftPath()) })
 
 	a := newApp()
+	a.dismissModeHint()
 	main := a.currentRoutine()
 	a.pushUndo()
 	added := a.proj.AddBlock(main, "flow.delay", 20, 20)
@@ -320,6 +326,7 @@ func TestAutoSaveDraftAndCrashRecovery(t *testing.T) {
 	}
 
 	recovered := newApp()
+	recovered.dismissModeHint()
 	if !recovered.projectDirty {
 		t.Fatal("recovered app should stay dirty until user saves")
 	}
@@ -339,6 +346,7 @@ func TestAutoSaveExistingProjectFile(t *testing.T) {
 	path := filepath.Join(dir, "auto_saved.tilemcu")
 	p := NewProject("auto_saved", "STM32F103C8T6")
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.projectPath = path
 	a.savedDigest = projectDigest(p)
@@ -382,6 +390,7 @@ func TestChipCommonCategoryUsesRecency(t *testing.T) {
 		t.Fatalf("common without history should have %d curated entries, got %d", chipCommonLimit(), len(curated))
 	}
 	a := newApp()
+	a.dismissModeHint()
 	a.openChipPicker("header")
 	if a.chipPickerKind != chipPickerKindCommon {
 		t.Fatalf("picker should default to common category, got %s", a.chipPickerKind)
@@ -422,6 +431,7 @@ func TestChipCommonCategoryUsesRecency(t *testing.T) {
 
 func TestDeleteSelectionActionRemovesBlockAndEdge(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	r := a.currentRoutine()
 	r.Blocks = nil
 	r.Edges = nil

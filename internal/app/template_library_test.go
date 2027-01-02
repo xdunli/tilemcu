@@ -133,6 +133,7 @@ func TestTemplateLibraryCategoriesAndKeepalive(t *testing.T) {
 
 func TestTemplateDialogLeftCategoriesRightTemplates(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.templateOpen = true
 	tt := ui.NewTester(a.view, 1280, 800)
 	tt.Frame()
@@ -230,6 +231,7 @@ func TestTemplateDialogPagedLoading(t *testing.T) {
 	}
 
 	a := newApp()
+	a.dismissModeHint()
 	a.templateOpen = true
 	tt := ui.NewTester(a.view, 1280, 800)
 	tt.Frame()
@@ -268,6 +270,7 @@ func TestTemplateDialogPagedLoading(t *testing.T) {
 
 func TestMobileTemplateDialogPagedLoading(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.templateOpen = true
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Frame()
@@ -284,6 +287,7 @@ func TestTemplateSearchDebouncePendingAndFlush(t *testing.T) {
 		t.Fatalf("unexpected template search debounce delay: %v", templateSearchDebounceDelay)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	a.templateOpen = true
 	tt := ui.NewTester(a.view, 1280, 800)
 	tt.Frame()

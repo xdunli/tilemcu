@@ -12,6 +12,7 @@ import (
 // single-pane workspace with bottom navigation and hides desktop sidebars.
 func TestMobileLayoutNavigationAndPanes(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Frame()
 
@@ -145,6 +146,7 @@ func TestMobileDialogsFitViewport(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newApp()
+			a.dismissModeHint()
 			tc.setup(a)
 			tt := ui.NewTester(a.view, w, h)
 			tt.Frame()
@@ -231,6 +233,7 @@ func TestTopBarPrioritizesOpenProjectOnDesktopAndMobile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newApp()
+			a.dismissModeHint()
 			tt := ui.NewTester(a.view, tc.width, 844)
 			tt.Frame()
 			rect, ok := tt.Find("顶部打开工程")

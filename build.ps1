@@ -4,7 +4,7 @@ param(
     [int]$Port = 8080,
     [switch]$SkipWeb,
     [switch]$WithWebSDK,
-    [string]$Version = "0.0.6"
+    [string]$Version = "0.0.7"
 )
 
 $ErrorActionPreference = "Stop"

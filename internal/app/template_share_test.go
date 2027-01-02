@@ -316,6 +316,7 @@ func TestParseTemplateShareLinkVariants(t *testing.T) {
 func TestTemplateShareAppApplyAndPickerDisplay(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.projectDirty = false
 	a.proj = NewProject("源工程", "STM32F103C8T6")
 	a.proj.Routines[0].Blocks = append(a.proj.Routines[0].Blocks, &Block{
@@ -343,6 +344,7 @@ func TestTemplateShareAppApplyAndPickerDisplay(t *testing.T) {
 	}
 	// Opening a built-in code-only link directly applies the template.
 	codeApp := newApp()
+	codeApp.dismissModeHint()
 	codeApp.projectDirty = false
 	codeApp.templateOpen = true
 	codeApp.consumeTemplateShareTarget(TemplateShareTarget{Code: builtin.ShareCode})
@@ -378,6 +380,7 @@ func TestTemplateShareAppApplyAndPickerDisplay(t *testing.T) {
 		t.Fatalf("parse user share link: found=%v err=%v", found, err)
 	}
 	other := newApp()
+	other.dismissModeHint()
 	other.userTemplates = nil
 	other.templateOpen = true
 	other.consumeTemplateShareTarget(target)

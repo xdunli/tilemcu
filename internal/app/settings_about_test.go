@@ -9,6 +9,7 @@ import (
 
 func TestSettingsDialogShowsAboutAndAGPLLicense(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.openSettingsDialog()
 	tt := ui.NewTester(a.view, 1280, 900)
 	tt.Frame()

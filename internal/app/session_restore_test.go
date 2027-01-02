@@ -18,12 +18,14 @@ func TestLastSessionRestoresLastOpenProject(t *testing.T) {
 	}
 
 	a := newApp()
+	a.dismissModeHint()
 	a.adoptProject(p, path, "已打开工程", 1)
 	if _, err := os.Stat(lastSessionFile()); err != nil {
 		t.Fatalf("last session record was not written: %v", err)
 	}
 
 	b := newApp()
+	b.dismissModeHint()
 	if b.proj.Name == "last_open_project" {
 		t.Fatal("newApp should not auto-open the session before restoreStartupSession is called")
 	}
@@ -55,6 +57,7 @@ func TestSaveProjectToRemembersLastSession(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "saved_session.tilemcu")
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewProject("saved_session_project", "STM32F103C8T6")
 	a.curRoutineID = a.proj.MainRoutine
 	a.projectPath = ""
@@ -62,6 +65,7 @@ func TestSaveProjectToRemembersLastSession(t *testing.T) {
 		t.Fatal("saveProjectTo failed")
 	}
 	b := newApp()
+	b.dismissModeHint()
 	if !b.restoreStartupSession() {
 		t.Fatal("saved project was not restored on next startup")
 	}
@@ -79,6 +83,7 @@ func TestNewUnsavedProjectClearsLastSessionButCrashDraftWins(t *testing.T) {
 		t.Fatalf("save project: %v", err)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	a.adoptProject(p, path, "opened", 1)
 
 	// Starting a fresh unsaved project should clear the last-session pointer.
@@ -88,6 +93,7 @@ func TestNewUnsavedProjectClearsLastSessionButCrashDraftWins(t *testing.T) {
 		t.Fatalf("unsaved new project should clear last session record, stat err=%v", err)
 	}
 	fresh := newApp()
+	fresh.dismissModeHint()
 	if fresh.restoreStartupSession() {
 		t.Fatal("discarded unsaved project should not reopen the older project")
 	}
@@ -99,6 +105,7 @@ func TestNewUnsavedProjectClearsLastSessionButCrashDraftWins(t *testing.T) {
 	}
 	a.adoptProject(p, path, "opened", 1)
 	crashed := newApp()
+	crashed.dismissModeHint()
 	crashed.proj = NewProject("crash_draft_project", "STM32F103C8T6")
 	crashed.proj.AddBlock(crashed.proj.Main(), "flow.delay", 10, 10)
 	crashed.projectDirty = true
@@ -106,6 +113,7 @@ func TestNewUnsavedProjectClearsLastSessionButCrashDraftWins(t *testing.T) {
 		t.Fatalf("write draft: %v", err)
 	}
 	recovered := newApp()
+	recovered.dismissModeHint()
 	if !recovered.recoveredDraftAtStartup {
 		t.Fatal("newApp did not recover the autosave draft")
 	}
@@ -129,6 +137,7 @@ func TestMissingLastSessionFileFallsBackToDemo(t *testing.T) {
 		t.Fatalf("write session: %v", err)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	if a.restoreStartupSession() {
 		t.Fatal("missing last project must not be reported as restored")
 	}

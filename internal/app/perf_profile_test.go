@@ -79,6 +79,7 @@ func TestPerfProfileLargeProject(t *testing.T) {
 	t.Logf("project build: %v (%d blocks, %d routines)", time.Since(start), p.TotalBlocks(), len(p.Routines))
 
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	a.syncEditors()

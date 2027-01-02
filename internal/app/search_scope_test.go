@@ -108,6 +108,7 @@ func TestSearchRoutineBlocksAndSourcesAreIndependentScopes(t *testing.T) {
 
 	// app.searchOptions maps the new 子程序 checkbox independently.
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.searchRoutines = true
 	a.searchBlocks = false

@@ -42,6 +42,7 @@ func routineIDsEqual(got []*Routine, want ...string) bool {
 func TestRoutineSidebarPinAndManualOrder(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = routineSidebarTestProject()
 
 	if got := orderedRoutinesForSidebar(a.proj.Routines); !routineIDsEqual(got, "main", "alpha", "beta", "gamma") {
@@ -95,6 +96,7 @@ func TestRoutineSidebarPinAndManualOrder(t *testing.T) {
 func TestRoutineSidebarFileFilterAndLocate(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	p := routineSidebarTestProject()
 	p.Routines[1].SourceRef = "alpha.c:10"
 	p.Routines[2].SourceRef = "beta.c:20"
@@ -125,6 +127,7 @@ func TestRoutineSidebarFileFilterAndLocate(t *testing.T) {
 func TestRoutinesTabRendersSidebarControls(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = routineSidebarTestProject()
 	for i := 0; i < 28; i++ {
 		a.proj.Routines = append(a.proj.Routines, &Routine{ID: "extra" + string(rune('a'+i%26)) + string(rune('0'+i/26)), Name: "额外子程序" + string(rune('A'+i%26))})

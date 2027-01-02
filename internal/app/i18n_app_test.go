@@ -26,6 +26,7 @@ func TestI18nPreferencesAndApplyResult(t *testing.T) {
 		t.Fatalf("seed prefs: %v", err)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	bundle, err := loadLocaleBundleExternal("fr")
 	if err != nil {
 		t.Fatalf("load fr: %v", err)

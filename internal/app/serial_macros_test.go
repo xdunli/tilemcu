@@ -111,6 +111,7 @@ func TestRecordSerialRecentCapsHistory(t *testing.T) {
 func TestSerialDialogQuickCommandBarRendered(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.serialPanelOpen = true
 	tt := ui.NewTester(a.view, 1280, 800)
 	if !tt.HasText("串口监视器") {

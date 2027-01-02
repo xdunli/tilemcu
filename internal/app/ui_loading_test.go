@@ -28,6 +28,7 @@ func TestLoadingSpinnerIsAnimated(t *testing.T) {
 func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 	t.Run("global busy banner and status bar", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.busyText = "正在导出 STM32 工程…"
 		a.status = "正在生成 C 代码、报告与目标平台工程文件…"
@@ -45,6 +46,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("ai chat busy", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.aiOpen = true
 		a.aiChatBusy = true
@@ -60,6 +62,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("compile dialog", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.compileOpen = true
 		a.compileRunning = true
@@ -71,6 +74,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("flash dialog", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.compileResult = &CompileResult{OutputDir: "build/firmware"}
 		a.flashOpen = true
@@ -83,6 +87,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("version restore", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.versionOpen = true
 		a.versionRestoring = true
@@ -94,6 +99,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("browser asset chunk loading", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.assetLoadingView(c, darkPalette(), lazyAssetKindHZK16, "中文字库（HZK16）")
@@ -113,6 +119,7 @@ func TestBusyStatesShowAnimatedSpinner(t *testing.T) {
 
 	t.Run("oled image decode", func(t *testing.T) {
 		a := newApp()
+		a.dismissModeHint()
 		a.proj = NewDemoProject()
 		a.oledImgOpen = true
 		a.dialogBusy = true

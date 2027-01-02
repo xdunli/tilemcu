@@ -9,6 +9,7 @@ import (
 func TestRightPanelDesktopTabsAndSplitter(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.uiMode = uiModePro
 	tt := ui.NewTester(a.view, 1600, 900)
@@ -73,6 +74,7 @@ func TestRightPanelDesktopTabsAndSplitter(t *testing.T) {
 func TestRightPanelSimpleToggleRevealsDesktopTabs(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModeSimple
 	a.dismissModeHint()
 	a.proj = NewDemoProject()
@@ -105,6 +107,7 @@ func TestRightPanelSimpleToggleRevealsDesktopTabs(t *testing.T) {
 func TestRightPanelMobileKeepsSingleColumnList(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModeSimple
 	a.dismissModeHint()
 	a.proj = NewDemoProject()

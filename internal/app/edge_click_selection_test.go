@@ -9,6 +9,7 @@ import (
 func chainSelectionApp(t *testing.T, blocks int) (*App, *Routine, []*Block, []*Edge) {
 	t.Helper()
 	a := newApp()
+	a.dismissModeHint()
 	r := a.currentRoutine()
 	r.Blocks = nil
 	r.Edges = nil

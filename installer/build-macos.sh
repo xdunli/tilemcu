@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build macOS release DMGs for Apple Silicon (arm64) and Intel (x64).
-# Usage: VERSION=0.0.6 bash installer/build-macos.sh [out_dir]
+# Usage: VERSION=0.0.7 bash installer/build-macos.sh [out_dir]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-0.0.6}"
+VERSION="${VERSION:-0.0.7}"
 OUT_DIR="${1:-${OUT_DIR:-$ROOT/dist}}"
 VERSION="${VERSION#v}"
 

@@ -65,6 +65,7 @@ func TestHomeHoverDoesNotQueueRepaintAnimation(t *testing.T) {
 
 func TestSelectedCountsAvoidSetAllocation(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.selectedBlockID = "legacy"
 	if got := a.selectedBlockCount(); got != 1 {
 		t.Fatalf("legacy primary selectedBlockCount = %d, want 1", got)

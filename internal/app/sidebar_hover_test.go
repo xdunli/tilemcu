@@ -10,6 +10,7 @@ import (
 // hover/drag the line must not show through the pill button.
 func TestSidebarDividerHoverLineDoesNotBleedThroughPill(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModePro // both desktop sidebars are visible in pro mode
 	tt := ui.NewTester(a.view, 1280, 800)
 

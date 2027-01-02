@@ -4,6 +4,7 @@ import "testing"
 
 func TestMarqueeSelectsEdgesAndDeletesOnlyEdges(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	r := a.currentRoutine()
 	r.Blocks = nil
 	r.Edges = nil
@@ -48,6 +49,7 @@ func TestMarqueeSelectsEdgesAndDeletesOnlyEdges(t *testing.T) {
 
 func TestMarqueeDeletesMultipleEdgesWithoutBlocks(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	r := a.currentRoutine()
 	r.Blocks = nil
 	r.Edges = nil

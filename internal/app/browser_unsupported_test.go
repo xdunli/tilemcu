@@ -38,6 +38,7 @@ func TestBrowserUnsupportedInfoCoversKinds(t *testing.T) {
 func TestBrowserUnsupportedDialogShowsDownloadGuide(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.openBrowserUnsupportedDialog(browserUnsupportedCompile)
 	if !a.browserUnsupportedOpen || !a.anyModalOpen() {
 		t.Fatal("opening the unified dialog should mark it open and block background shortcuts")

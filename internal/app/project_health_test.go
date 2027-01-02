@@ -205,6 +205,7 @@ func TestAuditProjectConnectsBrokenLoopBodyAndTidyUsesIt(t *testing.T) {
 
 func TestConnectSelectedBlocksActionAndShortcutMetadata(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	p := NewProject("wire-selected", "STM32F103C8T6")
 	a.proj = p
 	main := p.Main()
@@ -247,6 +248,7 @@ func TestConnectSelectedBlocksActionAndShortcutMetadata(t *testing.T) {
 
 func TestHealthPanelOneClickFix(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	p := NewProject("panel-health", "STM32F103C8T6")
 	main := p.Main()
 	show := p.AddBlock(main, "oled.show", 300, 120)

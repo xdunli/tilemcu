@@ -32,6 +32,7 @@ func TestSearchIndexASCIIFoldAndLines(t *testing.T) {
 
 func TestSearchPaginationLoadsInBatches(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	p := NewDemoProject()
 	var b strings.Builder
 	for i := 0; i < 95; i++ {
@@ -70,6 +71,7 @@ func TestSearchPaginationLoadsInBatches(t *testing.T) {
 
 func TestSearchDialogPreloadsNextPageNearBottom(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	p := NewDemoProject()
 	var b strings.Builder
 	for i := 0; i < 95; i++ {

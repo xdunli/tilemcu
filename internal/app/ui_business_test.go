@@ -9,6 +9,7 @@ import (
 func TestBusinessCodeHasNoRestoreTemplateButton(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.centerTab = 2
 	tt := ui.NewTester(a.view, 1440, 900)
 	if tt.HasText("恢复模板注释") {

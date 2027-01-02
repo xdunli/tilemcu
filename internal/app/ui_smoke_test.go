@@ -8,6 +8,7 @@ import (
 
 func TestAllBlockTypesRenderAfterReplace(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	for _, def := range blockDefs {
 		if def == nil || def.Type == "" {
 			continue

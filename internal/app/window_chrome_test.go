@@ -14,6 +14,7 @@ import (
 // buttons flush with the top-right corner, switching glyphs when maximized.
 func TestWindowTitleBarLayout(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	tt := ui.NewTester(a.view, 1440, 900)
 
 	if runtime.GOOS == "darwin" {

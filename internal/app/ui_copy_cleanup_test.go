@@ -18,6 +18,7 @@ func authDialogTexts(t *testing.T, a *App, mode string, w, h int) string {
 func TestAuthDialogCopyIsUserFacing(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 
 	for _, mode := range []string{"login", "register", "forgot"} {
 		texts := authDialogTexts(t, a, mode, 1440, 900)

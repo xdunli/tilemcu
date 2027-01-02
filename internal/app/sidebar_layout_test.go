@@ -9,6 +9,7 @@ import (
 
 func TestSidebarCollapseExpandAndResize(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModePro // resizable desktop sidebars belong to the full pro workspace
 	tt := ui.NewTester(a.view, 1280, 800)
 

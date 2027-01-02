@@ -9,6 +9,7 @@ import (
 func TestSettingsDialogStartsWithProjectCategoryAndHasLeftNav(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.settingsTab = settingsTabAbout
 	a.openSettingsDialog()
