@@ -13,6 +13,14 @@ import (
 )
 
 func GenerateProject(p *Project) *GeneratedProject {
+	return generateProjectInternal(p, false)
+}
+
+// generateProjectInternal is GenerateProject with an escape hatch for SDK
+// targets that replace the portable host-simulation platform with their own
+// BSP. Pruning the large portable platform template is expensive and its
+// output is discarded in those real-SDK paths.
+func generateProjectInternal(p *Project, skipHostPlatform bool) *GeneratedProject {
 	proj := p.DeepCopy()
 	// Legacy full-peripheral projects add lorawan.* blocks with the newer Ra-08
 	// block default while initializing a different SPI LoRa module (e.g. Ra-01).
@@ -100,7 +108,11 @@ func GenerateProject(p *Project) *GeneratedProject {
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
 		GeneratedFile{Path: "Core/Src/main.c", Content: cleanMain},
 		GeneratedFile{Path: "Core/Src/blocks.c", Content: cleanBlocks},
-		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: pruneTilePlatformForProject(lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource"), proj) + atHTTPHostRuntimeSuffix(g)},
+	)
+	if !skipHostPlatform {
+		files = append(files, GeneratedFile{Path: "Core/Src/tile_platform.c", Content: pruneTilePlatformForProject(lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource"), proj) + atHTTPHostRuntimeSuffix(g)})
+	}
+	files = append(files,
 		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
 	)
@@ -1301,6 +1313,39 @@ func componentPinSpec(b *Block, c *ComponentSpec) string {
 			rx = drx
 		}
 		return tx + "," + rx
+	case "SPI":
+		// SPI 器件：pin=CS；若初始化块带了总线的 SCK/MOSI/MISO，一并传给
+		// 运行时，让 SPI Flash / 以太网等器件在 SPI2 或非默认引脚上也能
+		// 正确初始化，而不是退回硬编码的 PA5/PA7/PA6。
+		pin := p("pin")
+		if pin == "" {
+			pin = c.DefaultPin
+		}
+		parts := []string{pin}
+		for _, k := range []string{"sck", "mosi", "miso"} {
+			if v := p(k); v != "" {
+				parts = append(parts, v)
+			}
+		}
+		return strings.Join(parts, ",")
+	}
+	if c.ID == "stepper" {
+		pin := p("pin")
+		if pin == "" {
+			pin = c.DefaultPin
+		}
+		// 已经带了逗号列表（EDA 导入 / 旧工程 / 批量配置）原样透传，避免被默认引脚覆盖。
+		if strings.Contains(pin, ",") {
+			return pin
+		}
+		if stepperModelNeedsFourPins(blockModelName(b)) {
+			p2 := firstNonEmpty(p("pin2"), "PA1")
+			p3 := firstNonEmpty(p("pin3"), "PA2")
+			p4 := firstNonEmpty(p("pin4"), "PA3")
+			return strings.Join([]string{pin, p2, p3, p4}, ",")
+		}
+		// A4988 / TMC / TB6600 等 STEP/DIR 驱动器只需要 STEP 与 DIR 两路。
+		return pin + "," + firstNonEmpty(p("pin2"), "PA1")
 	}
 	pin := p("pin")
 	if pin == "" {
@@ -1314,6 +1359,26 @@ func componentPinSpec(b *Block, c *ComponentSpec) string {
 		parts = append(parts, p3)
 	}
 	return strings.Join(parts, ",")
+}
+
+// stepperModelNeedsFourPins reports whether the selected stepper model is a
+// four-phase / ULN2003-style motor (or a generic stepper that has no STEP/DIR
+// driver chip selected). Known STEP/DIR driver modules only take STEP + DIR.
+func stepperModelNeedsFourPins(model string) bool {
+	u := strings.ToUpper(strings.TrimSpace(model))
+	if u == "" {
+		return true
+	}
+	for _, kw := range []string{
+		"A4988", "DRV8825", "DRV8880", "DRV8824", "DRV8823", "DRV8811", "DRV8825",
+		"TMC2100", "TMC2130", "TMC2208", "TMC2209", "TMC2225", "TMC2226", "TMC2160", "TMC5160", "TMC4671",
+		"TB6600", "TB6560", "TB67", "LV8729", "ST820", "DM542", "DM556", "DM860", "EM542", "STEP/DIR",
+	} {
+		if strings.Contains(u, kw) {
+			return false
+		}
+	}
+	return true
 }
 
 func mapModeParam(v string) string {

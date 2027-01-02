@@ -454,6 +454,7 @@ func KeilDeviceToChip(device string) *ChipSpec {
 	if normDevice == "" {
 		return nil
 	}
+	ensureChipCatalogReady()
 	bestName := ""
 	bestLen := -1
 	consider := func(name string) *ChipSpec {

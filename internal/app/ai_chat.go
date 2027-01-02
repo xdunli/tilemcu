@@ -94,6 +94,7 @@ func ai8051ChipNames() []string {
 }
 
 func aiChipSearch(family, query string, limit int) []*ChipSpec {
+	ensureChipCatalogReady()
 	if limit <= 0 {
 		limit = 8
 	}

@@ -18,6 +18,9 @@ var (
 	aiWorkerChunkDone = map[string]bool{}
 )
 
+// Worker builds populate the catalog variables from lazy chunks at runtime.
+func ensureChipCatalogResources() {}
+
 func readEmbeddedLazyStringChunk(kind string) ([]byte, error) {
 	return nil, errLazyStringChunkMissing
 }

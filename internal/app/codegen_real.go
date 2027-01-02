@@ -92,7 +92,11 @@ func generateProjectForTargetBase(p *Project, allowPackFetch bool) *GeneratedPro
 		}
 		return base
 	}
-	base := GenerateProject(p)
+	// Every resolved real-SDK target replaces the portable host platform with
+	// its own BSP except the 8051 adapter, which rewrites tile_platform.c into
+	// bsp_8051.c. Skip the expensive portable template pruning for the rest.
+	skipHostPlatform := strings.ToLower(strings.TrimSpace(pack.Arch)) != "c51-sfr"
+	base := generateProjectInternal(p, skipHostPlatform)
 	switch strings.ToLower(strings.TrimSpace(pack.Arch)) {
 	case "cmsis-dfp":
 		return applyDFPSDKProjectOpts(p, base, pack, targetKey, target, allowPackFetch)
@@ -426,7 +430,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		if legal {
 			report.LegalFiles = append(report.LegalFiles, exportPath)
 		}
-		out = append(out, GeneratedFile{Path: exportPath, Content: string(data)})
+		out = append(out, GeneratedFile{Path: exportPath, Content: bytesToStringNoCopy(data)})
 	}
 	for m := range keptModSet {
 		report.KeptModules = append(report.KeptModules, m)
@@ -443,7 +447,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("SDK %s 缺少系统文件 %s: %w", pack.Name, pack.SystemSrc, rerr)
 		}
-		out = append(out, GeneratedFile{Path: "Core/Src/" + path.Base(pack.SystemSrc), Content: string(data)})
+		out = append(out, GeneratedFile{Path: "Core/Src/" + path.Base(pack.SystemSrc), Content: bytesToStringNoCopy(data)})
 	}
 	// HAL configuration template copied as the project's real config header.
 	confBase := "stm32" + strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(pack.HalFamily), "stm32"), "xx") + "xx_hal_conf.h"
@@ -452,7 +456,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 	if rerr != nil {
 		return nil, nil, fmt.Errorf("SDK %s 缺少 HAL 配置模板: %w", pack.Name, rerr)
 	}
-	confContent := string(data)
+	confContent := bytesToStringNoCopy(data)
 	if neededHAL != nil {
 		var disabled []string
 		confContent, disabled = pruneHALConfTemplate(confContent, neededHAL)
@@ -473,7 +477,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("SDK %s 缺少 GCC 启动文件 %s: %w", pack.Name, target.GCCStartup, rerr)
 		}
-		orig := string(data)
+		orig := bytesToStringNoCopy(data)
 		// ST's GNU startup templates branch to a CRC-provided `entry`
 		// alias; in a standalone project the C entry point is `main`.
 		content := sdkEntryBranchRe.ReplaceAllString(orig, "bl main")
@@ -494,7 +498,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("SDK %s 缺少 ARM 启动文件 %s: %w", pack.Name, target.ARMStartup, rerr)
 		}
-		orig := string(data)
+		orig := bytesToStringNoCopy(data)
 		tuned := tuneCortexMStartupStack(orig, layout.RAMKB)
 		exportPath := "Core/Startup/arm/" + path.Base(target.ARMStartup)
 		if tuned != orig {
@@ -518,7 +522,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("SDK %s 缺少链接脚本 %s: %w", pack.Name, target.Linker, rerr)
 		}
-		orig := string(data)
+		orig := bytesToStringNoCopy(data)
 		tuned := tuneGNULinkerStack(orig, layout.RAMKB)
 		exportPath := "Core/Linker/" + path.Base(target.Linker)
 		if tuned != orig {

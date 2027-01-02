@@ -12,6 +12,7 @@ const reproLoRaProposal = `{"type":"replace_project","name":"lora-pingpong","des
 
 func TestReproAIChatConfirmUIFlow(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.aiCfg = AIConfig{Endpoint: "http://127.0.0.1:9/v1/chat/completions", APIKey: "k", Model: "m"}
 	a.aiOpen = true
@@ -80,6 +81,7 @@ func TestReproLoRaProposalParses(t *testing.T) {
 // the project when the confirm button is clicked.
 func TestReproAIChatPageAffirmativePreviewConfirm(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = reproOledTranscriptProject()
 	a.aiCfg = AIConfig{Endpoint: "http://127.0.0.1:9/v1/chat/completions", APIKey: "k", Model: "m"}
 	a.aiOpen = true
