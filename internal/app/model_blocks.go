@@ -204,6 +204,8 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("at.tcp_connect", "at.tcp_connect", "建立 TCP 连接", "发送 AT+CIPSTART 建立 TCP 连接", nil)
 		add("at.tcp_send", "at.tcp_send", "发送 TCP 数据", "通过 AT+CIPSEND 发送 TCP 数据", nil)
 		add("at.mqtt_publish", "at.mqtt_publish", "MQTT 发布消息", "通过 AT+MQTTPUB 发布 MQTT 消息", nil)
+		add("at.http_request", "at.http_request", "AT HTTP 发起请求（非阻塞）", "Ai-M61/ESP AT：发送 AT+HTTPCLIENTLINE 后立即返回，GET/POST 参数可拼在 path 中", nil)
+		add("at.http_poll", "at.http_poll", "AT HTTP 轮询接收（JSON）", "非阻塞按行接收 HTTP JSON 响应并等待 OK/ERROR，0=等待 1=成功 -1=失败", nil)
 		add("module.send", "module.send", "串口发送", "直接通过 UART 发送文本", nil)
 		add("module.recv", "module.recv", "串口接收", "从 UART 读取接收数据", nil)
 		add("at.on_urc", "at.on_urc", "监听 URC / 收到消息", "注册串口接收中断监听 +IPD/+RECV 等 URC 并执行回调", nil)
@@ -216,6 +218,8 @@ func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
 		add("at.tcp_connect", "at.tcp_connect", "建立 TCP 连接", "发送 AT+CIPSTART 建立 TCP 连接", nil)
 		add("at.tcp_send", "at.tcp_send", "发送 TCP 数据", "通过 AT+CIPSEND 发送数据", nil)
 		add("at.mqtt_publish", "at.mqtt_publish", "MQTT 发布消息", "通过 AT+MQTTPUB 发布 MQTT 消息", nil)
+		add("at.http_request", "at.http_request", "AT HTTP 发起请求（非阻塞）", "Ai-M61/ESP AT：发送 AT+HTTPCLIENTLINE 后立即返回，GET/POST 参数可拼在 path 中", nil)
+		add("at.http_poll", "at.http_poll", "AT HTTP 轮询接收（JSON）", "非阻塞按行接收 HTTP JSON 响应并等待 OK/ERROR，0=等待 1=成功 -1=失败", nil)
 		add("module.send", "module.send", "串口发送", "直接通过 UART 发送文本", nil)
 		add("module.recv", "module.recv", "串口接收", "从 UART 读取接收数据", nil)
 		add("at.on_urc", "at.on_urc", "监听 URC / 收到消息", "注册串口接收中断监听 +RECEIVE/+IPD 等 URC 并执行回调", nil)
@@ -274,7 +278,8 @@ func moduleInitDef(m ModuleSpec) *BlockDef {
 		ModelName: m.Name, ModelVendor: m.Vendor, FamilyID: m.Category, FamilyName: m.CategoryName, FamilyIface: m.Interface,
 		ModelIndex: 1,
 	}
-	params := []ParamDef{{Key: "module", Label: "模块型号（已固定）", Kind: "module", Default: m.Name, Locked: true}}
+	params := make([]ParamDef, 0, 24)
+	params = append(params, ParamDef{Key: "module", Label: "模块型号（已固定）", Kind: "module", Default: m.Name, Locked: true})
 	if m.Profile == "lr1121" || m.Profile == "lr2021" {
 		for i := range params {
 			switch params[i].Key {
@@ -361,19 +366,26 @@ func moduleOpDef(m ModuleSpec, op modelOpSpec) *BlockDef {
 	def := &BlockDef{
 		Type: "model." + strings.ToLower(m.Slug) + "." + op.Key,
 		Name: m.Name + " " + op.Suffix, Category: CatPeripheral,
-		Description: fmt.Sprintf("%s 型号专属积木：%s。%s", m.Name, op.Description, m.Summary),
+		Description: m.Name + " 型号专属积木：" + op.Description + "。" + m.Summary,
 		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: base.CodeTemplate, OpType: op.OpType, ModelKind: "module",
 		ModelName: m.Name, ModelVendor: m.Vendor, FamilyID: m.Category, FamilyName: m.CategoryName, FamilyIface: m.Interface,
 		ModelIndex: 2,
 	}
-	drop := map[string]bool{}
-	for _, k := range op.DropParams {
-		drop[k] = true
-	}
-	params := []ParamDef{{Key: "module", Label: "模块型号（已固定）", Kind: "module", Default: m.Name, Locked: true}}
+	params := make([]ParamDef, 0, len(base.Params)+1)
+	params = append(params, ParamDef{Key: "module", Label: "模块型号（已固定）", Kind: "module", Default: m.Name, Locked: true})
 	for _, pd := range base.Params {
-		if pd.Key == "module" || pd.Key == "instance" || drop[pd.Key] {
+		if pd.Key == "module" || pd.Key == "instance" {
+			continue
+		}
+		dropped := false
+		for _, k := range op.DropParams {
+			if k == pd.Key {
+				dropped = true
+				break
+			}
+		}
+		if dropped {
 			continue
 		}
 		if op.ParamPatch != nil {
@@ -651,7 +663,7 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 	def := &BlockDef{
 		Type: "part." + strings.ToLower(c.ID) + "." + modelSlug + "." + op.Key,
 		Name: model + " " + op.Suffix, Category: CatPeripheral,
-		Description: fmt.Sprintf("%s 型号专属积木：%s · %s · %s。%s", model, c.Name, c.Interface, c.Summary, op.Suffix),
+		Description: model + " 型号专属积木：" + c.Name + " · " + c.Interface + " · " + c.Summary + "。" + op.Suffix,
 		Inputs:      clonePorts(base.Inputs), Outputs: clonePorts(base.Outputs),
 		CodeTemplate: base.CodeTemplate, OpType: op.OpType, ModelKind: "component", ModelName: model,
 		FamilyID: c.ID, FamilyName: c.Name, FamilyIface: c.Interface, ModelIndex: 2,
@@ -659,10 +671,11 @@ func componentOpDef(c ComponentSpec, model, modelSlug string, op compOpSpec) *Bl
 	if isOLEDModelTextAliasDef(def) {
 		def.Description = fmt.Sprintf("%s 显示快捷入口：拖入后生成「OLED 显示」块并自动选择型号 %s。", model, model)
 	}
-	params := []ParamDef{
-		{Key: "component", Label: "器件族（已固定）", Kind: "component", Default: c.ID, Locked: true},
-		{Key: "model", Label: "具体型号（已固定）", Kind: "text", Default: model, Locked: true},
-	}
+	params := make([]ParamDef, 0, len(base.Params)+3)
+	params = append(params,
+		ParamDef{Key: "component", Label: "器件族（已固定）", Kind: "component", Default: c.ID, Locked: true},
+		ParamDef{Key: "model", Label: "具体型号（已固定）", Kind: "text", Default: model, Locked: true},
+	)
 	for _, pd := range base.Params {
 		if pd.Key == "component" {
 			continue
@@ -826,6 +839,10 @@ func buildFamilyBlocksLocked(c ComponentSpec) {
 	familyBlocksBuilt[c.ID] = true
 	models := componentModelList(c)
 	slugSeen := map[string]int{}
+	familyBlocksByID[c.ID] = make([]*BlockDef, 0, len(models)*8)
+	if familyModelBlockIndex[c.ID] == nil {
+		familyModelBlockIndex[c.ID] = make(map[string][]*BlockDef, len(models))
+	}
 	for _, model := range models {
 		slug := asciiModelSlug(model)
 		slugSeen[slug]++
@@ -870,6 +887,9 @@ func buildFamilyBlocksLocked(c ComponentSpec) {
 func buildModelBlocks() {
 	modelBlockMu.Lock()
 	defer modelBlockMu.Unlock()
+	if cap(modelBlockList) < 80000 {
+		modelBlockList = make([]*BlockDef, 0, 80000)
+	}
 	for _, m := range moduleDB {
 		buildModuleBlocksLocked(m)
 	}
@@ -948,11 +968,29 @@ type modelBlockSearchEntry struct {
 	groupKey     string
 }
 
+type modelBlockSearchBase struct {
+	modelLow     string
+	compactModel string
+	hayLow       string
+	groupKey     string
+}
+
 var (
 	modelBlockSearchReplacer = strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
 	modelBlockSearchMu       sync.RWMutex
+	modelBlockSearchBuildMu  sync.Mutex
 	modelBlockSearchBuiltLen int
 	modelBlockSearchIdx      []modelBlockSearchEntry
+
+	// Search result cache. Model block search scans tens of thousands of
+	// entries; palette search is submitted repeatedly for the same queries
+	// (toggling, backspace, reopening), and re-scanning every time froze the
+	// UI for tens of milliseconds. Results are immutable *BlockDef pointers;
+	// callers receive a copied slice.
+	modelSearchCacheMu    sync.Mutex
+	modelSearchCacheLen   int
+	modelSearchCacheMap   map[string][]*BlockDef
+	modelSearchCacheOrder []string
 )
 
 func ensureModelBlockSearchIndex() []modelBlockSearchEntry {
@@ -966,24 +1004,56 @@ func ensureModelBlockSearchIndex() []modelBlockSearchEntry {
 	}
 	modelBlockSearchMu.RUnlock()
 
+	// Serialize index construction so two early searches (for example a
+	// keystroke racing the background warm-up) cannot build duplicates or
+	// publish slices at the same time.
+	modelBlockSearchBuildMu.Lock()
+	defer modelBlockSearchBuildMu.Unlock()
+	modelBlockSearchMu.RLock()
+	if modelBlockSearchIdx != nil && modelBlockSearchBuiltLen == n {
+		idx := modelBlockSearchIdx
+		modelBlockSearchMu.RUnlock()
+		return idx
+	}
+	modelBlockSearchMu.RUnlock()
+
+	// Model blocks run to tens of thousands of entries (many operations per
+	// model). Lowercasing vendor/family/module metadata and looking the module
+	// up once per model instead of once per block removes most of the one-off
+	// index build cost and lets entries share the strings.
 	idx := make([]modelBlockSearchEntry, 0, n)
+	bases := make(map[string]*modelBlockSearchBase, 16384)
 	for _, d := range modelBlockList {
-		modelLow := strings.ToLower(d.ModelName)
-		nameLow := strings.ToLower(d.Name)
-		compactModel := modelBlockSearchReplacer.Replace(modelLow)
-		hay := strings.ToLower(d.ModelVendor + " " + d.FamilyName + " " + d.FamilyIface + " " + d.Description)
-		if d.ModelKind == "module" {
-			if m := ModuleByName(d.ModelName); m != nil {
-				hay += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
+		bkey := d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName
+		base := bases[bkey]
+		if base == nil {
+			modelLow := strings.ToLower(d.ModelName)
+			hayLow := strings.ToLower(d.ModelVendor + " " + d.FamilyName + " " + d.FamilyIface)
+			if d.ModelKind == "module" {
+				if m := ModuleByName(d.ModelName); m != nil {
+					hayLow += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
+				}
 			}
+			base = &modelBlockSearchBase{
+				modelLow:     modelLow,
+				compactModel: modelBlockSearchReplacer.Replace(modelLow),
+				hayLow:       hayLow,
+				groupKey:     bkey,
+			}
+			bases[bkey] = base
+		}
+		descLow := strings.ToLower(d.Description)
+		hay := base.hayLow
+		if descLow != "" {
+			hay += " " + descLow
 		}
 		idx = append(idx, modelBlockSearchEntry{
 			def:          d,
-			modelLow:     modelLow,
-			nameLow:      nameLow,
-			compactModel: compactModel,
+			modelLow:     base.modelLow,
+			nameLow:      strings.ToLower(d.Name),
+			compactModel: base.compactModel,
 			hay:          hay,
-			groupKey:     d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName,
+			groupKey:     base.groupKey,
 		})
 	}
 	modelBlockSearchMu.Lock()
@@ -991,6 +1061,16 @@ func ensureModelBlockSearchIndex() []modelBlockSearchEntry {
 	modelBlockSearchBuiltLen = n
 	modelBlockSearchMu.Unlock()
 	return idx
+}
+
+// WarmModelBlockSearchIndex builds the model-block search index and caches a
+// few common queries off the UI thread. Call it from app start-up so the first
+// palette search does not pay the one-off index build on the main thread.
+func WarmModelBlockSearchIndex() {
+	ensureModelBlockSearchIndex()
+	for _, q := range []string{"stm32", "esp", "ch32", "oled", "dht", "lora"} {
+		SearchModelBlocks(q)
+	}
 }
 
 // SearchModelBlocks performs model-first search. Typing a model name (Ra-01,
@@ -1002,6 +1082,17 @@ func SearchModelBlocks(query string) []*BlockDef {
 		return nil
 	}
 	idx := ensureModelBlockSearchIndex()
+	n := len(idx)
+	modelSearchCacheMu.Lock()
+	if modelSearchCacheLen == n && modelSearchCacheMap != nil {
+		if cached, ok := modelSearchCacheMap[q]; ok {
+			modelSearchCacheMu.Unlock()
+			out := make([]*BlockDef, len(cached))
+			copy(out, cached)
+			return out
+		}
+	}
+	modelSearchCacheMu.Unlock()
 	compactQ := modelBlockSearchReplacer.Replace(q)
 	results := make([]scoredModelBlock, 0, 64)
 	groupFirst := make(map[string]int, 32)
@@ -1059,6 +1150,24 @@ func SearchModelBlocks(query string) []*BlockDef {
 	for _, r := range results {
 		out = append(out, r.def)
 	}
+	modelSearchCacheMu.Lock()
+	if modelSearchCacheLen != n || modelSearchCacheMap == nil {
+		modelSearchCacheLen = n
+		modelSearchCacheMap = make(map[string][]*BlockDef, 64)
+		modelSearchCacheOrder = modelSearchCacheOrder[:0]
+	}
+	if _, exists := modelSearchCacheMap[q]; !exists {
+		if len(modelSearchCacheOrder) >= 64 {
+			oldest := modelSearchCacheOrder[0]
+			modelSearchCacheOrder = modelSearchCacheOrder[1:]
+			delete(modelSearchCacheMap, oldest)
+		}
+		cached := make([]*BlockDef, len(out))
+		copy(cached, out)
+		modelSearchCacheMap[q] = cached
+		modelSearchCacheOrder = append(modelSearchCacheOrder, q)
+	}
+	modelSearchCacheMu.Unlock()
 	return out
 }
 

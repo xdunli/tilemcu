@@ -62,6 +62,8 @@ type genCtx struct {
 	varInits                 map[string]string
 	userVarOrder             []string
 	usesSnprintf             bool
+	usesFloatX10Format       bool
+	usesATHTTP               bool
 	usesControlRuntime       bool
 	usesBLDC                 bool
 	usesKey                  bool

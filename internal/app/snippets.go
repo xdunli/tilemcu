@@ -456,6 +456,7 @@ func (a *App) confirmSaveSnippet() {
 		return
 	}
 	a.snippets = next
+	a.uiDataRev++
 	a.snippetSaveOpen = false
 	a.snippetSaveError = ""
 	a.status = fmt.Sprintf("已保存代码片段「%s」：%d 个代码块、%d 条连线", s.Name, len(s.Blocks), len(s.Edges))
@@ -468,6 +469,7 @@ func (a *App) openSnippetLibrary() {
 		return
 	}
 	a.snippets = LoadBlockSnippets()
+	a.uiDataRev++
 	a.snippetOpen = true
 	a.snippetQuery = ""
 	a.snippetScroll = uiScrollZero()
@@ -497,6 +499,7 @@ func (a *App) deleteBlockSnippet(id string) bool {
 		return false
 	}
 	a.snippets = next
+	a.uiDataRev++
 	if a.snippetDeleteID == id {
 		a.snippetDeleteID = ""
 	}

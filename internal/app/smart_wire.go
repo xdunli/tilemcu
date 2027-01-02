@@ -287,7 +287,7 @@ func (a *App) spliceTargetFromSelection() (kind, id string) {
 	}
 	// Edge selection takes priority when the user clicked a wire directly.
 	edges := a.selectedEdgeIDsInOrder()
-	if len(edges) == 1 && len(a.selectedBlockSet()) == 0 {
+	if len(edges) == 1 && a.selectedBlockCount() == 0 {
 		return "edge", edges[0]
 	}
 	ids := a.selectedBlockIDsInOrder()

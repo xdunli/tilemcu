@@ -100,7 +100,7 @@ func GenerateProject(p *Project) *GeneratedProject {
 		GeneratedFile{Path: "Core/Inc/blocks.h", Content: g.blocksHeader()},
 		GeneratedFile{Path: "Core/Src/main.c", Content: cleanMain},
 		GeneratedFile{Path: "Core/Src/blocks.c", Content: cleanBlocks},
-		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: pruneTilePlatformForProject(lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource"), proj)},
+		GeneratedFile{Path: "Core/Src/tile_platform.c", Content: pruneTilePlatformForProject(lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource"), proj) + atHTTPHostRuntimeSuffix(g)},
 		GeneratedFile{Path: "blocks_schema.json", Content: BlocksSchemaJSON()},
 		GeneratedFile{Path: "README.md", Content: g.readme()},
 	)
@@ -460,6 +460,11 @@ func (g *genCtx) collect() {
 				if strings.TrimSpace(b.Params["response"]) != "" {
 					g.addBuffer(b.Params["response"])
 				}
+			case "at.http_request":
+				g.addVar(b.Params["variable"])
+			case "at.http_poll":
+				g.addVar(b.Params["variable"])
+				g.addBufferSized(firstNonEmpty(b.Params["response"], "http_resp"), 512)
 			case "esp8266.wifi_connect", "esp8266.tcp_connect", "esp8266.tcp_send", "esp8266.udp_send", "esp8266.mqtt_publish":
 				g.addVar(b.Params["variable"])
 				g.usesESP8266Net = true
@@ -510,6 +515,9 @@ func (g *genCtx) collect() {
 				g.usesTJC = true
 			case "rf24.link_init", "rf24.link_send", "rf24.link_poll", "rf24.link_read":
 				g.usesRF24Link = true
+			}
+			if b.Type == "at.http_request" || b.Type == "at.http_poll" {
+				g.usesATHTTP = true
 			}
 			g.collectWirelessMeshBlock(b)
 			if b.Type == "oled.init" || b.Type == "oled.clear" || b.Type == "oled.invert" || b.Type == "oled.power" || b.Type == "oled.contrast" || b.Type == "oled.show" || b.Type == "oled.image" ||
@@ -1480,10 +1488,17 @@ func (g *genCtx) emitOLEDShow(b *Block, pad string) string {
 			}
 			if len(args) == len(specs) {
 				g.usesSnprintf = true
+				newText, newArgs, decls, _, _ := rewriteOneDecimalFloatFormat(text, args)
+				if len(decls) > 0 {
+					g.usesFloatX10Format = true
+				}
 				var sb strings.Builder
 				sb.WriteString(pad + "{\n")
 				sb.WriteString(pad + "    static char fmt_buf[128];\n")
-				sb.WriteString(fmt.Sprintf("%s    snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, cStringLit(text), strings.Join(args, ", ")))
+				for _, d := range decls {
+					sb.WriteString(pad + "    " + d + "\n")
+				}
+				sb.WriteString(fmt.Sprintf("%s    snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, cStringLit(newText), strings.Join(newArgs, ", ")))
 				sb.WriteString(textCall(pad+"    ", "fmt_buf"))
 				sb.WriteString(pad + "}\n")
 				return sb.String()
@@ -1922,10 +1937,26 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			break
 		}
 		g.usesSnprintf = true
+		bufSize := uartFormatBufferSize(data, args)
+		newData, newArgs, decls, _, _ := rewriteOneDecimalFloatFormat(data, args)
+		if len(decls) > 0 {
+			g.usesFloatX10Format = true
+		}
+		if altSize := uartFormatBufferSize(newData, newArgs); altSize > bufSize {
+			bufSize = altSize
+		}
+		instLit := cStringLit(b.Params["instance"])
 		out.WriteString(pad + "{\n")
-		out.WriteString(pad + "    char fmt_buf[192];\n")
-		out.WriteString(fmt.Sprintf("%s    snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, uartStringLit(data, enc), strings.Join(args, ", ")))
-		out.WriteString(fmt.Sprintf("%s    tile_uart_send(%s, fmt_buf);\n", pad, cStringLit(b.Params["instance"])))
+		out.WriteString(fmt.Sprintf("%s    static char fmt_buf[%d];\n", pad, bufSize))
+		for _, d := range decls {
+			out.WriteString(pad + "    " + d + "\n")
+		}
+		out.WriteString(fmt.Sprintf("%s    int fmt_len = snprintf(fmt_buf, sizeof(fmt_buf), %s, %s);\n", pad, uartStringLit(newData, enc), strings.Join(newArgs, ", ")))
+		out.WriteString(fmt.Sprintf("%s    if (fmt_len < 0 || fmt_len >= (int)sizeof(fmt_buf)) {\n", pad))
+		out.WriteString(fmt.Sprintf("%s        tile_uart_send(%s, \"[UART_FMT_OVERFLOW]\");\n", pad, instLit))
+		out.WriteString(pad + "    } else {\n")
+		out.WriteString(fmt.Sprintf("%s        tile_uart_send(%s, fmt_buf);\n", pad, instLit))
+		out.WriteString(pad + "    }\n")
 		out.WriteString(pad + "}\n")
 	case "uart.recv":
 		v := g.addVar(b.Params["variable"])
@@ -2607,6 +2638,19 @@ func (g *genCtx) emitChain(r *Routine, blockID string, indent int, path map[stri
 			out.WriteString(fmt.Sprintf("%stile_at_on_urc(%s, %s, %s);\n", pad, cStringLit(b.Params["instance"]), cStringLit(b.Params["keyword"]), isrName))
 		}
 		g.registerISR(r, b, isrName, "isr", isrSigUART, 1, path)
+	case "at.http_request":
+		v := g.addVar(b.Params["variable"])
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_http_request(%s, %s, %d, %s, %d);\n", pad, v,
+			cStringLit(firstNonEmpty(b.Params["instance"], "USART2")),
+			cStringLit(firstNonEmpty(b.Params["host"], "waterbox.mybug.cn")),
+			cIntValue(b.Params["port"], 80),
+			cStringLit(firstNonEmpty(b.Params["path"], "/")),
+			cIntValue(b.Params["timeout_ms"], 5000)))
+	case "at.http_poll":
+		v := g.addVar(b.Params["variable"])
+		buf := g.addBufferSized(b.Params["response"], 512)
+		out.WriteString(fmt.Sprintf("%s%s = tile_at_http_poll(%s, %s, (int)sizeof(%s));\n", pad, v,
+			cStringLit(firstNonEmpty(b.Params["instance"], "USART2")), buf, buf))
 	case "oled.init":
 		if ib := oledEffectiveInitBlock(b); ib != nil {
 			emitOLEDInitBlock(&out, pad, g, ib)
@@ -3289,6 +3333,12 @@ func (g *genCtx) blocksHeader() string {
 	}
 	if g.usesLoRaMeshRuntime {
 		b.WriteString(g.loraMeshRuntimeHeader())
+	}
+	b.WriteString(floatX10HeaderHelper)
+	if g.usesATHTTP {
+		b.WriteString("\n/* Ai-M61-32S / ESP AT HTTP 非阻塞接口（RX 环形缓冲 + 按行 JSON 接收） */\n")
+		b.WriteString("int tile_at_http_request(const char *instance, const char *host, int port, const char *path, int timeout_ms);\n")
+		b.WriteString("int tile_at_http_poll(const char *instance, char *resp, int resp_len);\n")
 	}
 	b.WriteString("\n/* 流程变量 */\n")
 	if len(g.vars) == 0 {

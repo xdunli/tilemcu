@@ -206,7 +206,7 @@ func (a *App) renameDialog(c *ui.Context, p palette) {
 		return
 	}
 	title, hint, iconName := a.renameTitle()
-	ui.DialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, 520, 255)
 		panel.Children(func() {
@@ -406,7 +406,7 @@ func (a *App) selectCanvasAtLocal(lx, ly float32) {
 	}
 	wx, wy := a.screenToWorld(lx, ly)
 	if b := a.hitBlockAt(route, wx, wy); b != nil {
-		if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 || len(a.selectedEdgeSet()) > 0 {
+		if !a.isBlockSelected(b.ID) || a.selectedBlockCount() > 1 || a.selectedEdgeCount() > 0 {
 			a.selectBlock(b.ID)
 		}
 		return
@@ -418,7 +418,7 @@ func (a *App) selectCanvasAtLocal(lx, ly float32) {
 		}
 		return
 	}
-	if len(a.selectedBlockSet()) > 0 || len(a.selectedEdgeSet()) > 0 {
+	if a.selectedBlockCount() > 0 || a.selectedEdgeCount() > 0 {
 		a.clearSelection()
 		a.refreshBlockBuffers()
 	}
@@ -448,7 +448,7 @@ func (a *App) selectAllCanvasBlocks() {
 
 // canvasBlockMenu builds the block-specific section of the canvas menu.
 func (a *App) canvasSelectionMenu(m *ui.Menu) {
-	selCount := len(a.selectedBlockSet())
+	selCount := a.selectedBlockCount()
 	dupTitle := "复制所选代码块"
 	delTitle := "删除所选代码块"
 	if selCount > 1 {
@@ -563,7 +563,7 @@ func (a *App) canvasSelectionMenu(m *ui.Menu) {
 			a.deleteSelectedBlock()
 		}
 	}
-	if edgeCount := len(a.selectedEdgeSet()); edgeCount > 0 {
+	if edgeCount := a.selectedEdgeCount(); edgeCount > 0 {
 		if edgeCount == 1 && selCount == 0 {
 			if edgeID := a.selectedEdgeIDsInOrder()[0]; edgeID != "" {
 				if menuItem(m, "add-line", "在连线中插入积木…（自动接线）").Chosen() {

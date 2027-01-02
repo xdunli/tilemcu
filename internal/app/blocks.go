@@ -221,6 +221,10 @@ func BlockLabel(b *Block, p *Project) string {
 		return "MQTT 发布 " + truncateText(b.Params["topic"], 16)
 	case "at.on_urc":
 		return b.Params["instance"] + " 监听 URC"
+	case "at.http_request":
+		return "AT HTTP " + truncateText(b.Params["host"]+b.Params["path"], 22)
+	case "at.http_poll":
+		return "轮询 JSON → " + b.Params["response"] + " · 状态→" + b.Params["variable"]
 	case "flow.delay":
 		if strings.TrimSpace(b.Params["ms"]) == "" {
 			return "延时"
@@ -582,6 +586,10 @@ func BlockSummary(b *Block, p *Project) string {
 			return "匹配任意串口数据并触发回调"
 		}
 		return "关键字 " + b.Params["keyword"] + " → 回调"
+	case "at.http_request":
+		return b.Params["host"] + ":" + b.Params["port"] + b.Params["path"] + " · 超时 " + b.Params["timeout_ms"] + "ms → " + b.Params["variable"]
+	case "at.http_poll":
+		return "按行 JSON → " + b.Params["response"] + " · 0=等待 1=成功 -1=失败 → " + b.Params["variable"]
 	case "component.init":
 		if c := ComponentByID(b.Params["component"]); c != nil {
 			return c.Interface + " · " + b.Params["bus"] + " · " + b.Params["pin"]

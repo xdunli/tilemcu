@@ -805,6 +805,7 @@ func blockResultVarKeys(typ string) []string {
 		return []string{"rssi_var", "snr_var"}
 	case "module.recv", "module.uwb", "uwb.range", "lorawan.join", "lorawan.send", "lorawan.recv",
 		"at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish",
+		"at.http_request", "at.http_poll",
 		"gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "component.read", "time.millis":
 		return []string{"variable"}
 	default:

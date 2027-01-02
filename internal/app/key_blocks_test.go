@@ -253,6 +253,7 @@ static int pin_num(const char *pin)
 }
 
 unsigned tile_millis(void) { return g_now; }
+void tile_background_register(void (*fn)(void)) { (void)fn; }
 void tile_gpio_init(const char *pin, const char *mode) { (void)pin; (void)mode; }
 void tile_gpio_write(const char *pin, int level)
 {

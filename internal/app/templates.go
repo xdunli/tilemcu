@@ -156,6 +156,23 @@ func templateCatalogAvailable() bool {
 	return len(lazyTemplateCatalog()) > 0
 }
 
+// Built-in template metadata never changes once loaded (the browser lazy chunk
+// replaces the source slice once). Cache the fully prepared copy so opening or
+// scrolling the template picker does not re-run share-code indexing for all
+// 800+ templates on every frame. Callers still receive their own slice copy.
+var (
+	builtinTemplatesCacheMu  sync.RWMutex
+	builtinTemplatesCacheSrc []ProjectTemplate
+	builtinTemplatesCacheOut []ProjectTemplate
+)
+
+func builtinTemplateCount() int {
+	if len(presetProjectTemplateMeta) > 0 {
+		return len(presetProjectTemplateMeta)
+	}
+	return len(lazyTemplateCatalog())
+}
+
 // ListProjectTemplates returns the built-in starter templates. In native builds
 // metadata is embedded; in browser builds it comes from the project_templates
 // lazy chunk and is empty until that chunk loads.
@@ -164,9 +181,28 @@ func ListProjectTemplates() []ProjectTemplate {
 	if len(src) == 0 {
 		src = lazyTemplateCatalog()
 	}
-	out := make([]ProjectTemplate, len(src))
-	copy(out, src)
-	applyBuiltinTemplateShareCodes(out)
+	if len(src) == 0 {
+		return nil
+	}
+	builtinTemplatesCacheMu.RLock()
+	sameSrc := len(builtinTemplatesCacheSrc) == len(src) &&
+		&builtinTemplatesCacheSrc[0] == &src[0]
+	cached := builtinTemplatesCacheOut
+	builtinTemplatesCacheMu.RUnlock()
+	if !sameSrc || len(cached) != len(src) {
+		builtinTemplatesCacheMu.Lock()
+		if len(builtinTemplatesCacheSrc) != len(src) || &builtinTemplatesCacheSrc[0] != &src[0] || len(builtinTemplatesCacheOut) != len(src) {
+			out := make([]ProjectTemplate, len(src))
+			copy(out, src)
+			applyBuiltinTemplateShareCodes(out)
+			builtinTemplatesCacheSrc = src
+			builtinTemplatesCacheOut = out
+		}
+		cached = builtinTemplatesCacheOut
+		builtinTemplatesCacheMu.Unlock()
+	}
+	out := make([]ProjectTemplate, len(cached))
+	copy(out, cached)
 	return out
 }
 
@@ -218,9 +254,13 @@ func buildPresetTemplateProject(id string) *Project {
 }
 
 type templateHayEntry struct {
-	name string
-	desc string
-	hay  string
+	name  string
+	desc  string
+	badge string
+	chip  string
+	share string
+	cat   string
+	hay   string
 }
 
 var (
@@ -233,14 +273,17 @@ func templateSearchHaystack(t ProjectTemplate) string {
 		templateHayMu.RLock()
 		e, ok := templateHayCache[t.ID]
 		templateHayMu.RUnlock()
-		if ok && e.name == t.Name && e.desc == t.Description {
+		cat := TemplateCategoryOf(t)
+		if ok && e.name == t.Name && e.desc == t.Description && e.badge == t.Badge &&
+			e.chip == t.Chip && e.share == t.ShareCode && e.cat == cat {
 			return e.hay
 		}
 	}
-	hay := strings.ToLower(t.Name + " " + t.Description + " " + t.Badge + " " + t.Chip + " " + t.ID + " " + t.ShareCode + " " + TemplateCategoryOf(t))
+	cat := TemplateCategoryOf(t)
+	hay := strings.ToLower(t.Name + " " + t.Description + " " + t.Badge + " " + t.Chip + " " + t.ID + " " + t.ShareCode + " " + cat)
 	if t.ID != "" {
 		templateHayMu.Lock()
-		templateHayCache[t.ID] = templateHayEntry{name: t.Name, desc: t.Description, hay: hay}
+		templateHayCache[t.ID] = templateHayEntry{name: t.Name, desc: t.Description, badge: t.Badge, chip: t.Chip, share: t.ShareCode, cat: cat, hay: hay}
 		templateHayMu.Unlock()
 	}
 	return hay

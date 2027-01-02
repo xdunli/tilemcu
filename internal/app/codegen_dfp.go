@@ -673,7 +673,7 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 			}
 			if alias != "" {
 				change := "Added vector table compatibility symbol alias(es): " + strings.Join(addedIdents, ", ")
-				gccStartupData = insertTileMCUModNotice(gccStartupData+alias, "c", target.GCCStartup, pack, []string{change})
+				gccStartupData = appendTileMCUModNotice(gccStartupData+alias, "c", target.GCCStartup, pack, []string{change})
 				dfpModNotes = append(dfpModNotes, sdkModifiedFileNote{
 					ExportPath:     gccStartup,
 					BaseVendorFile: target.GCCStartup,
@@ -694,7 +694,7 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 			tuned := tuneCortexMStartupStack(orig, layout.RAMKB)
 			if tuned != orig {
 				change := fmt.Sprintf("Tuned Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
-				tuned = insertTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
+				tuned = appendTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
 				dfpModNotes = append(dfpModNotes, sdkModifiedFileNote{
 					ExportPath:     armStartup,
 					BaseVendorFile: target.ARMStartup,
@@ -789,8 +789,28 @@ func applyDFPSDKProjectOpts(p *Project, base *GeneratedProject, pack *SDKPack, t
 		addDef(d)
 	}
 	if strings.EqualFold(strings.TrimSpace(pack.Vendor), "NXP") || strings.HasPrefix(strings.ToLower(pack.ID), "nxp-") {
-		// NXP MCUXpresso device headers select the exact part through CPU_<型号>.
+		// NXP MCUXpresso device headers select the exact part through
+		// CPU_<part>, and multi-core parts additionally require a core-specific
+		// macro such as CPU_K32L3A60VPJ1A_cm0plus.
 		addDef("CPU_" + chip.Name)
+		coreSuffix := ""
+		switch strings.ToLower(strings.TrimSpace(chip.Core)) {
+		case "cortex-m0":
+			coreSuffix = "cm0"
+		case "cortex-m0+":
+			coreSuffix = "cm0plus"
+		case "cortex-m3":
+			coreSuffix = "cm3"
+		case "cortex-m4", "arm cortex-m4", "arm cortex-m4f":
+			coreSuffix = "cm4"
+		case "cortex-m7":
+			coreSuffix = "cm7"
+		case "cortex-m33", "arm cortex-m33":
+			coreSuffix = "cm33"
+		}
+		if coreSuffix != "" {
+			addDef("CPU_" + chip.Name + "_" + coreSuffix)
+		}
 	}
 
 	// Include directories.

@@ -713,6 +713,23 @@ func buildBlockDefs() []*BlockDef {
 			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
 			{Key: "keyword", Label: "匹配关键字（空=任意）", Kind: "text", Default: "RECV", Placeholder: "例如 +IPD / +RECEIVE / OK；留空匹配任意串口数据"},
 		}})
+	add(&BlockDef{Type: "at.http_request", Name: "AT HTTP 发起请求（非阻塞）", Category: "通信总线",
+		Description: "Ai-M61-32S / 安信可 AT 固件的非阻塞 HTTP 请求积木。发送 AT+HTTPCLIENTLINE=1,2,application/x-www-form-urlencoded,<host>,<port>,<path> 后立即返回，不等待响应；随后在主循环里用「AT HTTP 轮询接收」积木非阻塞收完整 JSON 并等待 OK/ERROR。GET 查询参数或上报字段可直接拼在 path 中（支持 &，例如 /post_data.php?temp=25.0&tds=300）；HTTP 80 端口可用且比 HTTPS 443 更快。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "host", Label: "服务器地址", Kind: "text", Default: "waterbox.mybug.cn"},
+			{Key: "port", Label: "端口", Kind: "number", Default: "80"},
+			{Key: "path", Label: "路径（可带 ?查询参数）", Kind: "text", Default: "/get_control.php", Placeholder: "例如 /get_control.php 或 /post_data.php?temp=25.0&tds=300"},
+			{Key: "timeout_ms", Label: "超时 (ms)", Kind: "number", Default: "5000"},
+			{Key: "variable", Label: "发起结果保存到变量", Kind: "text", Default: "http_started", Help: "1=已发送并等待轮询，0=上一条请求尚未结束或参数无效"},
+		}})
+	add(&BlockDef{Type: "at.http_poll", Name: "AT HTTP 轮询接收（按行 JSON）", Category: "通信总线",
+		Description: "非阻塞轮询 AT HTTP 响应：从 UART 接收环形缓冲取数据，按行缓存模块返回的 JSON，并等待独立行 OK / ERROR 或超时。返回值 0=等待中，1=成功，-1=超时/错误；成功时原始 JSON 保存到 512 字节响应缓冲区。需与「AT HTTP 发起请求」配合使用。",
+		Inputs:      ioIn, Outputs: ioOut, Params: []ParamDef{
+			{Key: "instance", Label: "UART 实例", Kind: "select", Dynamic: "uart", Default: "USART2"},
+			{Key: "response", Label: "响应缓冲区名", Kind: "text", Default: "http_resp", Help: "生成 char <名称>[512] 保存模块返回的原始 JSON 行，可在内联 C 代码 / 字符串积木中解析"},
+			{Key: "variable", Label: "轮询状态保存到变量", Kind: "text", Default: "http_done", Help: "0=等待中 1=成功 -1=超时或 ERROR"},
+		}})
 
 	// ---- 传感器 / 元器件通用积木 ----
 	componentParam := func() ParamDef {

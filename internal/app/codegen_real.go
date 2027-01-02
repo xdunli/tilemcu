@@ -480,7 +480,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		exportPath := "Core/Startup/gcc/" + path.Base(target.GCCStartup)
 		if content != orig {
 			change := "Replaced standalone startup branch target `bl entry` with `bl main`"
-			content = insertTileMCUModNotice(content, "c", target.GCCStartup, pack, []string{change})
+			content = appendTileMCUModNotice(content, "c", target.GCCStartup, pack, []string{change})
 			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
 				ExportPath:     exportPath,
 				BaseVendorFile: target.GCCStartup,
@@ -499,7 +499,7 @@ func sdkCopyFilesOpts(pack *SDKPack, target SDKTarget, deviceMacro string, layou
 		exportPath := "Core/Startup/arm/" + path.Base(target.ARMStartup)
 		if tuned != orig {
 			change := fmt.Sprintf("Tuned Stack_Size for target MCU RAM (%d KB)", layout.RAMKB)
-			tuned = insertTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
+			tuned = appendTileMCUModNotice(tuned, "armasm", target.ARMStartup, pack, []string{change})
 			report.ModNotes = append(report.ModNotes, sdkModifiedFileNote{
 				ExportPath:     exportPath,
 				BaseVendorFile: target.ARMStartup,

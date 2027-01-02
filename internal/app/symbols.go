@@ -168,7 +168,7 @@ func BuildSymbolTable(p *Project) *SymbolTable {
 				addVar(b.Params["variable"], "毫秒计时", BlockLabel(b, p))
 			case "gpio.read", "adc.read", "uart.recv", "i2c.read", "spi.transfer", "module.recv", "uwb.range",
 				"lorawan.join", "lorawan.send", "lorawan.recv", "at.wifi_join", "at.tcp_connect", "at.tcp_send",
-				"at.mqtt_publish", "component.read":
+				"at.mqtt_publish", "at.http_request", "at.http_poll", "component.read":
 				addVar(b.Params["variable"], "外设读取结果", BlockLabel(b, p))
 			case "lora.read_signal":
 				addVar(b.Params["rssi_var"], "LoRa RSSI", BlockLabel(b, p))

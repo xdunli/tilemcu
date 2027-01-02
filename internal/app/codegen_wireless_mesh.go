@@ -397,8 +397,8 @@ func (g *genCtx) emitWiFiMeshBlock(b *Block, pad string, out *strings.Builder) {
 		}
 		out.WriteString(fmt.Sprintf("%s%s = tile_wifimesh_init(%s, %d, %s, %s, %s, %d, %d, %d);\n",
 			pad, rv, cStringLit(firstNonEmpty(b.Params["mesh_id"], "C0FFEE")), cIntValue(b.Params["channel"], 1),
-			cStringLit(b.Params["router_ssid"]), cStringLit(b.Params["router_password"]),
-			cStringLit(firstNonEmpty(b.Params["ap_password"], "tilemcu123")), fixedRoot,
+			cStringLit(firstNonEmpty(b.Params["router_ssid"], "YOUR_WIFI_SSID")), cStringLit(firstNonEmpty(b.Params["router_password"], "YOUR_WIFI_PASSWORD")),
+			cStringLit(firstNonEmpty(b.Params["ap_password"], "CHANGE_ME_MESH")), fixedRoot,
 			cIntValue(b.Params["max_layer"], 6), cIntValue(b.Params["timeout_ms"], 15000)))
 	case "wifimesh.send":
 		rv := g.addVar(b.Params["variable"])

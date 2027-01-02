@@ -57,6 +57,7 @@ func (a *App) togglePaletteFavorite(kind, module, label string) {
 		a.favoriteBlocks[key] = true
 		a.status = "已收藏到常用积木：" + label
 	}
+	a.uiDataRev++
 	a.saveFavoriteBlockPrefs()
 }
 

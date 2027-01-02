@@ -11,7 +11,7 @@ func (a *App) batchParamDialog(c *ui.Context, p palette) {
 	if !a.batchParamOpen {
 		return
 	}
-	ui.DialogBase(c, &a.batchParamOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.batchParamOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

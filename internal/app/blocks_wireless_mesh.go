@@ -149,9 +149,9 @@ func buildWirelessMeshBlockDefs() []*BlockDef {
 		Params: []ParamDef{
 			{Key: "mesh_id", Label: "Mesh ID（6 位十六进制）", Kind: "text", Default: "C0FFEE"},
 			{Key: "channel", Label: "信道 (1-13)", Kind: "number", Default: "1"},
-			{Key: "router_ssid", Label: "根节点连接的路由器 SSID", Kind: "text", Default: "Hi90"},
-			{Key: "router_password", Label: "路由器密码", Kind: "text", Default: "10241024"},
-			{Key: "ap_password", Label: "Mesh 软 AP 密码（至少 8 位）", Kind: "text", Default: "tilemcu123"},
+			{Key: "router_ssid", Label: "根节点连接的路由器 SSID", Kind: "text", Default: "YOUR_WIFI_SSID"},
+			{Key: "router_password", Label: "路由器密码", Kind: "text", Default: "YOUR_WIFI_PASSWORD"},
+			{Key: "ap_password", Label: "Mesh 软 AP 密码（至少 8 位）", Kind: "text", Default: "CHANGE_ME_MESH"},
 			{Key: "root_mode", Label: "根节点模式", Kind: "select", Default: "自动选举根节点", Options: []string{"自动选举根节点", "固定为根节点"}},
 			{Key: "max_layer", Label: "最大层级", Kind: "number", Default: "6"},
 			{Key: "timeout_ms", Label: "等待组网超时 (ms)", Kind: "number", Default: "15000"},
