@@ -325,6 +325,7 @@
       (function () {
         const SKIP_DIRS = new Set(['.git', '.svn', '.hg', 'node_modules', '__pycache__', 'objects', 'listings', 'build', 'debug', 'release', 'rte', '.vs', '.idea', 'out', 'target']);
         const TEXT_EXT = new Set(['.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.s', '.a51', '.a251', '.uvprojx', '.uvoptx', '.uvproj', '.uvopt', '.ioc', '.ld', '.sct', '.icf', '.ini', '.txt', '.md', '.json', '.cmake', '.mk', '.py', '.bat', '.sh', '.xml', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.inl', '.inc', '.asm', '.dts', '.dtsi', '.tilemcu']);
+        const EDA_EXT = new Set(['.eprj3', '.eprj2', '.eprj', '.esch2', '.epcb2', '.epan2', '.kicad_sch', '.kicad_pro', '.kicad_pcb', '.kicad_sym', '.sch']);
         const MAX_TOTAL = 48 * 1024 * 1024;
         const MAX_FILES = 3000;
         const PROJECT_DOC_MAX = 64 * 1024 * 1024;
@@ -348,10 +349,11 @@
           const lower = base.toLowerCase();
           const ext = extensionOf(lower);
           const isLib = ext === '.lib' || ext === '.a';
+          const isEDA = EDA_EXT.has(ext);
           const isProjectDoc = isProjectDocName(base);
           const isSpecial = lower === 'makefile' || lower === 'cmakelists.txt' || lower === 'kconfig' || lower === 'prj.conf';
-          if (!TEXT_EXT.has(ext) && !isSpecial && !isLib) return null;
-          const limit = isProjectDoc ? PROJECT_DOC_MAX : (isLib ? 32 * 1024 * 1024 : (ext === '.json' ? 16 * 1024 * 1024 : 768 * 1024));
+          if (!TEXT_EXT.has(ext) && !isSpecial && !isLib && !isEDA) return null;
+          const limit = isProjectDoc ? PROJECT_DOC_MAX : (isLib ? 32 * 1024 * 1024 : (isEDA ? 24 * 1024 * 1024 : (ext === '.json' ? 16 * 1024 * 1024 : 768 * 1024)));
           if (size <= 0 || size > limit) return null;
           return { isLib: isLib, isProjectDoc: isProjectDoc };
         }
@@ -409,7 +411,7 @@
           }
           if (files.length === 0) {
             throw new Error(isDirectory
-              ? '所选文件夹中没有可识别的源码或工程文件（支持 .c/.h/.cpp/.hpp/.s/.txt/.md/.json/.ini 等）'
+              ? '所选文件夹中没有可识别的源码或工程文件（支持 .c/.h/.json、嘉立创EDA .eprj3 / 标准版 JSON、KiCad .kicad_sch 等）'
               : '所选文件格式不受支持或内容为空');
           }
           if (isDirectory) {
@@ -927,6 +929,15 @@
           tx.onabort = () => reject(tx.error || new Error('清理下载缓存被中止'));
         });
       }
+      function idbDelete(db, storeName, key) {
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('删除下载缓存失败'));
+          tx.onabort = () => reject(tx.error || new Error('删除下载缓存被中止'));
+        });
+      }
       async function collectStoredParts(db, total) {
         const parts = [];
         let offset = 0;
@@ -1202,18 +1213,76 @@
         gap_parts: 'chunks/gap_parts.json.gz',
       gap_parts_v2: 'chunks/gap_parts_v2.json.gz',
       gap_parts_v3: 'chunks/gap_parts_v3.json.gz',
-      gap_parts_v4: 'chunks/gap_parts_v4.json.gz',
+        gap_parts_v4: 'chunks/gap_parts_v4.json.gz',
+        pinyin_dict: 'chunks/pinyin_dict.txt.gz',
+        icons: 'chunks/icons.json.gz',
       };
-      async function fetchAndDecodeAssetChunk(kind) {
-        if (kind === 'sdk_index') {
-          const text = await ensureSDKIndexLoaded();
-          if (!text) {
-            throw new Error('芯片支持包清单（SDK）加载失败，请检查网络后重试');
-          }
-          return new Uint8Array([1]).buffer;
+      // Externalized data chunks (catalogs, templates, fonts, icons, pinyin)
+      // are cached by data version in IndexedDB. This keeps the main WASM small
+      // without paying the network/decompress cost on every visit, and old
+      // versions are naturally replaced when DATA_VERSION changes.
+      const ASSET_CACHE_DB = 'tilemcu-asset-cache-v1';
+      const ASSET_CACHE_STORE = 'assets';
+      let assetCacheDbPromise = null;
+      let assetCacheVersionPromise = null;
+      function openAssetCacheDB() {
+        if (!('indexedDB' in window)) return Promise.reject(new Error('IndexedDB unavailable'));
+        if (!assetCacheDbPromise) {
+          assetCacheDbPromise = new Promise((resolve, reject) => {
+            const req = indexedDB.open(ASSET_CACHE_DB, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(ASSET_CACHE_STORE)) db.createObjectStore(ASSET_CACHE_STORE);
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error('打开资源缓存失败'));
+            req.onblocked = () => reject(new Error('资源缓存被阻塞'));
+          });
+          assetCacheDbPromise.catch(() => { assetCacheDbPromise = null; });
         }
-        const rel = ASSET_CHUNK_FILES[kind];
-        if (!rel) throw new Error('未知资源分块：' + kind);
+        return assetCacheDbPromise;
+      }
+      function ensureAssetCacheVersion(db, version) {
+        if (!assetCacheVersionPromise) {
+          assetCacheVersionPromise = (async () => {
+            const stored = await idbGet(db, ASSET_CACHE_STORE, '__version__');
+            if (stored !== version) {
+              // A new build/data version invalidates every externalized asset;
+              // drop old entries so IndexedDB usage stays bounded.
+              await idbClear(db, ASSET_CACHE_STORE);
+              await idbPut(db, ASSET_CACHE_STORE, '__version__', version);
+            }
+          })().catch(() => { assetCacheVersionPromise = null; });
+        }
+        return assetCacheVersionPromise;
+      }
+      const assetDiskCache = {
+        async read(key, version) {
+          try {
+            const db = await openAssetCacheDB();
+            await ensureAssetCacheVersion(db, version);
+            const entry = await idbGet(db, ASSET_CACHE_STORE, key);
+            if (!entry || entry.version !== version || !(entry.bytes instanceof ArrayBuffer) || entry.bytes.byteLength === 0) return null;
+            return entry.bytes;
+          } catch (_) {
+            return null;
+          }
+        },
+        async write(key, version, bytes) {
+          try {
+            const db = await openAssetCacheDB();
+            await ensureAssetCacheVersion(db, version);
+            await idbPut(db, ASSET_CACHE_STORE, key, { version: version, bytes: bytes, savedAt: Date.now() });
+          } catch (_) {}
+        },
+        async remove(key) {
+          try {
+            const db = await openAssetCacheDB();
+            await idbDelete(db, ASSET_CACHE_STORE, key);
+          } catch (_) {}
+        },
+      };
+      async function fetchAssetBuffer(rel) {
         const assetVersion = DATA_VERSION || WASM_BUILD_ID;
         const url = rel + (assetVersion ? ('?v=' + encodeURIComponent(assetVersion)) : '');
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -1234,7 +1303,9 @@
           if (timer) clearTimeout(timer);
         }
         if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + rel + ')');
-        let buf = await res.arrayBuffer();
+        return await res.arrayBuffer();
+      }
+      async function decodeAssetBuffer(buf, rel) {
         const u8 = new Uint8Array(buf);
         if (u8.length === 0) throw new Error('资源分块为空：' + rel);
         // A static server may decode Content-Encoding: gzip itself; only
@@ -1244,9 +1315,35 @@
             throw new Error('当前浏览器不支持解压资源分块，请升级浏览器后重试');
           }
           const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-          buf = await new Response(stream).arrayBuffer();
+          return await new Response(stream).arrayBuffer();
         }
         return buf;
+      }
+      async function fetchAndDecodeAssetChunk(kind) {
+        if (kind === 'sdk_index') {
+          const text = await ensureSDKIndexLoaded();
+          if (!text) {
+            throw new Error('芯片支持包清单（SDK）加载失败，请检查网络后重试');
+          }
+          return new Uint8Array([1]).buffer;
+        }
+        const rel = ASSET_CHUNK_FILES[kind];
+        if (!rel) throw new Error('未知资源分块：' + kind);
+        const assetVersion = DATA_VERSION || WASM_BUILD_ID;
+        const cacheKey = 'chunk:' + kind;
+        let raw = await assetDiskCache.read(cacheKey, assetVersion);
+        if (raw) {
+          try {
+            return await decodeAssetBuffer(raw, rel);
+          } catch (_) {
+            await assetDiskCache.remove(cacheKey);
+            raw = null;
+          }
+        }
+        raw = await fetchAssetBuffer(rel);
+        const decoded = await decodeAssetBuffer(raw, rel);
+        assetDiskCache.write(cacheKey, assetVersion, raw);
+        return decoded;
       }
       window.tilemcuLoadAssetChunk = function (kind) {
         if (!assetChunkCache[kind]) {
@@ -1256,6 +1353,55 @@
           });
         }
         return assetChunkCache[kind];
+      };
+
+      // Invite-poster artwork and subset fonts are externalized from the main
+      // WASM module. They are tiny individually and only fetched once if the
+      // user opens the invite-poster dialog.
+      const posterAssetCache = Object.create(null);
+      async function fetchAndDecodePosterAsset(name) {
+        if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error('非法海报资源名：' + name);
+        const rel = 'chunks/poster/' + name + '.gz';
+        const assetVersion = DATA_VERSION || WASM_BUILD_ID;
+        const url = rel + (assetVersion ? ('?v=' + encodeURIComponent(assetVersion)) : '');
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
+        let res;
+        try {
+          res = await fetch(url, { cache: 'default', signal: controller ? controller.signal : undefined });
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            throw new Error('加载海报资源超时（' + rel + '），请检查网络后重试');
+          }
+          const msg = String((err && err.message) || err || '');
+          if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+            throw new Error('无法获取海报资源 ' + rel + '（' + msg + '）：请确认通过 HTTP/HTTPS 访问页面，且站点已完整上传 web/chunks/poster 目录');
+          }
+          throw err;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + rel + ')');
+        let buf = await res.arrayBuffer();
+        const u8 = new Uint8Array(buf);
+        if (u8.length === 0) throw new Error('海报资源为空：' + rel);
+        if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+          if (typeof DecompressionStream !== 'function') {
+            throw new Error('当前浏览器不支持解压海报资源，请升级浏览器后重试');
+          }
+          const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+          buf = await new Response(stream).arrayBuffer();
+        }
+        return buf;
+      }
+      window.tilemcuLoadPosterAsset = function (name) {
+        if (!posterAssetCache[name]) {
+          posterAssetCache[name] = fetchAndDecodePosterAsset(name).catch((err) => {
+            delete posterAssetCache[name];
+            throw err;
+          });
+        }
+        return posterAssetCache[name];
       };
 
       // Lazy IDE project writer worker: spawned only on export, after the core
@@ -1511,6 +1657,69 @@
         }));
       };
 
+      // Lazy invite-poster worker: renders the 1080x1440 poster PNG off the
+      // main thread; loaded only when the invite-poster dialog is opened.
+      let posterWorker = null;
+      let posterWorkerReady = null;
+      let posterWorkerSeq = 0;
+      const posterWorkerPending = new Map();
+      function ensurePosterWorker() {
+        if (posterWorker) return posterWorkerReady;
+        const worker = new Worker('poster_worker.js' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''));
+        posterWorker = worker;
+        posterWorkerReady = new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              try { worker.terminate(); } catch (_) {}
+              if (posterWorker === worker) { posterWorker = null; posterWorkerReady = null; }
+              for (const p of posterWorkerPending.values()) p.reject(err);
+              posterWorkerPending.clear();
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.onmessage = (ev) => {
+            const d = ev.data || {};
+            if (d.type === 'ready') {
+              finish(null);
+              return;
+            }
+            if (d.type === 'init-error') {
+              finish(new Error(d.error || '邀请海报模块加载失败'));
+              return;
+            }
+            if (d.id && posterWorkerPending.has(d.id)) {
+              const p = posterWorkerPending.get(d.id);
+              posterWorkerPending.delete(d.id);
+              if (d.error) p.reject(new Error(d.error));
+              else p.resolve(d.result);
+            }
+          };
+          worker.onerror = (e) => {
+            finish(new Error((e && e.message) || '邀请海报模块加载失败'));
+          };
+          worker.postMessage({
+            type: 'init',
+            wasmURL: 'chunks/poster_worker.wasm.gz' + (WASM_BUILD_ID ? ('?v=' + encodeURIComponent(WASM_BUILD_ID)) : ''),
+            wasmExecURL: 'wasm_exec.js',
+            buildId: WASM_BUILD_ID,
+            dataVersion: DATA_VERSION
+          });
+        });
+        return posterWorkerReady;
+      }
+      window.tilemcuRunPosterWorker = function (reqJSON) {
+        return ensurePosterWorker().then(() => new Promise((resolve, reject) => {
+          const id = ++posterWorkerSeq;
+          posterWorkerPending.set(id, { resolve: resolve, reject: reject });
+          posterWorker.postMessage({ type: 'run', id: id, req: reqJSON });
+        }));
+      };
+
       function waitForAppReady() {
         const started = Date.now();
         const timer = setInterval(() => {
@@ -1561,6 +1770,18 @@
         const coreCatalogPromise = window.tilemcuLoadAssetChunk('core_catalog').then((buf) => {
           window.__tilemcuCoreCatalogText = new TextDecoder().decode(new Uint8Array(buf));
         }).catch((err) => { coreCatalogError = err; });
+        // Pinyin dictionary is externalized from tilemcu.wasm; load it in
+        // parallel with the main WASM module. Failure is non-fatal: literal
+        // search keeps working and pinyin matching simply stays inactive.
+        const pinyinDictPromise = window.tilemcuLoadAssetChunk('pinyin_dict').then((buf) => {
+          window.__tilemcuPinyinDictText = new TextDecoder().decode(new Uint8Array(buf));
+        }).catch(() => {});
+        // Remix icon SVGs are externalized from tilemcu.wasm. The UI needs the
+        // icon set on its first paint, so require this chunk before go.run().
+        let iconDataError = null;
+        const iconDataPromise = window.tilemcuLoadAssetChunk('icons').then((buf) => {
+          window.__tilemcuIconDataText = new TextDecoder().decode(new Uint8Array(buf));
+        }).catch((err) => { iconDataError = err; });
         loadScript('wasm_exec.js')
           .then(async () => {
             let db = null;
@@ -1584,6 +1805,9 @@
             setStage('正在装载功能模块…');
             await coreCatalogPromise;
             if (coreCatalogError) throw coreCatalogError;
+            await iconDataPromise;
+            if (iconDataError) throw iconDataError;
+            await pinyinDictPromise;
             const go = new Go();
             const result = await WebAssembly.instantiate(wasmBytes, go.importObject);
             const instance = result.instance || result;

@@ -88,6 +88,7 @@ TileMCU 既可以把积木生成代码，也可以把现有 C 工程反向还原
 - **生成代码**：根据芯片、外设资源、引脚映射和驱动配置，生成完整 `Core/`、驱动文件、启动文件、链接脚本和 IDE 工程文件。生成的代码是标准 C，不依赖 TileMCU 运行时。
 - **业务代码**：每个画布可附带业务 C 代码，和生成的初始化 / 调度代码分开保存；右侧「源码」页签可管理用户自己添加的附加源码，导出源码 ZIP 时只打包用户源码。
 - **导入工程**：支持导入 Keil `.uvprojx` / C 工程文件夹或单个源码文件，自动识别芯片、模块、宏定义、头文件路径、优化等级和链接配置；兼容 UTF-8 / GBK，保留原文件与目录结构，原工程不被覆盖。
+- **多 EDA 原理图导入**：支持嘉立创EDA专业版 `.eprj3`、标准版 JSON 原理图（单页 `head/shape` 或项目 `docType=5` 的 `schematics[].dataStr`）与 KiCad 6/7/8/9 `.kicad_sch` 文件夹，自动识别主控、引脚、网络与 I2C / SPI / UART 总线（按网络标签、器件引脚和 MCU 复用引脚确定外设实例与 TX/RX 方向），生成总线初始化、OLED（I2C / SPI）、传感器、按键、继电器等初始化积木与迁移分析报告；支持同一 SPI 总线挂载多个从机并按器件保留各自 CS（SPI 器件初始化会把检测到的 SCK/MOSI/MISO 动态写入 BSP，支持 SPI2 等非默认引脚），自动识别 SHT3x/SHT2x、BMP280/BME280、MPU6050、BH1750、AT24Cxx、DS3231/PCF8563、W25Qxx、HC-SR04、DS18B20、MH-Z19/JW01 串口 CO2、PMS5003/PMS7003 颗粒物、INA219/INA226 电流电压监测、TCS34725 颜色、MLX90614 红外测温、HX711 称重（GPIO 位翻读取）、雨滴/土壤湿度/光敏/NTC 热敏电阻/pH/TDS/浊度/声音等 ADC 模拟量（自动选择合法 ADC 引脚）、MAX6675/MAX31855 热电偶（SPI）、SG90/MG90S/MG996R 等舵机（PWM 自动映射 TIM1–TIM4 通道）以及触摸按键/霍尔/红外接收/振动/水流量、LCD1602/LCD2004 字符屏（PCF8574 I²C 真实初始化/写字符串）、NEO-6M/ATGM336H 等 GNSS 模块、AS608/R307 等串口指纹模块等常见器件并生成带真实引脚与默认地址的初始化积木，遇到同总线 I2C 地址冲突或 UART 共用会给出提示；硬件资源规划与迁移报告会汇总 I2C/SPI/UART/PWM/ADC 引脚、驱动、中断与 DMA 分配；旧版 `.eprj/.eprj2/.sch` 会提示另存/转换路径。
 - **C 反向识别**：导入的 C 函数拆分为独立子程序画布，可识别常见 GPIO、延时、串口、I2C、SPI、ADC、OLED 等模式；未识别的语句用 C 代码块保留，不会丢代码。
 - **整工程搜索替换**：子程序、积木标题与参数、变量、业务代码、附加源码均可独立搜索和替换；变量重命名按完整 C 标识符匹配，不会误改包含相同子串的名字。
 
@@ -210,6 +211,8 @@ TileMCU 只有 **一个主程序 `tilemcu.exe`**：图形界面和 CLI 共用同
 .\tilemcu.exe run .\BLINK.tilemcu --port COM3 --monitor
 .\tilemcu.exe export .\BLINK.tilemcu D:\out --target keil
 .\tilemcu.exe import D:\MyKeilProject -o .\MyProject.tilemcu
+.\tilemcu.exe import D:\MyEDAProject -o .\MyEDAProject.tilemcu --json  # 自动识别嘉立创EDA / KiCad 并生成初始化积木
+.\tilemcu.exe eda analyze D:\MyEDAProject --out .\MyEDAProject-硬件资源与迁移报告.md
 .\tilemcu.exe flash --list-tools
 .\tilemcu.exe doctor
 ```

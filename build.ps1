@@ -43,6 +43,58 @@ if (-not $SkipWeb) {
     New-Item -ItemType Directory -Force -Path $chunksDir | Out-Null
     & go run ./cmd/chunkgen -root $PSScriptRoot -out $chunksDir
     if ($LASTEXITCODE -ne 0) { throw "按需加载资源分块生成失败" }
+    Write-Host "生成按需加载拼音字典分块（拼音 / 多音字 / 首字母搜索）..."
+    $pinyinSrc = Join-Path $PSScriptRoot "internal\app\assets\pinyin_dict.txt"
+    if (Test-Path -LiteralPath $pinyinSrc) {
+        $pinyinGzPath = Join-Path $chunksDir "pinyin_dict.txt.gz"
+        $pinyinIn = [System.IO.File]::OpenRead($pinyinSrc)
+        $pinyinOut = [System.IO.File]::Create($pinyinGzPath)
+        try {
+            $pinyinGzip = [System.IO.Compression.GZipStream]::new($pinyinOut, [System.IO.Compression.CompressionLevel]::SmallestSize)
+            try { $pinyinIn.CopyTo($pinyinGzip) } finally { $pinyinGzip.Dispose() }
+        } finally {
+            $pinyinOut.Dispose()
+            $pinyinIn.Dispose()
+        }
+    }
+    Write-Host "生成按需加载图标分块（Remix Icon SVG 子集，浏览器版外置）..."
+    $iconDir = Join-Path $PSScriptRoot "internal\app\assets\icons\remix"
+    if (Test-Path -LiteralPath $iconDir) {
+        $iconMap = [ordered]@{}
+        Get-ChildItem -LiteralPath $iconDir -Filter *.svg -File | Sort-Object Name | ForEach-Object {
+            $iconMap[$_.BaseName] = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
+        }
+        $iconJsonPath = Join-Path $chunksDir "icons.json"
+        $iconJson = ConvertTo-Json -InputObject $iconMap -Compress -Depth 4
+        [System.IO.File]::WriteAllText($iconJsonPath, $iconJson, [System.Text.UTF8Encoding]::new($false))
+        $iconGzPath = Join-Path $chunksDir "icons.json.gz"
+        $iconIn = [System.IO.File]::OpenRead($iconJsonPath)
+        $iconOut = [System.IO.File]::Create($iconGzPath)
+        try {
+            $iconGzip = [System.IO.Compression.GZipStream]::new($iconOut, [System.IO.Compression.CompressionLevel]::SmallestSize)
+            try { $iconIn.CopyTo($iconGzip) } finally { $iconGzip.Dispose() }
+        } finally {
+            $iconOut.Dispose()
+            $iconIn.Dispose()
+        }
+        Remove-Item -LiteralPath $iconJsonPath -Force
+    }    Write-Host "生成按需加载海报资源分块（邀请海报主图 / 手机图 / 字体）..."
+    $posterChunkDir = Join-Path $chunksDir "poster"
+    New-Item -ItemType Directory -Force -Path $posterChunkDir | Out-Null
+    Get-ChildItem -LiteralPath $posterChunkDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $posterSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "internal\app\assets\poster") -File) + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot "internal\app\assets\icon.png"))
+    foreach ($posterSrcFile in $posterSources) {
+        $posterGzPath = Join-Path $posterChunkDir ($posterSrcFile.Name + ".gz")
+        $posterIn = [System.IO.File]::OpenRead($posterSrcFile.FullName)
+        $posterOut = [System.IO.File]::Create($posterGzPath)
+        try {
+            $posterGzip = [System.IO.Compression.GZipStream]::new($posterOut, [System.IO.Compression.CompressionLevel]::SmallestSize)
+            try { $posterIn.CopyTo($posterGzip) } finally { $posterGzip.Dispose() }
+        } finally {
+            $posterOut.Dispose()
+            $posterIn.Dispose()
+        }
+    }
     Write-Host "构建 TileMCU 浏览器版（GOOS=js GOARCH=wasm）..."
     $webDir = Join-Path $PSScriptRoot "web"
     New-Item -ItemType Directory -Force -Path $webDir | Out-Null
@@ -67,6 +119,7 @@ if (-not $SkipWeb) {
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\codegen_worker.js") (Join-Path $webDir "codegen_worker.js")
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\import_worker.js") (Join-Path $webDir "import_worker.js")
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\ai_worker.js") (Join-Path $webDir "ai_worker.js")
+    Copy-Item -Force (Join-Path $PSScriptRoot "assets\poster_worker.js") (Join-Path $webDir "poster_worker.js")
     $wasmPath = Join-Path $webDir "tilemcu.wasm"
     $gzPath = Join-Path $webDir "tilemcu.wasm.gz"
     $wasmIn = [System.IO.File]::OpenRead($wasmPath)
@@ -135,6 +188,20 @@ if (-not $SkipWeb) {
         }
         Remove-Item -Force $aiWasmPath
     }
+    $posterWasmPath = Join-Path $chunksDir "poster_worker.wasm"
+    $posterGzWasmPath = Join-Path $chunksDir "poster_worker.wasm.gz"
+    if (Test-Path $posterWasmPath) {
+        $posterIn = [System.IO.File]::OpenRead($posterWasmPath)
+        $posterOut = [System.IO.File]::Create($posterGzWasmPath)
+        try {
+            $posterGzip = [System.IO.Compression.GZipStream]::new($posterOut, [System.IO.Compression.CompressionLevel]::SmallestSize)
+            try { $posterIn.CopyTo($posterGzip) } finally { $posterGzip.Dispose() }
+        } finally {
+            $posterOut.Dispose()
+            $posterIn.Dispose()
+        }
+        Remove-Item -Force $posterWasmPath
+    }
     $indexPath = Join-Path $webDir "index.html"
     $wasmBytes = (Get-Item $wasmPath).Length
     $gzBytes = (Get-Item $gzPath).Length
@@ -151,16 +218,16 @@ if (-not $SkipWeb) {
     $shellSeed = (Get-FileHash $gzPath -Algorithm SHA256).Hash
     $execPath = Join-Path $webDir "wasm_exec.js"
     if (Test-Path $execPath) { $shellSeed += (Get-FileHash $execPath -Algorithm SHA256).Hash }
-    foreach ($workerAsset in @("assets\ide_writer_worker.js", "assets\codegen_worker.js", "assets\import_worker.js", "assets\ai_worker.js")) {
+    foreach ($workerAsset in @("assets\ide_writer_worker.js", "assets\codegen_worker.js", "assets\import_worker.js", "assets\ai_worker.js", "assets\poster_worker.js")) {
         $workerAssetPath = Join-Path $PSScriptRoot $workerAsset
         if (Test-Path $workerAssetPath) { $shellSeed += (Get-FileHash $workerAssetPath -Algorithm SHA256).Hash }
     }
-    foreach ($workerWasm in @("ide_writer.wasm.gz", "codegen_worker.wasm.gz", "import_worker.wasm.gz", "ai_worker.wasm.gz")) {
+    foreach ($workerWasm in @("ide_writer.wasm.gz", "codegen_worker.wasm.gz", "import_worker.wasm.gz", "ai_worker.wasm.gz", "poster_worker.wasm.gz")) {
         $workerWasmPath = Join-Path $chunksDir $workerWasm
         if (Test-Path $workerWasmPath) { $shellSeed += (Get-FileHash $workerWasmPath -Algorithm SHA256).Hash }
     }
     $dataSeed = ""
-    foreach ($dataChunk in (Get-ChildItem -LiteralPath $chunksDir -File | Where-Object { $_.Name -notlike "*.wasm.gz" } | Sort-Object Name)) {
+    foreach ($dataChunk in (Get-ChildItem -LiteralPath $chunksDir -Recurse -File | Where-Object { $_.Name -notlike "*.wasm.gz" } | Sort-Object FullName)) {
         $dataSeed += (Get-FileHash $dataChunk.FullName -Algorithm SHA256).Hash
     }
     $buildId = Get-ShortSha256 $shellSeed
@@ -225,7 +292,7 @@ if ($Version) {
 }
 Write-Host "生成桌面版外部资源目录（resources/）..."
 Update-DesktopResources
-go build -ldflags $desktopLdflags -o tilemcu.exe .
+go build -tags mygo_noinspector -trimpath -ldflags $desktopLdflags -o tilemcu.exe .
 if ($LASTEXITCODE -ne 0) {
     Write-Host "构建失败：若 tilemcu.exe 正在运行，请先关闭后再构建。"
     exit $LASTEXITCODE
