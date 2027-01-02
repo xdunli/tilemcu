@@ -12,8 +12,10 @@ import (
 // Real drivers in this batch reuse existing proven register-level drivers where protocol matches:
 //   - W5500/W5100S -> Profile w5x00, handled by writeW5x00Driver (module_drivers_sub1g_wired.go)
 //   - MCP2515/MCP25625 -> Profile mcp2515, handled by writeMCP2515Driver (module_drivers_sub1g_wired.go)
+//
 // New real AT driver in this batch:
 //   - RUI3/LoRa-E5 LoRaWAN -> Profile rui3_lorawan_at, handled by writeRUI3LoRaWANDriver (module_drivers_v3.go)
+//
 // Modules that cannot be honestly driver-backed are kept as Profile "none" with explicit blocked reason.
 var gapModulesV3JSON = mustDesktopResourceText("catalogs/gap_modules_v3.json.gz")
 

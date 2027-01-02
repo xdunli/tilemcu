@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-const batch2MasterCSVPath = `D:\tilemcu-gap-catalog\TileMCU-第二批真实器件目录-10000.csv`
-const batch2BlockedCSVPath = `D:\tilemcu-gap-catalog\TileMCU-第二批真实器件阻塞清单.csv`
+var batch2MasterCSVPath = testDataPath("gap-catalog/TileMCU-第二批真实器件目录-10000.csv")
+var batch2BlockedCSVPath = testDataPath("gap-catalog/TileMCU-第二批真实器件阻塞清单.csv")
 
 func readBatch2CSV(t *testing.T, path string) ([]string, [][]string) {
 	t.Helper()

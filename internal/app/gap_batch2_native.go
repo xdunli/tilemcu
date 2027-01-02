@@ -8,7 +8,7 @@ import (
 )
 
 // 第二批 10,000 个真实器件：500 个传感器型号（5 个 ADC/GPIO 族）+ 500 个硬件模组。
-// 数据来源与逐项分类见 D:\tilemcu-gap-catalog\TileMCU-第二批真实器件目录-10000.csv。
+// 数据来源与逐项分类来自私有缺口目录中的第二批真实器件目录（不随开源仓库分发）。
 var gapBatch2SensorsJSON = mustDesktopResourceText("catalogs/gap_sensors_v2.json.gz")
 var gapBatch2ModulesJSON = mustDesktopResourceText("catalogs/gap_modules_v2.json.gz")
 
