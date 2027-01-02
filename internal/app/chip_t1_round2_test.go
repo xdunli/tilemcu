@@ -55,7 +55,7 @@ func TestT1OrderCodeDFPResolution(t *testing.T) {
 // TestT1GapCSVMCUResolution audits the 364 MCU rows of the 10,000-item gap CSV
 // (optional: skipped when the catalog folder is not present beside this repo).
 func TestT1GapCSVMCUResolution(t *testing.T) {
-	f, err := os.Open(`D:\tilemcu-gap-catalog\TileMCU-真实器件缺口清单-10000.csv`)
+	f, err := os.Open(testDataPath("gap-catalog/TileMCU-真实器件缺口清单-10000.csv"))
 	if err != nil {
 		t.Skipf("gap CSV not available: %v", err)
 	}

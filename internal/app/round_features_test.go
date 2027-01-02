@@ -53,8 +53,11 @@ func TestComponentLibraryAndModuleSeriesCompleteness(t *testing.T) {
 			t.Fatalf("incomplete component spec: %+v", c)
 		}
 		models := strings.Split(c.Models, " / ")
-		if len(models) < 2 {
-			t.Fatalf("component %s should list all compatible models, got %q", c.ID, c.Models)
+		// Some families genuinely cover one verified part (for example
+		// gap2_s_hall_analog = DRV5053OAQDBZRQ1); require at least one real model
+		// and never pad with invented compatible models.
+		if len(models) < 1 || strings.TrimSpace(models[0]) == "" {
+			t.Fatalf("component %s should list compatible models, got %q", c.ID, c.Models)
 		}
 		if c.DefaultBus == "" || c.DefaultPin == "" {
 			t.Fatalf("component %s missing default bus/pin: %+v", c.ID, c)

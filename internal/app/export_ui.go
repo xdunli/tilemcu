@@ -460,7 +460,7 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 	}
 	winW, _ := c.Size()
 	mobile := isMobileLayoutWidth(winW)
-	ui.DialogBase(c, &a.exportOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.exportOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -545,6 +545,8 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 								} else if card.Hovered() {
 									card = card.Background(p.Hover)
 								}
+								card = colorsOnly(card)
+								card = pressState(card, card.Pressed(), 0.025)
 								if card.Clicked() {
 									if targetUnavailable {
 										a.toast(unavailableReason)
@@ -627,6 +629,8 @@ func (a *App) exportDialog(c *ui.Context, p palette) {
 							} else if row.Hovered() {
 								row = row.Background(p.Hover)
 							}
+							row = colorsOnly(row)
+							row = pressState(row, row.Pressed(), 0.025)
 							if row.Clicked() {
 								*opt.val = !selected
 								selected = !selected

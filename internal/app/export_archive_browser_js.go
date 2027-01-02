@@ -54,15 +54,17 @@ func buildExportArchiveRuntime(p *Project, includeProjectDoc bool, suffix string
 	capture := resp.Capture
 	if capture != nil && (len(capture.Jobs) > 0 || capture.ExtraIDE) {
 		req := ideWriterRequest{
-			Target:       target,
-			Jobs:         capture.Jobs,
-			ExtraIDE:     capture.ExtraIDE,
-			ExtraProject: capture.ExtraProject,
-			ExtraLayout:  capture.ExtraLayout,
-			Chip:         snapshotIDEChip(work),
-			Files:        gen.Files,
-			DeviceMacro:  gen.DeviceMacro,
-			FamilyDefine: gen.FamilyDefine,
+			Target:              target,
+			Jobs:                capture.Jobs,
+			ExtraIDE:            capture.ExtraIDE,
+			ExtraProject:        capture.ExtraProject,
+			ExtraLayout:         capture.ExtraLayout,
+			Chip:                snapshotIDEChip(work),
+			Files:               gen.Files,
+			DeviceMacro:         gen.DeviceMacro,
+			FamilyDefine:        gen.FamilyDefine,
+			ESP8266ComponentBSP: capture.ESP8266ComponentBSP,
+			STM32ArduinoBSP:     capture.STM32ArduinoBSP,
 		}
 		resp, werr := runBrowserIDEWriterWorker(req)
 		if werr != nil {

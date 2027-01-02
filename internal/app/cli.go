@@ -176,6 +176,8 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return cliRunWatch(rest, stdout, stderr)
 	case "import":
 		return cliRunImport(rest, stdout, stderr)
+	case "jlc":
+		return cliRunJLC(rest, stdout, stderr)
 	case "flash":
 		return cliRunFlash(rest, stdout, stderr)
 	case "monitor", "serial":
@@ -236,10 +238,6 @@ func cliRunHelp(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprint(stdout, cliCommandHelpText(spec))
 	return 0
 }
-
-// appVersion is the current TileMCU project version. Packaging scripts may
-// override it at link time with -ldflags "-X tilemcu/internal/app.appVersion=<version>".
-var appVersion = "0.0.5"
 
 func cliVersionInfo() map[string]string { return cli.VersionInfo(appVersion) }
 

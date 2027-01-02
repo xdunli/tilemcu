@@ -937,8 +937,14 @@ func (d *pdfVectorReport) drawClockSection() {
 	d.sectionTitle("一、时钟配置")
 	if len(r.Clocks) == 0 {
 		text := "工程中未显式添加「时钟树配置」积木；请按芯片数据手册确认时钟树。"
-		if r.MaxClockMHz > 0 {
-			text = fmt.Sprintf("工程中未显式添加「时钟树配置」积木；沿用芯片默认/最高 %d MHz（%s）。", r.MaxClockMHz, dash(r.ChipNote))
+		if r.DefaultClockMHz > 0 {
+			if r.MaxClockMHz > 0 {
+				text = fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程按实际默认主频 %d MHz 运行（芯片标称最高 %d MHz，%s）。", r.DefaultClockMHz, r.MaxClockMHz, dash(r.ChipNote))
+			} else {
+				text = fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程按实际默认主频 %d MHz 运行。", r.DefaultClockMHz)
+			}
+		} else if r.MaxClockMHz > 0 {
+			text = fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程使用默认时钟初始化（芯片标称最高 %d MHz，实际主频以导出系统时钟配置为准，%s）。", r.MaxClockMHz, dash(r.ChipNote))
 		}
 		d.infoBox(text, pdfBoxMuted, pdfRule, pdfInk)
 	} else {

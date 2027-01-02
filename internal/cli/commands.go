@@ -753,6 +753,22 @@ var commandSpecs = []CommandSpec{
 		},
 	},
 	{
+		Name: "jlc", Aliases: nil,
+		Usage:   "tilemcu jlc analyze <嘉立创EDA工程文件夹> [--target 目标芯片] [--out 报告.md] [--json]",
+		Summary: "离线分析嘉立创EDA .eprj3 工程：汇总引脚复用、时钟树、DMA/中断、RTOS 任务，并生成跨平台换型迁移补丁、冲突报告与回归清单（不调用外部 EDA 命令行工具）。",
+		Details: []string{
+			"--target, --chip 目标芯片型号，例如 GD32F103C8T6 或 CH32V303CBT6；省略时按源主控生成基线报告",
+			"--out, -o        把报告写入文件（默认输出 Markdown；配合 --json 输出 JSON）",
+			"--json, -j       输出 JSON（含 plan、migration 与 Markdown 报告）",
+			"内置档案：STM32F103C8T6、GD32F103C8T6、CH32V303CBT6、STM32F407VET6；未知目标会标记为 blocked",
+		},
+		Examples: []string{
+			"tilemcu jlc analyze D:\\MyEDAProject --out MyEDAProject-硬件资源与迁移报告.md",
+			"tilemcu jlc analyze D:\\MyEDAProject --target GD32F103C8T6 --json",
+			"tilemcu jlc analyze D:\\MyEDAProject --target CH32V303CBT6",
+		},
+	},
+	{
 		Name: "flash", Aliases: nil,
 		Usage:   "tilemcu flash <固件文件|工程.tilemcu> --chip 芯片 [--tool 工具] [--port 串口] [--baud 波特率] [--json]",
 		Summary: "调用本机烧录工具将固件写入开发板；传入工程时自动查找最近一次构建的固件。",

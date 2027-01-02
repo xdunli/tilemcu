@@ -44,27 +44,30 @@ type ClockSetting struct {
 
 // PinClockReport is the structured pin / clock configuration report.
 type PinClockReport struct {
-	ProjectName   string
-	ChipName      string
-	Vendor        string
-	Core          string
-	Family        string
-	Package       string
-	FlashKB       int
-	RAMKB         int
-	ChipNote      string
-	MaxClockMHz   int
-	TargetLabel   string
-	GeneratedAt   time.Time
-	Routines      int
-	Blocks        int
-	TotalChipPins int
-	Pins          []PinAssignment
-	Conflicts     []PinConflict
-	InvalidPins   []PinAssignment
-	Clocks        []ClockSetting
-	ClockAlerts   []string
-	UnusedPins    []string
+	ProjectName string
+	ChipName    string
+	Vendor      string
+	Core        string
+	Family      string
+	Package     string
+	FlashKB     int
+	RAMKB       int
+	ChipNote    string
+	MaxClockMHz int
+	// DefaultClockMHz is the real clock used by generated code when the project
+	// has no cfg.clock block (e.g. CH32V MounRiver exports boot at 8 MHz HSI).
+	DefaultClockMHz int
+	TargetLabel     string
+	GeneratedAt     time.Time
+	Routines        int
+	Blocks          int
+	TotalChipPins   int
+	Pins            []PinAssignment
+	Conflicts       []PinConflict
+	InvalidPins     []PinAssignment
+	Clocks          []ClockSetting
+	ClockAlerts     []string
+	UnusedPins      []string
 }
 
 var pinParamKeys = map[string]bool{
@@ -317,6 +320,11 @@ func pinGroupForAssignment(b *Block, signal, bus string) string {
 	}
 	up := strings.ToUpper(signal)
 	bus = strings.ToUpper(strings.TrimSpace(bus))
+	// gpio.init and gpio.read / gpio.write / gpio.toggle on the same pin are
+	// one normal GPIO configuration, not a pin-mux conflict.
+	if up == "GPIO" && strings.HasPrefix(b.Type, "gpio.") {
+		return "GPIO"
+	}
 	if bus == "" || bus == "GPIO" {
 		return ""
 	}
@@ -564,6 +572,7 @@ func BuildPinClockReport(p *Project) *PinClockReport {
 		r.RAMKB = chip.RAMKB
 		r.ChipNote = chip.Note
 		r.MaxClockMHz = parseClockMHz(chip.Note)
+		r.DefaultClockMHz = defaultExportClockMHz(p, chip)
 		r.TotalChipPins = len(chip.Pins)
 	}
 	r.Pins = collectPinAssignments(p)
@@ -617,6 +626,20 @@ func BuildPinClockReport(p *Project) *PinClockReport {
 }
 
 func chipsRememberName(name string) bool { return strings.TrimSpace(name) != "" }
+
+// defaultExportClockMHz returns the actual default SystemCoreClock of the
+// generated project when no cfg.clock block is present. CH32V MounRiver
+// exports currently initialize SystemInit() with the 8 MHz HSI default.
+func defaultExportClockMHz(p *Project, chip *ChipSpec) int {
+	if chip == nil {
+		return 0
+	}
+	name := strings.ToUpper(strings.TrimSpace(chip.Name))
+	if strings.HasPrefix(name, "CH32V") {
+		return 8
+	}
+	return 0
+}
 
 func formatClockForReport(c ClockSetting) string {
 	if c.SysCLKHz > 0 {
@@ -688,8 +711,14 @@ func buildPinClockReportLines(r *PinClockReport) []string {
 	lines = append(lines, "一、时钟配置")
 	lines = append(lines, strings.Repeat("-", 72))
 	if len(r.Clocks) == 0 {
-		if r.MaxClockMHz > 0 {
-			lines = append(lines, fmt.Sprintf("工程中未显式添加「时钟树配置」积木；沿用芯片默认/最高 %d MHz（%s）。", r.MaxClockMHz, dash(r.ChipNote)))
+		if r.DefaultClockMHz > 0 {
+			if r.MaxClockMHz > 0 {
+				lines = append(lines, fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程按实际默认主频 %d MHz 运行（芯片标称最高 %d MHz，%s）。", r.DefaultClockMHz, r.MaxClockMHz, dash(r.ChipNote)))
+			} else {
+				lines = append(lines, fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程按实际默认主频 %d MHz 运行。", r.DefaultClockMHz))
+			}
+		} else if r.MaxClockMHz > 0 {
+			lines = append(lines, fmt.Sprintf("工程中未显式添加「时钟树配置」积木；导出工程使用默认时钟初始化（芯片标称最高 %d MHz，实际主频以导出系统时钟配置为准，%s）。", r.MaxClockMHz, dash(r.ChipNote)))
 		} else {
 			lines = append(lines, "工程中未显式添加「时钟树配置」积木；请按芯片数据手册确认时钟树。")
 		}

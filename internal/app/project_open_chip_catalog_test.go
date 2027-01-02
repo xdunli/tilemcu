@@ -43,10 +43,34 @@ func TestDecodeProjectWithCatalogChipFetchesChipCatalogOnDemand(t *testing.T) {
 		vendorChipCatalogTSV, stm32ChipCatalogTSV = savedVendor, savedSTM32
 		reloadChipCatalogData()
 	}()
+
+	// Pick a catalogue-only part that is not built in and not resolved by an
+	// installed DFP/arch SDK target, so clearing the catalogue really hides it.
+	chip := ""
+	for _, e := range catalogEntries {
+		cand := strings.ToUpper(strings.TrimSpace(e.Name))
+		if cand == "" {
+			continue
+		}
+		if _, ok := chipByName[strings.ToLower(cand)]; ok {
+			continue
+		}
+		if _, ok := lookupDFPTarget(cand); ok {
+			continue
+		}
+		if _, ok := lookupArchTarget(cand); ok {
+			continue
+		}
+		chip = cand
+		break
+	}
+	if chip == "" {
+		t.Fatal("no catalogue-only chip candidate found")
+	}
+
 	vendorChipCatalogTSV, stm32ChipCatalogTSV = "", ""
 	reloadChipCatalogData()
 
-	const chip = "STM32L476RETX"
 	raw := encodedProjectForChipTest(t, chip)
 
 	if _, err := DecodeProjectFileWithChipCatalog(raw, nil); err == nil || !IsUnsupportedChipError(err) {

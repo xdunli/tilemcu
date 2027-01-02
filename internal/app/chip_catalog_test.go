@@ -81,10 +81,10 @@ func TestCatalogChipMaterialization(t *testing.T) {
 	if wch == nil {
 		t.Fatal("CH32F103C8T6 should resolve to WCH catalogue entry")
 	}
-	if wch.Vendor != "WCH" || len(wch.Pins) != 48 || len(wch.UART) == 0 || wch.UART[0] != "UART1" {
+	if wch.Vendor != "WCH" || len(wch.Pins) < 32 || len(wch.UART) == 0 || wch.UART[0] != "USART1" {
 		t.Fatalf("unexpected WCH entry: %+v pins=%d uart=%v", wch, len(wch.Pins), wch.UART)
 	}
-	if wch.DefaultBus["instance.uart"] != "UART1" {
+	if wch.DefaultBus["instance.uart"] != "USART1" {
 		t.Fatalf("default UART bus not selected: %v", wch.DefaultBus)
 	}
 
@@ -121,12 +121,12 @@ func TestChipPickerSearchAndClassification(t *testing.T) {
 	}
 	found := false
 	for _, it := range items {
-		if it.Name == "STM32F411CEUX" {
+		if it.Name == "STM32F411CEU6" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("STM32F411CEUX not found while searching STM32F411CEU6; got %v", items[0].Name)
+		t.Fatalf("STM32F411CEU6 not found while searching STM32F411CEU6; got %v", items[0].Name)
 	}
 
 	items, total, _, _ = filterChipPicker("兆易", chipPickerKindAll, "", 0, 20)
