@@ -69,6 +69,14 @@ __WEAK void bsp_hw_pwm_output(const char *timer, const char *channel, int hz, in
 {
     (void)timer; (void)channel; (void)hz; (void)duty;
 }
+/* Pin-aware variant: ports that route PWM through a GPIO alternate function
+ * (for example CH32V TIM2_CH1 on PA0) override this hook; the default forwards
+ * to the legacy timer/channel hook. */
+__WEAK void bsp_hw_pwm_output_pin(const char *timer, const char *channel, const char *pin, int hz, int duty)
+{
+    (void)pin;
+    bsp_hw_pwm_output(timer, channel, hz, duty);
+}
 __WEAK void bsp_hw_i2c_write_reg(const char *instance, int addr, int reg, int value)
 {
     (void)instance; (void)addr; (void)reg; (void)value;
@@ -132,10 +140,18 @@ void bsp_platform_init(void)
     (void)SysTick_Config(SystemCoreClock / 1000U);
 }
 
+static void (*g_bsp_bg_hook)(void);
+void bsp_background_register(void (*fn)(void)) { g_bsp_bg_hook = fn; }
+__WEAK void bsp_background_tick(void)
+{
+    if (g_bsp_bg_hook) g_bsp_bg_hook();
+}
+
 void bsp_delay_ms(unsigned ms)
 {
     uint32_t start = g_bsp_ticks;
     while ((g_bsp_ticks - start) < ms) {
+        bsp_background_tick();
         __WFI();
     }
 }
@@ -390,6 +406,133 @@ int bsp_at_mqtt_publish(const char *instance, const char *topic, const char *pay
     return bsp_at_command(instance, cmd, "OK", timeout_ms, NULL, 0);
 }
 
+/* ===== Ai-M61-32S / ESP AT HTTP 非阻塞收发 =====
+ * at.http_request 发送 AT+HTTPCLIENTLINE 后立即返回；
+ * at.http_poll 在工程主循环/等待循环中非阻塞读取 UART 接收环形缓冲，
+ * 按行缓存模块返回的 JSON，并在收到独立行 OK / ERROR 或超时后结束。
+ * 依赖 CH32V303 BSP 的 RXNE 中断 + 环形缓冲，可完整接收 300 字节级响应。
+ */
+static struct {
+    char instance[12];
+    int active;
+    int status; /* 0=等待中 1=成功 -1=超时/错误 */
+    unsigned start_ms;
+    unsigned timeout_ms;
+    char line[512];
+    int line_len;
+    char body[512];
+    int body_len;
+} g_bsp_at_http;
+
+static void bsp_at_http_append_body(const char *line)
+{
+    int n = (int)strlen(line);
+    int i;
+    if (n <= 0) return;
+    if (g_bsp_at_http.body_len > 0 && g_bsp_at_http.body_len + 1 < (int)sizeof(g_bsp_at_http.body)) {
+        g_bsp_at_http.body[g_bsp_at_http.body_len++] = '\n';
+    }
+    for (i = 0; i < n && g_bsp_at_http.body_len + 1 < (int)sizeof(g_bsp_at_http.body); ++i) {
+        g_bsp_at_http.body[g_bsp_at_http.body_len++] = line[i];
+    }
+    g_bsp_at_http.body[g_bsp_at_http.body_len] = '\0';
+}
+
+static void bsp_at_http_handle_line(void)
+{
+    g_bsp_at_http.line[g_bsp_at_http.line_len] = '\0';
+    if (g_bsp_at_http.line_len == 0) return;
+    if (strcmp(g_bsp_at_http.line, "OK") == 0) {
+        g_bsp_at_http.active = 0;
+        g_bsp_at_http.status = 1;
+        return;
+    }
+    if (strncmp(g_bsp_at_http.line, "ERROR", 5) == 0 ||
+        strncmp(g_bsp_at_http.line, "+CME ERROR", 10) == 0) {
+        g_bsp_at_http.active = 0;
+        g_bsp_at_http.status = -1;
+        return;
+    }
+    if (strncmp(g_bsp_at_http.line, "AT+", 3) == 0) return; /* 命令回显 */
+    bsp_at_http_append_body(g_bsp_at_http.line);
+}
+
+int bsp_at_http_request(const char *instance, const char *host, int port, const char *path, int timeout_ms)
+{
+    char cmd[384];
+    size_t p = 0;
+    int i;
+    if (!instance || !host || !path) return 0;
+    if (g_bsp_at_http.active) return 0;
+    {
+        uint8_t stale[32];
+        while (bsp_uart_recv(instance, stale, (int)sizeof(stale)) > 0) { }
+    }
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, "AT+HTTPCLIENTLINE=1,2,application/x-www-form-urlencoded,");
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, host);
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, ",");
+    bsp_at_cmd_add_int(cmd, sizeof(cmd), &p, port > 0 ? port : 80);
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, ",");
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, path);
+    bsp_at_cmd_add(cmd, sizeof(cmd), &p, "\r\n");
+    for (i = 0; instance[i] && i + 1 < (int)sizeof(g_bsp_at_http.instance); ++i) {
+        g_bsp_at_http.instance[i] = instance[i];
+    }
+    g_bsp_at_http.instance[i] = '\0';
+    g_bsp_at_http.active = 1;
+    g_bsp_at_http.status = 0;
+    g_bsp_at_http.start_ms = bsp_millis();
+    g_bsp_at_http.timeout_ms = timeout_ms > 0 ? (unsigned)timeout_ms : 5000U;
+    g_bsp_at_http.line_len = 0;
+    g_bsp_at_http.body_len = 0;
+    g_bsp_at_http.body[0] = '\0';
+    bsp_uart_send(instance, cmd);
+    return 1;
+}
+
+int bsp_at_http_poll(const char *instance, char *resp, int resp_len)
+{
+    uint8_t chunk[64];
+    int round, i, copy;
+    if (resp && resp_len > 0) resp[0] = '\0';
+    if (!g_bsp_at_http.active) {
+        if (resp && resp_len > 0 && g_bsp_at_http.body_len > 0) {
+            copy = g_bsp_at_http.body_len < resp_len - 1 ? g_bsp_at_http.body_len : resp_len - 1;
+            memcpy(resp, g_bsp_at_http.body, (size_t)copy);
+            resp[copy] = '\0';
+        }
+        return g_bsp_at_http.status;
+    }
+    if (!instance) instance = g_bsp_at_http.instance;
+    if (g_bsp_at_http.timeout_ms > 0 &&
+        (unsigned)(bsp_millis() - g_bsp_at_http.start_ms) >= g_bsp_at_http.timeout_ms) {
+        g_bsp_at_http.active = 0;
+        g_bsp_at_http.status = -1;
+    }
+    for (round = 0; round < 4; ++round) {
+        int n = bsp_uart_recv(instance, chunk, (int)sizeof(chunk));
+        if (n <= 0) break;
+        for (i = 0; i < n; ++i) {
+            char c = (char)chunk[i];
+            if (c == '\n') {
+                bsp_at_http_handle_line();
+                g_bsp_at_http.line_len = 0;
+                if (!g_bsp_at_http.active) break;
+            } else if (c != '\r') {
+                if (g_bsp_at_http.line_len + 1 < (int)sizeof(g_bsp_at_http.line)) {
+                    g_bsp_at_http.line[g_bsp_at_http.line_len++] = c;
+                }
+            }
+        }
+    }
+    if (resp && resp_len > 0 && g_bsp_at_http.body_len > 0) {
+        copy = g_bsp_at_http.body_len < resp_len - 1 ? g_bsp_at_http.body_len : resp_len - 1;
+        memcpy(resp, g_bsp_at_http.body, (size_t)copy);
+        resp[copy] = '\0';
+    }
+    return g_bsp_at_http.status;
+}
+
 /* ===== I2C / SPI / ADC / PWM / system config ===== */
 void bsp_i2c_init(const char *instance, int speed, const char *scl, const char *sda)
 {
@@ -442,8 +585,7 @@ int bsp_adc_read(const char *instance, int channel)
 }
 void bsp_pwm_output(const char *timer, const char *channel, const char *pin, int hz, int duty)
 {
-    (void)pin;
-    bsp_hw_pwm_output(timer, channel, hz, duty);
+    bsp_hw_pwm_output_pin(timer, channel, pin, hz, duty);
 }
 void bsp_clock_config(const char *source, int sysclk_hz)
 {
@@ -693,23 +835,57 @@ static unsigned char bsp_ow_read_byte(const char *pin)
     return v;
 }
 
+/* DS18B20 非阻塞转换缓存：首次调用启动 12bit 转换并返回上次缓存值，
+ * 之后每 750ms 读一次暂存器并重新启动转换；扫描周期不再被 750ms 阻塞。 */
+typedef struct {
+    char pin[16];
+    int used;
+    int started;
+    int last_x100;
+    unsigned start_ms;
+} bsp_ds18b20_cache_t;
+static bsp_ds18b20_cache_t g_ds18b20_cache[4];
+
 static int bsp_ds18b20_read_x100(const char *pin)
 {
     unsigned char sp[9];
-    int raw, i;
-    /* updated 2026-12-26: 1-Wire reset + presence, 0xCC/0x44 convert,
-     * 0xBE read scratchpad + CRC, 12bit raw*0.0625C from DS18B20 datasheet */
-    if (!bsp_ow_reset(pin)) return 0; /* no presence pulse */
-    bsp_ow_write_byte(pin, 0xCC);
-    bsp_ow_write_byte(pin, 0x44);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(750);
-    if (!bsp_ow_reset(pin)) return 0;
-    bsp_ow_write_byte(pin, 0xCC);
-    bsp_ow_write_byte(pin, 0xBE);
-    for (i = 0; i < 9; ++i) sp[i] = bsp_ow_read_byte(pin);
-    if (bsp_ow_crc8(sp, 8) != sp[8]) return 0;
-    raw = (int)(int16_t)(((unsigned int)sp[1] << 8) | sp[0]);
-    return raw * 100 / 16; /* 1 LSB = 0.0625 C */
+    int raw, i, slot = -1, k;
+    unsigned now;
+    bsp_ds18b20_cache_t *c = 0;
+    const char *pname = pin ? pin : "PA0";
+    for (k = 0; k < 4; ++k) {
+        if (g_ds18b20_cache[k].used && strncmp(g_ds18b20_cache[k].pin, pname, 15) == 0) { slot = k; break; }
+        if (slot < 0 && !g_ds18b20_cache[k].used) slot = k;
+    }
+    if (slot < 0) slot = 0;
+    c = &g_ds18b20_cache[slot];
+    if (!c->used) {
+        c->used = 1;
+        strncpy(c->pin, pname, sizeof(c->pin) - 1);
+        c->pin[sizeof(c->pin) - 1] = '\0';
+    }
+    now = bsp_millis();
+    if (c->started && (unsigned)(now - c->start_ms) < 750U) return c->last_x100;
+    if (c->started) {
+        if (bsp_ow_reset(pin)) {
+            bsp_ow_write_byte(pin, 0xCC);
+            bsp_ow_write_byte(pin, 0xBE);
+            for (i = 0; i < 9; ++i) sp[i] = bsp_ow_read_byte(pin);
+            if (bsp_ow_crc8(sp, 8) == sp[8]) {
+                raw = (int)(int16_t)(((unsigned int)sp[1] << 8) | sp[0]);
+                c->last_x100 = raw * 100 / 16;
+            }
+        }
+    }
+    /* 启动下一次转换，立即返回缓存值（首次调用返回 0，750ms 后更新）。 */
+    if (bsp_ow_reset(pin)) {
+        bsp_ow_write_byte(pin, 0xCC);
+        bsp_ow_write_byte(pin, 0x44);
+        bsp_gpio_write(pin, 1);
+        c->start_ms = now;
+        c->started = 1;
+    }
+    return c->last_x100;
 }
 
 
@@ -1024,10 +1200,10 @@ static int bsp_gas_sen5x_read_x10(const char *bus, int addr, const char *ch)
     if (addr <= 0) addr = BSP_SEN5X_ADDR;
     if (!bsp_gw_i2c_cmd16(bus, addr, BSP_SEN5X_CMD_READ_VALUES, d, 24)) return 0;
     if (!bsp_sen5x_parse_values(d, 24, &v)) return 0;
+    if (strstr(ch, "pm10")) return v.pm10p0_x10 == 0xFFFF ? 0 : v.pm10p0_x10 * 10;
     if (strstr(ch, "pm1")) return v.pm1p0_x10 == 0xFFFF ? 0 : v.pm1p0_x10 * 10;
     if (strstr(ch, "pm2")) return v.pm2p5_x10 == 0xFFFF ? 0 : v.pm2p5_x10 * 10;
     if (strstr(ch, "pm4")) return v.pm4p0_x10 == 0xFFFF ? 0 : v.pm4p0_x10 * 10;
-    if (strstr(ch, "pm10")) return v.pm10p0_x10 == 0xFFFF ? 0 : v.pm10p0_x10 * 10;
     if (strstr(ch, "voc")) return v.voc_x10 == 0x7FFF ? 0 : v.voc_x10 * 10;
     if (strstr(ch, "nox")) return v.nox_x10 == 0x7FFF ? 0 : v.nox_x10 * 10;
     if (strstr(ch, "humidity") || strstr(ch, "rh")) return v.rh_x100 == 0x7FFF ? 0 : v.rh_x100;
@@ -1039,20 +1215,28 @@ static int bsp_sps30_word_to_x10(unsigned int bits)
 {
     int exp = (int)((bits >> 23) & 0xFF);
     unsigned int mant = bits & 0x7FFFFFU;
-    long sig, e;
+    long long sig;
+    int e;
     if (exp == 0xFF) return 0xFFFF; /* invalid marker */
     if (exp == 0) {
         if (mant == 0) return 0;
-        sig = (long)mant;
+        sig = (long long)mant;
         e = -149;
     } else {
-        sig = (long)mant | (1L << 23);
+        sig = (long long)(mant | (1U << 23));
         e = exp - 150;
     }
     if (bits & 0x80000000U) sig = -sig;
-    while (e > 0) { sig *= 2; --e; }
-    while (e < 0) { sig /= 2; ++e; }
-    return (int)((sig * 10L + (sig >= 0 ? 5L : -5L)) / 10L);
+    if (e < 0) {
+        int sh = -e;
+        long long num, den;
+        if (sh > 60) return 0;
+        den = 1LL << sh;
+        num = sig * 10LL;
+        return (int)((num >= 0 ? num + den / 2 : num - den / 2) / den);
+    }
+    while (e > 0 && e < 60) { sig *= 2; --e; }
+    return (int)(sig * 10LL);
 }
 
 
@@ -1076,10 +1260,10 @@ static int bsp_gas_sps30_read_x10(const char *bus, int addr, const char *ch)
         else if (strstr(ch, "10")) idx = 8;
         else idx = 5;
     } else if (strstr(ch, "size") || strstr(ch, "tps")) idx = 9;
+    else if (strstr(ch, "pm10")) idx = 3;
     else if (strstr(ch, "pm1")) idx = 0;
     else if (strstr(ch, "pm2")) idx = 1;
     else if (strstr(ch, "pm4")) idx = 2;
-    else if (strstr(ch, "pm10")) idx = 3;
     bits = ((unsigned int)d[idx * 6] << 24) | ((unsigned int)d[idx * 6 + 1] << 16) |
            ((unsigned int)d[idx * 6 + 3] << 8) | (unsigned int)d[idx * 6 + 4];
     return bsp_sps30_word_to_x10(bits);
@@ -4159,7 +4343,9 @@ static int bsp_th_hts221_read(const char *bus, int addr, const char *ch)
     unsigned char cfg[16], d[4];
     int id;
     int t0, t1, h0, h1;
-    long long t0o, t1o, h0o, h1o, ts, rhs, val, tx100, rhx100;
+    long long t0o, t1o, ts, val, tx100;
+    unsigned long long h0o, h1o, rhs;
+    long long hnum, hden, hval, rhx100;
     if (addr <= 0 || addr == 0x44) addr = 0x5F;
     id = bsp_gap_i2c_reg8(bus, addr, 0x0F);
     if (id != 0xBC) return 0;
@@ -4173,15 +4359,19 @@ static int bsp_th_hts221_read(const char *bus, int addr, const char *ch)
     t1 = cfg[3] | ((cfg[5] & 0x0C) << 6);
     t0o = (short)(cfg[12] | (cfg[13] << 8));
     t1o = (short)(cfg[14] | (cfg[15] << 8));
-    h0o = (short)(cfg[6] | (cfg[7] << 8));
-    h1o = (short)(cfg[10] | (cfg[11] << 8));
-    rhs = (long long)(d[0] | (d[1] << 8));
-    ts = (long long)(d[2] | (d[3] << 8));
+    h0o = (unsigned long long)(cfg[6] | (cfg[7] << 8));
+    h1o = (unsigned long long)(cfg[10] | (cfg[11] << 8));
+    ts = (long long)(short)(d[2] | (d[3] << 8));
+    rhs = (unsigned long long)(d[0] | (d[1] << 8));
     if (t1o == t0o || h1o == h0o) return 0;
     val = ((long long)(t1 - t0) * (ts - t0o)) / (t1o - t0o) + t0;
     tx100 = (val * 100LL) / 8LL;
-    val = ((long long)(h1 - h0) * (rhs - h0o)) / (h1o - h0o) + h0;
-    rhx100 = val * 50LL;
+    hden = (long long)h1o - (long long)h0o;
+    hnum = (long long)rhs - (long long)h0o;
+    hval = (long long)h0 + ((long long)(h1 - h0) * hnum) / hden;
+    if (hval < 0) hval = 0;
+    if (hval > 200) hval = 200;
+    rhx100 = hval * 50LL;
     if (ch && strstr(ch, "humid")) return (int)rhx100;
     if (ch && strstr(ch, "raw")) return (int)ts;
     return (int)tx100;
@@ -4215,26 +4405,45 @@ static int bsp_pressure_ms56xx_read(const char *bus, int addr, const char *md, c
     cmd = 0x48;
     bsp_i2c_write_raw(bus, addr, &cmd, 1);
     bsp_delay_ms(12);
+    cmd = 0x00;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
     if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
     d1 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
     cmd = 0x58;
     bsp_i2c_write_raw(bus, addr, &cmd, 1);
     bsp_delay_ms(12);
+    cmd = 0x00;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
     if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
     d2 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
     dt = d2 - ((long long)c[5] << 8);
     temp = 2000LL + (dt * (long long)c[6]) / 8388608LL;
-    off = ((long long)c[2] << 16) + ((long long)c[4] * dt) / 128LL;
-    sens = ((long long)c[1] << 15) + ((long long)c[3] * dt) / 256LL;
+    if (strstr(md, "MS5607") != 0 || strstr(md, "MS5637") != 0 || strstr(md, "MS5837") != 0) {
+        off = ((long long)c[2] << 17) + ((long long)c[4] * dt) / 64LL;
+        sens = ((long long)c[1] << 16) + ((long long)c[3] * dt) / 128LL;
+    } else {
+        off = ((long long)c[2] << 16) + ((long long)c[4] * dt) / 128LL;
+        sens = ((long long)c[1] << 15) + ((long long)c[3] * dt) / 256LL;
+    }
     if (is_ms56 && temp < 2000LL) {
         long long t2, off2 = 0, sens2 = 0, d = temp - 2000LL;
         t2 = (dt * dt) >> 31;
-        off2 = (5LL * d * d) >> 1;
-        sens2 = (5LL * d * d) >> 2;
-        if (temp < -1500LL) {
-            d = temp + 1500LL;
-            off2 += 7LL * d * d;
-            sens2 += (11LL * d * d) >> 1;
+        if (strstr(md, "MS5607") != 0 || strstr(md, "MS5637") != 0 || strstr(md, "MS5837") != 0) {
+            off2 = (61LL * d * d) >> 4;
+            sens2 = 2LL * d * d;
+            if (temp < -1500LL) {
+                d = temp + 1500LL;
+                off2 += 15LL * d * d;
+                sens2 += 8LL * d * d;
+            }
+        } else {
+            off2 = (5LL * d * d) >> 1;
+            sens2 = (5LL * d * d) >> 2;
+            if (temp < -1500LL) {
+                d = temp + 1500LL;
+                off2 += 7LL * d * d;
+                sens2 += (11LL * d * d) >> 1;
+            }
         }
         temp -= t2;
         off -= off2;
@@ -4246,7 +4455,7 @@ static int bsp_pressure_ms56xx_read(const char *bus, int addr, const char *md, c
     return (int)(p * (is58 ? 1000LL : 100LL)); /* Pa * 100 */
 }
 
-/* NXP MPL3115A2 altimeter mode, 20-bit pressure (2 fractional bits) + 12-bit temp. */
+/* NXP MPL3115A2 barometer mode, 20-bit pressure (2 fractional bits) + 12-bit temp. */
 static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
 {
     unsigned char d[5];
@@ -4256,7 +4465,7 @@ static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
     if (addr <= 0 || addr == 0x76) addr = 0x60;
     id = bsp_gap_i2c_reg8(bus, addr, 0x0C);
     if (id != 0xC4) return 0;
-    bsp_gap_i2c_wreg(bus, addr, 0x26, 0xB9); /* ALT=1, OS=128, SBYB=1 */
+    bsp_gap_i2c_wreg(bus, addr, 0x26, 0x39); /* ALT=0 (barometer), OS=128, SBYB=1 */
     bsp_gap_i2c_wreg(bus, addr, 0x13, 0x07); /* PT_DATA_CFG */
     bsp_delay_ms(600);
     for (i = 0; i < 50; ++i) {
@@ -4270,7 +4479,7 @@ static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
     rawt = (short)((d[3] << 8) | d[4]);
     if (ch && strstr(ch, "raw")) return (int)rawp;
     if (ch && strstr(ch, "temp")) return (int)((rawt * 100L) / 256L);
-    return (int)(rawp * 25L); /* Pa * 100 */
+    return (int)(rawp * 25L); /* Pa * 100 (rawp is 20-bit Q16.2 in [19:0]) */
 }
 
 /* NXP MMA8451Q/MMA8452Q, 14-bit left-justified, +-2g, 100 Hz, 0.244 mg/LSB. */
@@ -5687,7 +5896,7 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
         bsp_gap_has(md, "SGP30") || bsp_gap_has(md, "SGP5") || bsp_gap_has(md, "STC31") || (bsp_gap_has(md, "SY-") && !bsp_gap_has(md, "SY-US") && !bsp_gap_has(md, "SY-DP") && !bsp_gap_has(md, "SY-FRF"))) { *out = 0; return 1; }
     if (bsp_gap_has(md, "ZE08") || bsp_gap_has(md, "ZE03") || bsp_gap_has(md, "WZ-S") || bsp_gap_has(md, "HCHO") || bsp_gap_has(md, "ME3")) {
         int ppb = bsp_gas_ze08_read_ppb(g_comp_bus);
-        *out = ppb >= 0 ? ppb / 1000 : bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 5000 / 4095;
+        *out = ppb >= 0 ? ppb : bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 5000 / 4095;
         return 1;
     }
     if (bsp_gap_has(md, "TGS") || bsp_gap_has(md, "MQ-") || bsp_gap_has(md, "SGPC") || bsp_gap_has(md, "WSP")) {
