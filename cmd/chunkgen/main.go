@@ -94,7 +94,6 @@ func main() {
 
 	templatesRoot := filepath.Join(absRoot, "templates")
 	templates := map[string]string{}
-	splF1Templates := map[string]string{}
 	err = filepath.WalkDir(templatesRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -111,26 +110,13 @@ func main() {
 			return err
 		}
 		slashRel := filepath.ToSlash(rel)
-		// STM32F10x StdPeriph is only used by imported legacy SPL F1 projects;
-		// keep it out of the core BSP/FreeRTOS chunk fetched for every export.
-		if strings.HasPrefix(slashRel, "templates/spl_f1/") {
-			splF1Templates[slashRel] = string(raw)
-			return nil
-		}
 		templates[slashRel] = string(raw)
 		return nil
 	})
 	if err != nil {
 		fatal(err)
 	}
-	if len(splF1Templates) == 0 {
-		fatal(fmt.Errorf("templates/spl_f1 中没有可打包的 STM32F1 标准外设库文件"))
-	}
 	templatesJSON, err := marshalOrderedStringMap(templates)
-	if err != nil {
-		fatal(err)
-	}
-	splF1JSON, err := marshalOrderedStringMap(splF1Templates)
 	if err != nil {
 		fatal(err)
 	}
@@ -143,7 +129,6 @@ func main() {
 	chunks := []chunkSpec{
 		{name: "chip_catalog.json.gz", data: catalogJSON},
 		{name: "templates.json.gz", data: templatesJSON},
-		{name: "spl_f1.json.gz", data: splF1JSON},
 		{name: "hzk16.bin.gz", data: hzk},
 	}
 	for _, kind := range []string{"ai_prompts", "codegen_templates", "codegen_extras", "project_templates", "drivers", "core_catalog"} {

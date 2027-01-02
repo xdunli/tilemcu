@@ -117,6 +117,77 @@ type App struct {
 	paletteSearchKey   string
 	paletteSearchCache *paletteSearchData
 
+	// Virtualized list states and per-frame UI caches.
+	paletteListState         ui.ListState
+	paletteRowsKey           paletteRowsCacheKey
+	paletteRowsCache         []paletteRowEntry
+	routineListState         ui.ListState
+	sourceTreeListState      ui.ListState
+	genTreeListState         ui.ListState
+	codePreviewListState     ui.ListState
+	businessPreviewListState ui.ListState
+	sourceDialogListState    ui.ListState
+	treeCollapseRev          uint64
+	sourceTreeCacheProj      *Project
+	sourceTreeCacheRev       uint64
+	sourceTreeCacheCollapse  uint64
+	sourceTreeCacheRows      []fileTreeRow
+	genTreeCacheProj         *Project
+	genTreeCacheRev          uint64
+	genTreeCacheCollapse     uint64
+	genTreeCacheFilter       string
+	genTreeCacheRows         []fileTreeRow
+	varsNormProj             *Project
+	varsNormRev              uint64
+	// Reusable per-frame canvas block lookup map (zero allocations across frames).
+	canvasBlockMap map[string]*Block
+
+	// Chip picker & template dialog caches and virtualized list states.
+	chipPickerListState       ui.ListState
+	chipPickerSideListState   ui.ListState
+	chipPickerCacheValid      bool
+	chipPickerCacheQuery      string
+	chipPickerCacheKind       string
+	chipPickerCacheGroup      string
+	chipPickerCachePage       int
+	chipPickerCacheCatalogLen int
+	chipPickerCacheUsageRev   uint64
+	chipPickerCacheItems      []chipBrief
+	chipPickerCacheTotal      int
+	chipPickerCachePages      int
+	chipPickerCacheOutPage    int
+	chipPickerCommonRev       uint64
+	chipPickerCommonCount     int
+
+	templateListState       ui.ListState
+	templateCacheValid      bool
+	templateCacheCat        string
+	templateCacheQuery      string
+	templateCacheTotal      int
+	templateCacheCatCounts  map[string]int
+	templateCacheVisible    []ProjectTemplate
+	searchListState         ui.ListState
+	pinUseListState         ui.ListState
+	issueShown              int
+	varCandCacheProj        *Project
+	varCandCacheRev         uint64
+	varCandCache            []string
+	similarCacheProj        *Project
+	similarCacheRev         uint64
+	similarCacheRoutine     string
+	similarCacheBlock       string
+	similarCacheCount       int
+	cmdPaletteCacheValid    bool
+	cmdPaletteCacheQuery    string
+	cmdPaletteCacheInsert   bool
+	cmdPaletteCacheProjRev  uint64
+	cmdPaletteCacheWireEdge string
+	cmdPaletteCacheWireBlk  string
+	cmdPaletteCacheSnips    int
+	cmdPaletteCacheRecents  int
+	cmdPaletteCacheRows     []commandPaletteRow
+	cmdPaletteListState     ui.ListState
+
 
 	settingsOpen        bool
 	settingsTab         string
@@ -324,7 +395,10 @@ type App struct {
 	panStartMY   float32
 	panStartPanX float32
 	panStartPanY float32
-	minimapDrag  bool
+	minimapDrag     bool
+	minimapDragGeom canvasMinimapGeometry
+	minimapGrabDX   float32
+	minimapGrabDY   float32
 
 	linkFromID       string
 	linkFromPort     string

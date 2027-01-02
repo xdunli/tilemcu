@@ -267,11 +267,6 @@ func awaitBrowserCodegenAssets(p *Project, opts ExportOptions) error {
 	if err := awaitLazyAsset(lazyAssetKindTemplates); err != nil {
 		return err
 	}
-	if usesSPLF1Fallback(p) {
-		if err := awaitLazyAsset(lazyAssetKindSPLF1); err != nil {
-			return err
-		}
-	}
 	if err := awaitLazyAsset(lazyAssetKindCodegenTemplates); err != nil {
 		return err
 	}

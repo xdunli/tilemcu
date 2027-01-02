@@ -23,9 +23,6 @@ var (
 	bspSTM32Source        string
 	bspCMSISSource        string
 	bspRiscvSoftSource    string
-	freeRTOSGCCPortC      string
-	freeRTOSGCCPortmacroH string
-	splF1Pack             lazyTemplateFS
 	gapPartsCatalogTSV    string
 	gapPartsV2TSV         string
 )
@@ -170,8 +167,6 @@ func applyLazyAssetChunk(kind string, raw []byte) error {
 			"templates/bsp_stm32.c",
 			"templates/bsp_cmsis.c",
 			"templates/bsp_riscv_soft.c",
-			"templates/freertos/gcc/arm_cm3/port.c",
-			"templates/freertos/gcc/arm_cm3/portmacro.h",
 		}
 		for _, k := range required {
 			if _, ok := files[k]; !ok {
@@ -181,18 +176,6 @@ func applyLazyAssetChunk(kind string, raw []byte) error {
 		bspSTM32Source = files["templates/bsp_stm32.c"]
 		bspCMSISSource = files["templates/bsp_cmsis.c"]
 		bspRiscvSoftSource = files["templates/bsp_riscv_soft.c"]
-		freeRTOSGCCPortC = files["templates/freertos/gcc/arm_cm3/port.c"]
-		freeRTOSGCCPortmacroH = files["templates/freertos/gcc/arm_cm3/portmacro.h"]
-
-	case lazyAssetKindSPLF1:
-		var files map[string]string
-		if err := json.Unmarshal(raw, &files); err != nil {
-			return fmt.Errorf("解析 STM32F1 标准外设库模板失败：%w", err)
-		}
-		if len(files) == 0 {
-			return errors.New("STM32F1 标准外设库模板为空")
-		}
-		splF1Pack = lazyTemplateFS{files: files}
 
 	case lazyAssetKindHZK16:
 		if len(raw) < 32 {
