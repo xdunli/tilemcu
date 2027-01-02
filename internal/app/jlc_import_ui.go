@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// startJLCImport 打开文件夹选择器并解析嘉立创EDA工程（默认面向专业版 .eprj3）。
+// startJLCImport 打开文件夹选择器并解析 EDA 工程（嘉立创EDA .eprj3 / KiCad .kicad_sch）。
 func (a *App) startJLCImport() {
 	if a.dialogBusy {
 		return
@@ -17,7 +17,7 @@ func (a *App) startJLCImport() {
 		promise, err := browserStartProjectFolderPick()
 		if err != nil {
 			a.dialogBusy = false
-			a.toast("选择嘉立创EDA工程文件夹失败：" + err.Error())
+			a.toast("选择 EDA 工程文件夹失败：" + err.Error())
 			return
 		}
 		go func() {
@@ -28,7 +28,7 @@ func (a *App) startJLCImport() {
 			a.win.Update(func() {
 				a.dialogBusy = false
 				if err != nil {
-					a.toast("选择嘉立创EDA工程文件夹失败：" + err.Error())
+					a.toast("选择 EDA 工程文件夹失败：" + err.Error())
 					return
 				}
 				if len(files) == 0 {
@@ -43,7 +43,7 @@ func (a *App) startJLCImport() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      a.win,
-			Title:       "选择嘉立创EDA工程文件夹（包含 .eprj3 索引文件）",
+			Title:       "选择 EDA 工程文件夹（嘉立创EDA .eprj3 / 标准版 JSON 或 KiCad .kicad_sch）",
 			DefaultPath: dir,
 			Directory:   true,
 		})
@@ -72,15 +72,15 @@ func (a *App) beginJLCImportPath(chosen string) {
 	if chosen == "" {
 		return
 	}
-	a.guardUnsaved("导入嘉立创EDA工程（会替换当前工程）", func() {
+	a.guardUnsaved("导入EDA工程（会替换当前工程）", func() {
 		a.dialogBusy = true
 		a.lastImportDir = chosen
 		base := filepath.Base(chosen)
-		a.busyText = "正在解析嘉立创EDA工程：" + base + " …"
-		a.status = "正在读取 .eprj3 / 原理图并匹配初始化积木…"
+		a.busyText = "正在解析 EDA 工程：" + base + " …"
+		a.status = "正在读取 EDA 原理图（.eprj3 / 标准版 JSON / .kicad_sch）并匹配初始化积木…"
 		a.redraw()
 		go func() {
-			proj, report, err := ImportJLCEDAProjectFromFolder(chosen)
+			proj, report, err := ImportEDAProjectFromFolder(chosen)
 			a.finishImportProject(base, proj, report, err)
 		}()
 	})
@@ -89,12 +89,12 @@ func (a *App) beginJLCImportPath(chosen string) {
 func (a *App) beginJLCImportFiles(name string, files []ImportInput) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = "jlc-import"
+		name = "eda-import"
 	}
-	a.guardUnsaved("导入嘉立创EDA工程（会替换当前工程）", func() {
+	a.guardUnsaved("导入EDA工程（会替换当前工程）", func() {
 		a.dialogBusy = true
-		a.busyText = "正在解析嘉立创EDA工程：" + name + " …"
-		a.status = "正在读取 .eprj3 / 原理图并匹配初始化积木…"
+		a.busyText = "正在解析 EDA 工程：" + name + " …"
+		a.status = "正在读取 EDA 原理图（.eprj3 / 标准版 JSON / .kicad_sch）并匹配初始化积木…"
 		a.redraw()
 		go func() {
 			proj, report, err := importJLCEDAProjectFromPicked(name, files)

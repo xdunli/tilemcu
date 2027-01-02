@@ -13,11 +13,12 @@ import (
 
 // cliRunJLC 提供不依赖外部 EDA 命令行工具的离线分析入口：
 //
-//	tilemcu jlc analyze <嘉立创EDA工程文件夹> [--target 目标芯片] [--out 报告.md] [--json]
+//	tilemcu eda analyze <EDA工程文件夹> [--target 目标芯片] [--out 报告.md] [--json]
+//	tilemcu jlc analyze <EDA工程文件夹> ...（兼容别名）
 //
-// 它只读取工程文件、生成硬件资源规划与跨平台迁移报告，不修改原工程。
+// 自动识别嘉立创EDA专业版 .eprj3、标准版 JSON 与 KiCad .kicad_sch 工程；只读取工程文件、生成硬件资源规划与跨平台迁移报告，不修改原工程。
 func cliRunJLC(args []string, stdout, stderr io.Writer) int {
-	usage := "tilemcu jlc analyze <工程文件夹> [--target 芯片] [--out 报告.md] [--json]"
+	usage := "tilemcu eda analyze <工程文件夹> [--target 芯片] [--out 报告.md] [--json]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -26,7 +27,7 @@ func cliRunJLC(args []string, stdout, stderr io.Writer) int {
 	if sub == "help" || sub == "--help" || sub == "-h" || sub == "-help" {
 		fmt.Fprintln(stdout, usage)
 		fmt.Fprintln(stdout, "")
-		fmt.Fprintln(stdout, "读取嘉立创EDA .eprj3 工程，输出引脚复用、时钟树、DMA/中断、RTOS 任务以及跨平台换型分析。")
+		fmt.Fprintln(stdout, "读取嘉立创EDA专业版 .eprj3、标准版 JSON 原理图或 KiCad .kicad_sch 工程，输出引脚复用、时钟树、DMA/中断、RTOS 任务以及跨平台换型分析。")
 		fmt.Fprintln(stdout, "不调用外部 EDA 命令行工具，不修改原理图与工程文件。")
 		return 0
 	}
@@ -51,10 +52,10 @@ func cliRunJLC(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(parsed.positionals) == 0 {
-		return cliUsageError(stderr, "缺少嘉立创EDA工程文件夹", usage)
+		return cliUsageError(stderr, "缺少 EDA 工程文件夹", usage)
 	}
 	folder := parsed.positionals[0]
-	doc, proj, _, err := LoadJLCEDAProjectFromFolder(folder)
+	doc, proj, _, err := LoadEDAProjectFromFolder(folder)
 	if err != nil {
 		fmt.Fprintf(stderr, "分析失败：%v\n", err)
 		return 1
@@ -89,6 +90,9 @@ func cliRunJLC(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if out := strings.TrimSpace(parsed.values["out"]); out != "" {
+			if dir := filepath.Dir(out); dir != "" && dir != "." {
+				_ = os.MkdirAll(dir, 0o755)
+			}
 			if err := os.WriteFile(out, append(data, '\n'), 0o644); err != nil {
 				fmt.Fprintf(stderr, "写入报告失败：%v\n", err)
 				return 1

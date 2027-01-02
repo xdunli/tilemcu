@@ -195,6 +195,10 @@ func jlcIsI2C(periph string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(periph)), "I2C")
 }
 
+func jlcIsSPI(periph string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(periph)), "SPI")
+}
+
 func jlcIsADC(periph string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(periph)), "ADC")
 }
@@ -214,6 +218,19 @@ func jlcBlockPin(b *Block, key string) string {
 		return ""
 	}
 	return strings.ToUpper(strings.TrimSpace(b.Params[key]))
+}
+
+// jlcBlockParam 按优先级读取积木参数，兼容 instance / bus 等不同时期生成的字段名。
+func jlcBlockParam(b *Block, keys ...string) string {
+	if b == nil || b.Params == nil {
+		return ""
+	}
+	for _, key := range keys {
+		if v := strings.ToUpper(strings.TrimSpace(b.Params[key])); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func jlcComponentDriverName(compID, model string) string {
@@ -243,6 +260,182 @@ func jlcComponentDriverName(compID, model string) string {
 		return "ESP32 WiFi AT 模组驱动"
 	case "led":
 		return "LED GPIO 驱动"
+	case "th_i2c":
+		if model == "" {
+			model = "SHT30"
+		}
+		return "I2C 温湿度传感器驱动 (" + model + ")"
+	case "env_pressure":
+		if model == "" {
+			model = "BMP280"
+		}
+		return "气压/环境传感器驱动 (" + model + ")"
+	case "co2_i2c":
+		if model == "" {
+			model = "SCD40"
+		}
+		return "I2C CO2/TVOC 传感器驱动 (" + model + ")"
+	case "co2_uart":
+		if model == "" {
+			model = "MH-Z19B"
+		}
+		return "串口 CO2 传感器驱动 (" + model + ")"
+	case "dust_uart":
+		if model == "" {
+			model = "PMS5003"
+		}
+		return "串口颗粒物传感器驱动 (" + model + ")"
+	case "power_i2c":
+		if model == "" {
+			model = "INA219"
+		}
+		return "I2C 电流/电压监测驱动 (" + model + ")"
+	case "color":
+		if model == "" {
+			model = "TCS34725"
+		}
+		return "RGB 颜色传感器驱动 (" + model + ")"
+	case "ir_temp":
+		if model == "" {
+			model = "MLX90614"
+		}
+		return "红外测温传感器驱动 (" + model + ")"
+	case "weight":
+		if model == "" {
+			model = "HX711"
+		}
+		return "称重传感器驱动 (" + model + ")"
+	case "light_adc":
+		if model == "" {
+			model = "GL5528"
+		}
+		return "ADC 光照传感器驱动 (" + model + ")"
+	case "rain":
+		if model == "" {
+			model = "FC-37"
+		}
+		return "雨滴/雨量传感器 ADC 驱动 (" + model + ")"
+	case "soil":
+		if model == "" {
+			model = "FC-28"
+		}
+		return "土壤湿度传感器 ADC 驱动 (" + model + ")"
+	case "sound":
+		if model == "" {
+			model = "KY-037"
+		}
+		return "声音/噪声传感器 ADC 驱动 (" + model + ")"
+	case "ntc":
+		if model == "" {
+			model = "MF52"
+		}
+		return "NTC 热敏电阻 ADC 驱动 (" + model + ")"
+	case "ph":
+		if model == "" {
+			model = "PH-4502C"
+		}
+		return "pH 酸碱度传感器 ADC 驱动 (" + model + ")"
+	case "tds":
+		if model == "" {
+			model = "SEN0244"
+		}
+		return "TDS 水质传感器 ADC 驱动 (" + model + ")"
+	case "turbidity":
+		if model == "" {
+			model = "SEN0189"
+		}
+		return "浊度传感器 ADC 驱动 (" + model + ")"
+	case "thermocouple":
+		if model == "" {
+			model = "MAX6675"
+		}
+		return "热电偶 SPI 驱动 (" + model + ")"
+	case "touch":
+		if model == "" {
+			model = "TTP223"
+		}
+		return "电容触摸按键驱动 (" + model + ")"
+	case "hall":
+		if model == "" {
+			model = "A3144"
+		}
+		return "霍尔传感器驱动 (" + model + ")"
+	case "ir":
+		if model == "" {
+			model = "VS1838B"
+		}
+		return "红外接收头驱动 (" + model + ")"
+	case "vibration":
+		if model == "" {
+			model = "SW-420"
+		}
+		return "振动/震动传感器驱动 (" + model + ")"
+	case "water_flow":
+		if model == "" {
+			model = "YF-S201"
+		}
+		return "水流量传感器驱动 (" + model + ")"
+	case "servo":
+		if model == "" {
+			model = "SG90"
+		}
+		return "舵机 PWM 驱动 (" + model + ")"
+	case "lcd_char":
+		if model == "" {
+			model = "LCD1602"
+		}
+		return "字符 LCD 驱动 (" + model + " / PCF8574 I²C)"
+	case "gnss":
+		if model == "" {
+			model = "NEO-6M"
+		}
+		return "GNSS 定位模块驱动 (" + model + ")"
+	case "fingerprint":
+		if model == "" {
+			model = "AS608"
+		}
+		return "指纹识别模块驱动 (" + model + ")"
+	case "wireless_uart":
+		return "UART 无线透传模块驱动"
+	case "ble_at":
+		if model == "" {
+			model = "HC-05"
+		}
+		return "蓝牙串口 AT 模组驱动 (" + model + ")"
+	case "lora_uart":
+		return "LoRa 串口模组驱动"
+	case "light_i2c":
+		if model == "" {
+			model = "BH1750"
+		}
+		return "I2C 光照传感器驱动 (" + model + ")"
+	case "imu":
+		if model == "" {
+			model = "MPU6050"
+		}
+		return "六轴 IMU 驱动 (" + model + ")"
+	case "rtc":
+		if model == "" {
+			model = "DS3231"
+		}
+		return "I2C RTC 实时时钟驱动 (" + model + ")"
+	case "eeprom":
+		if model == "" {
+			model = "AT24C02"
+		}
+		return "I2C EEPROM 驱动 (" + model + ")"
+	case "spi_flash":
+		if model == "" {
+			model = "W25Q64"
+		}
+		return "SPI NOR Flash 驱动 (" + model + ")"
+	case "ds18b20":
+		return "DS18B20 单总线温度驱动"
+	case "ultrasonic":
+		if model == "" {
+			model = "HC-SR04"
+		}
+		return "超声波测距驱动 (" + model + ")"
 	default:
 		if id == "" {
 			return "外设驱动"
@@ -300,6 +493,8 @@ func jlcIRQSpecs(peripheral, irqFamily string) ([]JLCIRQAlloc, bool) {
 			{Source: up, IRQ: up + "_EV_IRQn", Priority: 6, Note: "I2C 事件中断"},
 			{Source: up, IRQ: up + "_ER_IRQn", Priority: 6, Note: "I2C 错误中断"},
 		}, true
+	case strings.HasPrefix(up, "SPI"):
+		return []JLCIRQAlloc{{Source: up, IRQ: up + "_IRQn", Priority: prio, Note: "SPI 收发中断"}}, true
 	case strings.HasPrefix(up, "ADC"):
 		irq := "ADC1_2_IRQn"
 		if strings.HasPrefix(up, "ADC3") {
@@ -325,32 +520,64 @@ func jlcEXTIForPin(pin string) (string, bool) {
 	}
 }
 
+func jlcDMAChannel(dmaFamily, peripheral, req string) string {
+	key := strings.ToUpper(strings.TrimSpace(peripheral)) + ":" + strings.ToUpper(strings.TrimSpace(req))
+	switch strings.ToLower(strings.TrimSpace(dmaFamily)) {
+	case "stm32f1", "gd32f1":
+		channels := map[string]string{
+			"USART1:TX": "DMA1 Channel 4", "USART1:RX": "DMA1 Channel 5",
+			"USART2:TX": "DMA1 Channel 7", "USART2:RX": "DMA1 Channel 6",
+			"USART3:TX": "DMA1 Channel 2", "USART3:RX": "DMA1 Channel 3",
+			"I2C1:TX": "DMA1 Channel 6", "I2C1:RX": "DMA1 Channel 7",
+			"I2C2:TX": "DMA1 Channel 4", "I2C2:RX": "DMA1 Channel 5",
+			"SPI1:RX": "DMA1 Channel 2", "SPI1:TX": "DMA1 Channel 3",
+			"SPI2:RX": "DMA1 Channel 4", "SPI2:TX": "DMA1 Channel 5",
+			"SPI3:RX": "DMA1 Channel 2", "SPI3:TX": "DMA1 Channel 1",
+			"ADC1:ADC1": "DMA1 Channel 1", "ADC2:ADC2": "DMA1 Channel 2",
+		}
+		if ch := channels[key]; ch != "" {
+			return ch
+		}
+	case "stm32f4":
+		streams := map[string]string{
+			"USART1:TX": "DMA2 Stream 7 Channel 4", "USART1:RX": "DMA2 Stream 2 Channel 4",
+			"USART2:TX": "DMA1 Stream 6 Channel 4", "USART2:RX": "DMA1 Stream 5 Channel 4",
+			"USART3:TX": "DMA1 Stream 3 Channel 4", "USART3:RX": "DMA1 Stream 1 Channel 4",
+			"USART6:TX": "DMA2 Stream 6 Channel 5", "USART6:RX": "DMA2 Stream 1 Channel 5",
+			"I2C1:TX": "DMA1 Stream 6 Channel 1", "I2C1:RX": "DMA1 Stream 0 Channel 1",
+			"I2C2:TX": "DMA1 Stream 7 Channel 7", "I2C2:RX": "DMA1 Stream 2 Channel 7",
+			"I2C3:TX": "DMA1 Stream 4 Channel 3", "I2C3:RX": "DMA1 Stream 2 Channel 3",
+			"SPI1:TX": "DMA2 Stream 3 Channel 3", "SPI1:RX": "DMA2 Stream 0 Channel 3",
+			"SPI2:TX": "DMA1 Stream 4 Channel 0", "SPI2:RX": "DMA1 Stream 3 Channel 0",
+			"SPI3:TX": "DMA1 Stream 5 Channel 0", "SPI3:RX": "DMA1 Stream 0 Channel 0",
+		}
+		if st := streams[key]; st != "" {
+			return st
+		}
+	}
+	return "待按目标芯片 DMA 控制器映射"
+}
+
 func jlcDMASpecs(peripheral, dmaFamily string) []JLCDMAAlloc {
 	up := strings.ToUpper(strings.TrimSpace(peripheral))
-	channel := func(name string) string {
-		if dmaFamily == "stm32f1" || dmaFamily == "gd32f1" {
-			return "DMA1 " + name
+	mk := func(req string) JLCDMAAlloc {
+		return JLCDMAAlloc{
+			Peripheral: up, Request: req, Channel: jlcDMAChannel(dmaFamily, up, req), Enabled: false,
+			Note: "保留分配建议；当前生成代码默认轮询/中断，启用 DMA 时按此控制器/通道配置",
 		}
-		return "待按目标芯片 DMA 控制器映射"
 	}
-	mk := func(req, ch string) JLCDMAAlloc {
-		return JLCDMAAlloc{Peripheral: up, Request: req, Channel: ch, Enabled: false, Note: "保留分配建议；当前生成代码默认轮询/中断，启用 DMA 时按此通道配置"}
+	pair := func(txReq, rxReq string) []JLCDMAAlloc {
+		return []JLCDMAAlloc{mk(txReq), mk(rxReq)}
 	}
 	switch up {
-	case "USART1":
-		return []JLCDMAAlloc{mk("TX", channel("Channel 4")), mk("RX", channel("Channel 5"))}
-	case "USART2":
-		return []JLCDMAAlloc{mk("TX", channel("Channel 7")), mk("RX", channel("Channel 6"))}
-	case "USART3":
-		return []JLCDMAAlloc{mk("TX", channel("Channel 2")), mk("RX", channel("Channel 3"))}
-	case "I2C1":
-		return []JLCDMAAlloc{mk("TX", channel("Channel 6")), mk("RX", channel("Channel 7"))}
-	case "I2C2":
-		return []JLCDMAAlloc{mk("TX", channel("Channel 4")), mk("RX", channel("Channel 5"))}
-	case "ADC1":
-		return []JLCDMAAlloc{mk("ADC1", channel("Channel 1"))}
-	case "ADC2":
-		return []JLCDMAAlloc{mk("ADC2", channel("Channel 2"))}
+	case "USART1", "USART2", "USART3", "USART6":
+		return pair("TX", "RX")
+	case "I2C1", "I2C2", "I2C3":
+		return pair("TX", "RX")
+	case "SPI1", "SPI2", "SPI3":
+		return pair("TX", "RX")
+	case "ADC1", "ADC2", "ADC3":
+		return []JLCDMAAlloc{mk(up)}
 	}
 	return nil
 }
@@ -500,15 +727,48 @@ func BuildJLCHardwarePlan(doc *JLCEDAProject, proj *Project) *JLCHardwarePlan {
 					addPin(b.Params["rx"], "UART_RX", inst, b.Label, "默认复用/按芯片 AF 表核对")
 					addDriver("BSP 串口驱动 (" + inst + ")")
 					addPeripheral(inst)
-				case "oled.init":
-					bus := strings.ToUpper(strings.TrimSpace(b.Params["bus"]))
-					if bus == "" {
-						bus = "I2C1"
+				case "i2c.init":
+					inst := jlcBlockParam(b, "instance", "bus")
+					if inst == "" {
+						inst = "I2C1"
 					}
-					addPin(b.Params["scl"], "I2C_SCL", bus, b.Label, "默认复用/按芯片 AF 表核对")
-					addPin(b.Params["sda"], "I2C_SDA", bus, b.Label, "默认复用/按芯片 AF 表核对")
-					addDriver("OLED 显示驱动 (" + bus + ")")
-					addPeripheral(bus)
+					addPin(jlcBlockParam(b, "scl"), "I2C_SCL", inst, b.Label, "默认复用/按芯片 AF 表核对")
+					addPin(jlcBlockParam(b, "sda"), "I2C_SDA", inst, b.Label, "默认复用/按芯片 AF 表核对")
+					addDriver("I2C 总线驱动 (" + inst + ")")
+					addPeripheral(inst)
+				case "spi.init":
+					inst := jlcBlockParam(b, "instance", "bus")
+					if inst == "" {
+						inst = "SPI1"
+					}
+					addPin(jlcBlockParam(b, "sck"), "SPI_SCK", inst, b.Label, "默认复用/按芯片 AF 表核对")
+					addPin(jlcBlockParam(b, "mosi"), "SPI_MOSI", inst, b.Label, "默认复用/按芯片 AF 表核对")
+					addPin(jlcBlockParam(b, "miso"), "SPI_MISO", inst, b.Label, "默认复用/按芯片 AF 表核对")
+					addPin(jlcBlockParam(b, "cs"), "SPI_CS", inst, b.Label, "GPIO/硬件片选")
+					addDriver("SPI 总线驱动 (" + inst + ")")
+					addPeripheral(inst)
+				case "oled.init":
+					iface := jlcBlockParam(b, "interface")
+					bus := jlcBlockParam(b, "bus")
+					if strings.Contains(iface, "SPI") || jlcIsSPI(bus) {
+						if bus == "" {
+							bus = "SPI1"
+						}
+						addPin(jlcBlockParam(b, "sck"), "SPI_SCK", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "mosi"), "SPI_MOSI", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "miso"), "SPI_MISO", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "cs"), "SPI_CS", bus, b.Label, "GPIO/硬件片选")
+						addDriver("OLED 显示驱动 (" + bus + " SPI)")
+						addPeripheral(bus)
+					} else {
+						if bus == "" {
+							bus = "I2C1"
+						}
+						addPin(jlcBlockParam(b, "scl"), "I2C_SCL", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "sda"), "I2C_SDA", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addDriver("OLED 显示驱动 (" + bus + ")")
+						addPeripheral(bus)
+					}
 				case "key.init":
 					pin := jlcBlockPin(b, "pin")
 					if pin != "" && pin != "-" {
@@ -524,18 +784,59 @@ func BuildJLCHardwarePlan(doc *JLCEDAProject, proj *Project) *JLCHardwarePlan {
 					}
 					addPin(b.Params["pin"], sig, "GPIO", b.Label, "GPIO")
 					addDriver("GPIO 驱动")
+				case "pwm.output", "pwm.update", "wave.start":
+					inst := jlcBlockParam(b, "instance")
+					if inst == "" {
+						inst = "TIM2"
+					}
+					ch := jlcBlockParam(b, "channel")
+					if ch == "" {
+						ch = "CH1"
+					}
+					addPin(jlcBlockParam(b, "pin"), "PWM_"+ch, inst, b.Label, "定时器 PWM 输出/复用")
+					addDriver("PWM 定时器驱动 (" + inst + "/" + ch + ")")
+					addPeripheral(inst)
+				case "adc.read", "scope.capture":
+					inst := jlcBlockParam(b, "instance")
+					if inst == "" {
+						inst = "ADC1"
+					}
+					ch := jlcBlockParam(b, "channel")
+					if ch != "" {
+						addDriver("ADC 采样驱动 (" + inst + "/CH" + ch + ")")
+					} else {
+						addDriver("ADC 采集驱动 (" + inst + ")")
+					}
+					addPeripheral(inst)
 				case "component.init":
 					compID := jlcNormalizeParamName(b.Params["component"])
 					model := strings.TrimSpace(b.Params["model"])
 					bus := strings.ToUpper(strings.TrimSpace(b.Params["bus"]))
 					pin := jlcBlockPin(b, "pin")
+					pin2 := jlcBlockPin(b, "pin2")
+					pin3 := jlcBlockPin(b, "pin3")
 					switch {
 					case jlcIsADC(bus):
 						addPin(pin, "ADC_IN", bus, b.Label, "模拟输入")
 						addPeripheral(bus)
+					case bus == "PWM" || strings.HasPrefix(bus, "TIM"):
+						addPin(pin, "PWM", "PWM", b.Label, "定时器 PWM 输出，按引脚自动映射 TIM 通道")
+						addPeripheral("PWM")
 					case jlcIsUSART(bus):
+						addPin(jlcBlockParam(b, "tx"), "UART_TX", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "rx"), "UART_RX", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPeripheral(bus)
+					case jlcIsSPI(bus):
+						// SPI 器件：pin=片选；sck/mosi/miso 若在初始化块里给出则
+						// 与 spi.init 的资源表合并去重，确保多从机各自 CS 都进入规划。
+						addPin(jlcBlockParam(b, "sck"), "SPI_SCK", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "mosi"), "SPI_MOSI", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "miso"), "SPI_MISO", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(pin, "SPI_CS", bus, b.Label, "GPIO/硬件片选")
 						addPeripheral(bus)
 					case jlcIsI2C(bus):
+						addPin(jlcBlockParam(b, "scl"), "I2C_SCL", bus, b.Label, "默认复用/按芯片 AF 表核对")
+						addPin(jlcBlockParam(b, "sda"), "I2C_SDA", bus, b.Label, "默认复用/按芯片 AF 表核对")
 						addPeripheral(bus)
 					case bus == "GPIO" || bus == "":
 						if pin != "" && pin != "-" {
@@ -544,6 +845,12 @@ func BuildJLCHardwarePlan(doc *JLCEDAProject, proj *Project) *JLCHardwarePlan {
 								sig = "GPIO_IN"
 							}
 							addPin(pin, sig, "GPIO", b.Label, "GPIO")
+						}
+						if pin2 != "" && pin2 != "-" {
+							addPin(pin2, "GPIO", "GPIO", b.Label, "GPIO")
+						}
+						if pin3 != "" && pin3 != "-" {
+							addPin(pin3, "GPIO", "GPIO", b.Label, "GPIO")
 						}
 					}
 					if compID == "relay" || compID == "buzzer" || compID == "led" {
@@ -804,7 +1111,7 @@ func AnalyzeJLCHardwareMigration(plan *JLCHardwarePlan, targetChip string) *JLCH
 	} else {
 		out.Affected = append(out.Affected, "RTOS 任务时序：移植层同架构，但任务周期/延时依赖的新主频需重新标定")
 	}
-	out.Affected = append(out.Affected, fmt.Sprintf("外设驱动时序：%d 个 UART/I2C/ADC 等外设的波特率、SCL 频率、采样时间与超时阈值需按新主频重算", len(plan.PinMux)))
+	out.Affected = append(out.Affected, fmt.Sprintf("外设驱动时序：%d 个 UART/I2C/SPI/ADC 等外设的波特率、SCL/SCK 频率、采样时间与超时阈值需按新主频重算", len(plan.PinMux)))
 
 	// 迁移补丁。
 	out.Patches = append(out.Patches,
@@ -877,6 +1184,7 @@ func jlcRegressionChecklist(plan *JLCHardwarePlan, src jlcChipProfile, target st
 	}
 	seenUART := map[string]bool{}
 	seenI2C := map[string]bool{}
+	seenSPI := map[string]bool{}
 	seenADC := map[string]bool{}
 	seenGPIO := false
 	if plan != nil {
@@ -888,6 +1196,9 @@ func jlcRegressionChecklist(plan *JLCHardwarePlan, src jlcChipProfile, target st
 			case jlcIsI2C(p.Peripheral) && !seenI2C[p.Peripheral]:
 				seenI2C[p.Peripheral] = true
 				items = append(items, fmt.Sprintf("I2C %s：核对 SCL 频率、上拉电阻、从机地址与 ACK", p.Peripheral))
+			case jlcIsSPI(p.Peripheral) && !seenSPI[p.Peripheral]:
+				seenSPI[p.Peripheral] = true
+				items = append(items, fmt.Sprintf("SPI %s：核对 SCK 时钟频率/CPOL/CPHA、CS 片选保持时间与 MISO 采样时序", p.Peripheral))
 			case jlcIsADC(p.Peripheral) && !seenADC[p.Peripheral]:
 				seenADC[p.Peripheral] = true
 				items = append(items, fmt.Sprintf("ADC %s：核对采样时钟上限、采样时间、参考电压与转换值", p.Peripheral))
@@ -934,8 +1245,8 @@ func RenderJLCHardwareReport(plan *JLCHardwarePlan, migration *JLCHardwareMigrat
 	if migration == nil {
 		migration = AnalyzeJLCHardwareMigration(plan, plan.SourceChip)
 	}
-	b.WriteString("# TileMCU 嘉立创EDA硬件资源与跨平台迁移报告\n\n")
-	b.WriteString("> 由 TileMCU 自研解析与迁移分析器生成，不调用外部 EDA 命令行工具。\n\n")
+	b.WriteString("# TileMCU EDA硬件资源与跨平台迁移报告\n\n")
+	b.WriteString("> 由 TileMCU 自研解析与迁移分析器生成，支持嘉立创EDA专业版 .eprj3、标准版 JSON 与 KiCad .kicad_sch，不调用外部 EDA 命令行工具。\n\n")
 	b.WriteString("## 1. 工程基线\n\n")
 	fmt.Fprintf(&b, "- 工程：%s\n- 格式：%s\n- 主控：%s（%s）\n- 元器件：%d 个\n- 网络：%d 条\n- 引脚分配：%d 个\n- 已识别驱动/BSP：%d 项\n\n",
 		plan.ProjectName, plan.Format, plan.SourceChip, plan.SourceRef, plan.Components, plan.Nets, len(plan.PinMux), len(plan.Drivers))

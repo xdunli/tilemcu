@@ -45,8 +45,9 @@ type JLCEDAComponent struct {
 }
 
 type JLCEDANet struct {
-	Name string
-	Pins []string
+	Name   string
+	Pins   []string
+	Global bool
 }
 
 type JLCEDAProject struct {
@@ -594,18 +595,18 @@ func extractJLCEDAFromFiles(displayName string, files []ImportInput) (*JLCEDAPro
 			eprj2Path = p
 		case strings.HasSuffix(low, ".eprj") && sqlitePath == "":
 			sqlitePath = p
-		case strings.HasSuffix(low, ".json") && (strings.Contains(low, "sch") || strings.Contains(low, "schematic")) && stdJSONPath == "":
+		case strings.HasSuffix(low, ".json") && easyedaStdLooksLikeJSON([]byte(byPath[p])) && stdJSONPath == "":
 			stdJSONPath = p
 		}
 	}
 	if eprj3Path == "" {
 		switch {
 		case eprj2Path != "" || sqlitePath != "":
-			return nil, errors.New("检测到旧版嘉立创EDA专业版 SQLite 工程（.eprj/.eprj2），当前版本优先支持文件夹化的 .eprj3；请用嘉立创EDA专业版打开后「另存为/导出为 .eprj3 文件夹工程」再导入")
+			return nil, errors.New("检测到旧版嘉立创EDA专业版 SQLite 工程（.eprj/.eprj2），当前版本支持文件夹化的 .eprj3 与标准版 JSON 原理图；请用嘉立创EDA专业版打开后「另存为/导出为 .eprj3 文件夹工程」再导入")
 		case stdJSONPath != "":
-			return nil, errors.New("检测到嘉立创EDA标准版 JSON 原理图；当前版本的自动积木生成优先支持专业版 .eprj3 文件夹工程，请先在专业版中导入/另存为 .eprj3")
+			return extractEasyEDAStandardJSON(displayName, files)
 		default:
-			return nil, errors.New("所选文件夹中没有找到嘉立创EDA工程索引（.eprj3 / .eprj2 / .eprj）。请选择包含 .eprj3 的工程文件夹，例如桌面上的工程文件夹")
+			return nil, errors.New("所选文件夹中没有找到嘉立创EDA工程索引（.eprj3 / .eprj2 / .eprj 或标准版原理图 JSON）；如为 KiCad 工程请确认包含 .kicad_sch 文件")
 		}
 	}
 	var index struct {
@@ -751,18 +752,38 @@ func jlcPinLooksPowerOrNoise(net string) bool {
 	return net == "" || jlcPowerNetRegexp.MatchString(net)
 }
 
+func jlcSourceLabel(doc *JLCEDAProject) string {
+	if doc != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(doc.Format)), "kicad") {
+		return "KiCad"
+	}
+	return "嘉立创EDA"
+}
+
+// jlcBuzzerModelFromText 根据原理图上的型号/描述区分有源与无源蜂鸣器。
+// 无源蜂鸣器需要方波驱动，不能按有源蜂鸣器的高电平直接驱动处理。
+func jlcBuzzerModelFromText(text string) string {
+	up := strings.ToUpper(text)
+	if strings.Contains(text, "无源") || strings.Contains(text, "被动") || strings.Contains(text, "分体") ||
+		strings.Contains(text, "压电") || strings.Contains(up, "PASSIVE") ||
+		strings.Contains(up, "KY-006") || strings.Contains(up, "KY006") {
+		return "无源蜂鸣器"
+	}
+	return "有源蜂鸣器"
+}
+
 // jlcBuildProjectFromEDA 将解析结果匹配为 TileMCU 初始化积木工程。
 func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 	if doc == nil {
 		return nil, nil
 	}
 	chip := jlcNormalizeChip(doc.MCUChip)
+	sourceLabel := jlcSourceLabel(doc)
 	projName := strings.TrimSpace(doc.Name)
 	if projName == "" {
-		projName = "jlc-import"
+		projName = "eda-import"
 	}
 	p := NewProject(projName+"-init", chip)
-	p.ImportedFrom = "嘉立创EDA工程"
+	p.ImportedFrom = sourceLabel + "工程"
 	main := p.Main()
 
 	mcuIndex := -1
@@ -861,8 +882,59 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 		return b
 	}
 
-	// 1) 调试串口：STM32F103 默认 USART1 PA9/PA10（若 MCU 引脚存在）。
-	if mcuIndex < 0 || (mcuHasPin("PA9") && mcuHasPin("PA10")) {
+	// 先根据原理图网络 / 器件引脚识别 I2C / SPI / UART 总线，生成总线初始化块；
+	// 后续器件初始化块直接复用这些已经识别出的总线，不再硬编码猜引脚。
+	busInfo := edaAnalyzeBuses(doc, mcuIndex, netToMCUPin)
+	for _, bus := range busInfo.Buses {
+		switch bus.Kind {
+		case "i2c":
+			addInit("i2c:"+bus.Instance, "i2c.init", fmt.Sprintf("I2C 总线 %s (SCL %s / SDA %s)", bus.Instance, bus.Pins["scl"], bus.Pins["sda"]), map[string]string{
+				"instance": bus.Instance, "speed": "100000", "mode": "自动",
+				"scl": bus.Pins["scl"], "sda": bus.Pins["sda"],
+			})
+		case "spi":
+			parts := []string{"SCK " + bus.Pins["sck"]}
+			if bus.Pins["mosi"] != "" {
+				parts = append(parts, "MOSI "+bus.Pins["mosi"])
+			}
+			if bus.Pins["miso"] != "" {
+				parts = append(parts, "MISO "+bus.Pins["miso"])
+			}
+			if bus.Pins["cs"] != "" {
+				parts = append(parts, "CS "+bus.Pins["cs"])
+			}
+			addInit("spi:"+bus.Instance, "spi.init", fmt.Sprintf("SPI 总线 %s (%s)", bus.Instance, strings.Join(parts, " / ")), map[string]string{
+				"instance": bus.Instance, "sck": bus.Pins["sck"], "mosi": bus.Pins["mosi"],
+				"miso": bus.Pins["miso"], "cs": bus.Pins["cs"],
+			})
+		case "uart":
+			addInit("uart:"+bus.Instance, "uart.init", fmt.Sprintf("串口 %s (TX %s / RX %s)", bus.Instance, bus.Pins["tx"], bus.Pins["rx"]), map[string]string{
+				"instance": bus.Instance, "baud": "115200", "tx": bus.Pins["tx"], "rx": bus.Pins["rx"],
+			})
+		}
+	}
+
+	// 1) 调试串口：仅当原理图没有占用 PA9/PA10 且没有识别到 USART1 时，才补默认调试串口，
+	// 避免把已经接在 PA9/PA10 上的传感器或外设误判成串口而生成引脚冲突。
+	mcuPinInUse := func(pin string) bool {
+		if mcuIndex < 0 {
+			return false
+		}
+		for _, p := range doc.Components[mcuIndex].Pins {
+			if strings.EqualFold(jlcGPIOPinName(p.Name), pin) && strings.TrimSpace(p.Net) != "" && !jlcPinLooksPowerOrNoise(p.Net) {
+				return true
+			}
+		}
+		return false
+	}
+	hasUSART1 := false
+	for _, bus := range busInfo.Buses {
+		if bus.Kind == "uart" && bus.Instance == "USART1" {
+			hasUSART1 = true
+			break
+		}
+	}
+	if mcuIndex < 0 || (mcuHasPin("PA9") && mcuHasPin("PA10") && !mcuPinInUse("PA9") && !mcuPinInUse("PA10") && !hasUSART1) {
 		addInit("uart:USART1", "uart.init", "调试串口 USART1 (PA9/PA10)", map[string]string{
 			"instance": "USART1", "baud": "115200", "tx": "PA9", "rx": "PA10",
 		})
@@ -878,8 +950,15 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 		}
 	}
 	sort.Slice(componentLoop, func(i, j int) bool { return jlcRefLess(componentLoop[i].Ref, componentLoop[j].Ref) })
+	autoI2CAddrOwner := map[string]string{}
+	autoUARTBusOwner := map[string]string{}
 	for _, c := range componentLoop {
 		text := strings.ToUpper(strings.Join([]string{c.Name, c.Value, c.Device, c.Description, c.ManufacturerPart, c.Symbol}, " "))
+		gpio, net := compPinForMCU(c)
+		if gpio == "" {
+			// OLED 等通过 SCL/SDA 标签识别，不依赖单脚直接匹配到 MCU 的同一根网络。
+			_ = net
+		}
 		hasSCL, hasSDA := false, false
 		for _, pin := range c.Pins {
 			pn := strings.ToUpper(strings.TrimSpace(pin.Name))
@@ -890,10 +969,33 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 				hasSDA = true
 			}
 		}
-		gpio, net := compPinForMCU(c)
-		if gpio == "" {
-			// OLED 等通过 SCL/SDA 标签识别，不依赖单脚直接匹配到 MCU 的同一根网络。
-			_ = net
+		displayLike := strings.Contains(text, "显示") || strings.Contains(text, "屏") || strings.Contains(text, "LCD") || strings.Contains(text, "DISPLAY") || strings.Contains(text, "SCREEN")
+		isOLED := strings.Contains(text, "OLED") || strings.Contains(text, "SSD1306") || strings.Contains(text, "SSD131") || strings.Contains(text, "SH110")
+		spiBusForRef := busInfo.find("spi", c.Ref)
+		// 通用传感器/存储器识别：SHT3x/BMP280/MPU6050/BH1750/AT24Cxx/DS3231/
+		// W25Qxx/HC-SR04/DS18B20 等，按已识别总线生成带真实引脚与地址的初始化块。
+		if !isOLED && !edaLooksLikeSpecificPeripheral(text) {
+			if auto, ok := edaAutoResolveComponent(doc, c, &busInfo, mcuPinForNet); ok {
+				if addInit("auto:"+auto.Family+":"+c.Ref, "component.init", auto.Label, auto.Params) != nil {
+					doc.Notes = append(doc.Notes, fmt.Sprintf("外设 %s：%s 已映射为 %s（%s）", c.Ref, auto.Model, auto.Family, auto.BusText))
+					if strings.HasPrefix(strings.ToUpper(auto.BusText), "I2C") && auto.Params["address"] != "" && auto.Params["address"] != "-" {
+						key := auto.BusText + "@" + strings.ToLower(auto.Params["address"])
+						if prev, exists := autoI2CAddrOwner[key]; exists {
+							doc.Notes = append(doc.Notes, fmt.Sprintf("注意：%s 与 %s 在 %s 上地址同为 %s，请确认 ADDR 引脚或替换地址后再烧录", c.Ref, prev, auto.BusText, auto.Params["address"]))
+						} else {
+							autoI2CAddrOwner[key] = c.Ref
+						}
+					}
+					busUpper := strings.ToUpper(auto.BusText)
+					if (strings.HasPrefix(busUpper, "USART") || strings.HasPrefix(busUpper, "UART")) && auto.Params["tx"] != "" && auto.Params["rx"] != "" {
+						if prev, exists := autoUARTBusOwner[busUpper]; exists {
+							doc.Notes = append(doc.Notes, fmt.Sprintf("注意：%s 与 %s 共用串口 %s（TX %s / RX %s），请确认波特率一致并在主循环分时读取，避免同时阻塞", c.Ref, prev, auto.BusText, auto.Params["tx"], auto.Params["rx"]))
+						} else {
+							autoUARTBusOwner[busUpper] = c.Ref
+						}
+					}
+				}
+			}
 		}
 		switch {
 		case strings.Contains(text, "DHT11") || strings.Contains(text, "DHT22") || strings.Contains(text, "AM2302") || strings.Contains(text, "AM2301"):
@@ -933,17 +1035,42 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 			addInit("pir:"+gpio, "component.init", fmt.Sprintf("HC-SR501 人体感应 (%s)", gpio), map[string]string{
 				"component": "pir", "instance": "pir_" + strings.ToLower(gpio), "model": "HC-SR501", "pin": gpio, "bus": "GPIO", "address": "-",
 			})
-		case strings.Contains(text, "OLED") || strings.Contains(text, "SSD1306") || strings.Contains(text, "SSD131") || strings.Contains(text, "SH110") || (hasSCL && hasSDA && strings.HasPrefix(strings.ToUpper(c.Designator), "U")):
+		case isOLED && spiBusForRef != nil:
+			bus := spiBusForRef
+			pins := busInfo.pinsForRef("spi", c.Ref)
+			if len(pins) == 0 {
+				pins = bus.Pins
+			}
+			csPin := pins["cs"]
+			addInit("oled:"+bus.Instance+":"+pins["sck"]+":"+csPin, "oled.init", fmt.Sprintf("OLED SSD1306 (%s SCK %s / MOSI %s / CS %s)", bus.Instance, pins["sck"], pins["mosi"], csPin), map[string]string{
+				"instance": "ssd1306", "interface": "SPI", "bus": bus.Instance, "address": "-", "driver": "SSD1306",
+				"width": "128", "height": "64", "scl": "", "sda": "", "sck": pins["sck"], "mosi": pins["mosi"], "miso": pins["miso"], "cs": csPin,
+			})
+			addInit("oled-font", "oled.font_chars", "按需导入 OLED 字库", map[string]string{
+				"chars": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:<>+-&.%",
+			})
+		case isOLED || (hasSCL && hasSDA && displayLike):
+			// 名称/型号明确为 OLED，或名称含“屏/显示/LCD”且带 SCL/SDA 的显示模块
+			// 才生成 OLED 初始化；此前任何带 SCL/SDA 的 U* 器件都会被当成
+			// SSD1306，导致 I2C 传感器被误判。
 			sclPin, sdaPin := "", ""
-			for _, pin := range c.Pins {
-				n := strings.ToUpper(strings.TrimSpace(pin.Net))
-				switch {
-				case n == "SCL" || strings.HasSuffix(n, "_SCL") || strings.Contains(n, "SCL"):
-					if gpio := mcuPinForNet(pin.Net); gpio != "" && sclPin == "" {
+			if ib := busInfo.find("i2c", c.Ref); ib != nil {
+				sclPin, sdaPin = ib.Pins["scl"], ib.Pins["sda"]
+			}
+			if sclPin == "" || sdaPin == "" {
+				for _, pin := range c.Pins {
+					role := edaRoleI2C(pin.Name)
+					if role == "" {
+						role = edaRoleI2C(pin.Net)
+					}
+					gpio := mcuPinForNet(pin.Net)
+					if gpio == "" {
+						continue
+					}
+					if role == "scl" && sclPin == "" {
 						sclPin = gpio
 					}
-				case n == "SDA" || strings.HasSuffix(n, "_SDA") || strings.Contains(n, "SDA"):
-					if gpio := mcuPinForNet(pin.Net); gpio != "" && sdaPin == "" {
+					if role == "sda" && sdaPin == "" {
 						sdaPin = gpio
 					}
 				}
@@ -958,9 +1085,15 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 				continue
 			}
 			bus := "I2C1"
-			if (sclPin == "PB10" && sdaPin == "PB11") || (sclPin == "PB11" && sdaPin == "PB10") {
+			if found := busInfo.findByPins("i2c", map[string]string{"scl": sclPin, "sda": sdaPin}); found != nil {
+				bus = found.Instance
+			} else if (sclPin == "PB10" && sdaPin == "PB11") || (sclPin == "PB11" && sdaPin == "PB10") {
 				bus = "I2C2"
 			}
+			// 兜底：确保 OLED 使用的 I2C 总线已有 i2c.init 初始化块。
+			addInit("i2c:"+bus, "i2c.init", fmt.Sprintf("I2C 总线 %s (SCL %s / SDA %s)", bus, sclPin, sdaPin), map[string]string{
+				"instance": bus, "speed": "100000", "mode": "自动", "scl": sclPin, "sda": sdaPin,
+			})
 			addInit("oled:"+sclPin+":"+sdaPin, "oled.init", fmt.Sprintf("OLED SSD1306 (%s %s/%s 0x3C)", bus, sclPin, sdaPin), map[string]string{
 				"instance": "ssd1306", "interface": "I2C", "bus": bus, "address": "0x3C", "driver": "SSD1306",
 				"width": "128", "height": "64", "scl": sclPin, "sda": sdaPin, "sck": "", "mosi": "", "miso": "", "cs": "",
@@ -1033,10 +1166,11 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 			if gpio == "" {
 				continue
 			}
-			addInit("buzzer:gpio:"+gpio, "component.init", fmt.Sprintf("蜂鸣器 (%s)", gpio), map[string]string{
-				"component": "buzzer", "instance": "buzzer1", "model": "有源蜂鸣器", "pin": gpio, "bus": "GPIO", "address": "-",
+			buzzerModel := jlcBuzzerModelFromText(text)
+			addInit("buzzer:gpio:"+gpio, "component.init", fmt.Sprintf("蜂鸣器 %s (%s)", buzzerModel, gpio), map[string]string{
+				"component": "buzzer", "instance": "buzzer1", "model": buzzerModel, "pin": gpio, "bus": "GPIO", "address": "-",
 			})
-		case strings.Contains(text, "LED") && !strings.Contains(text, "OLED"):
+		case edaLooksLikeLEDModule(text):
 			if gpio == "" {
 				continue
 			}
@@ -1095,19 +1229,20 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 				"component": "relay", "instance": fmt.Sprintf("relay%d", relayIndex), "model": "继电器模块", "pin": gpio, "bus": "GPIO", "address": "-",
 			})
 		case buzzerRe.MatchString(up):
-			addInit("buzzer:gpio:"+gpio, "component.init", fmt.Sprintf("蜂鸣器 %s (%s)", n, gpio), map[string]string{
-				"component": "buzzer", "instance": "buzzer1", "model": "有源蜂鸣器", "pin": gpio, "bus": "GPIO", "address": "-",
+			buzzerModel := jlcBuzzerModelFromText(n)
+			addInit("buzzer:gpio:"+gpio, "component.init", fmt.Sprintf("蜂鸣器 %s (%s)", buzzerModel, gpio), map[string]string{
+				"component": "buzzer", "instance": "buzzer1", "model": buzzerModel, "pin": gpio, "bus": "GPIO", "address": "-",
 			})
 		case (strings.HasPrefix(up, "SCL") || strings.HasPrefix(up, "SDA")) && !hasInitKeyPrefix(added, "oled:"):
-			addInit("oled-check", "code.custom", "I2C 引脚核对（来自嘉立创EDA网络）", map[string]string{
-				"code": "/* 嘉立创EDA 网络：" + n + " -> " + gpio + "；如使用 OLED 请按实际 SCL/SDA 添加 OLED 初始化积木。 */",
+			addInit("oled-check", "code.custom", "I2C 引脚核对（来自"+sourceLabel+"网络）", map[string]string{
+				"code": "/* " + sourceLabel + " 网络：" + n + " -> " + gpio + "；如使用 OLED 请按实际 SCL/SDA 添加 OLED 初始化积木。 */",
 			})
 		}
 	}
 
 	// 4) 引脚核对表（注释块，不改变生成代码行为）。
 	var pinLines []string
-	pinLines = append(pinLines, fmt.Sprintf("/* 嘉立创EDA 工程 %s 自动导入：格式 %s，%d 张原理图，%d 个元器件，%d 条网络，主控 %s（%s）。", doc.Name, doc.Format, doc.Sheets, len(doc.Components), len(doc.Nets), doc.MCUChip, doc.MCURef))
+	pinLines = append(pinLines, fmt.Sprintf("/* %s 工程 %s 自动导入：格式 %s，%d 张原理图，%d 个元器件，%d 条网络，主控 %s（%s）。", sourceLabel, doc.Name, doc.Format, doc.Sheets, len(doc.Components), len(doc.Nets), doc.MCUChip, doc.MCURef))
 	if mcuIndex >= 0 {
 		for _, pin := range doc.Components[mcuIndex].Pins {
 			gpio := jlcGPIOPinName(pin.Name)
@@ -1117,8 +1252,15 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 			pinLines = append(pinLines, fmt.Sprintf(" * %s(%s) -> %s", gpio, pin.Name, pin.Net))
 		}
 	}
+	if len(busInfo.Buses) > 0 {
+		pinLines = append(pinLines, " *")
+		pinLines = append(pinLines, " * 自动识别的总线：")
+		for _, bus := range busInfo.Buses {
+			pinLines = append(pinLines, " * - "+edaBusSummary(bus))
+		}
+	}
 	pinLines = append(pinLines, " */")
-	addInit("pin-summary", "code.custom", "嘉立创EDA 导入引脚核对表", map[string]string{"code": strings.Join(pinLines, "\n")})
+	addInit("pin-summary", "code.custom", sourceLabel+" 导入引脚/总线核对表", map[string]string{"code": strings.Join(pinLines, "\n")})
 
 	// 连接初始化链。
 	for i := 0; i+1 < len(initBlocks); i++ {
@@ -1137,14 +1279,26 @@ func jlcBuildProjectFromEDA(doc *JLCEDAProject) (*Project, *ImportReport) {
 		p.AddEdge(main, initBlocks[len(initBlocks)-1].ID, "out", loop.ID, "in")
 	}
 
+	for _, n := range busInfo.Notes {
+		found := false
+		for _, old := range doc.Notes {
+			if old == n {
+				found = true
+				break
+			}
+		}
+		if !found {
+			doc.Notes = append(doc.Notes, n)
+		}
+	}
 	notes := append([]string(nil), doc.Notes...)
-	notes = append(notes, fmt.Sprintf("已解析 %d 个元器件、%d 条网络；生成 %d 个初始化积木（不含业务逻辑）。", len(doc.Components), len(doc.Nets), len(initBlocks)))
+	notes = append(notes, fmt.Sprintf("已解析 %d 个元器件、%d 条网络，识别 %d 条总线；生成 %d 个初始化积木（不含业务逻辑）。", len(doc.Components), len(doc.Nets), len(busInfo.Buses), len(initBlocks)))
 	p.ImportNotes = notes
-	p.Description = fmt.Sprintf("由嘉立创EDA工程「%s」自动生成：主控 %s（%s），识别 %d 个元器件、%d 条网络。请按需继续添加主循环业务逻辑，并在导出前核对引脚。", doc.Name, doc.MCUChip, doc.MCURef, len(doc.Components), len(doc.Nets))
+	p.Description = fmt.Sprintf("由%s工程「%s」自动生成：主控 %s（%s），识别 %d 个元器件、%d 条网络、%d 条总线。请按需继续添加主循环业务逻辑，并在导出前核对引脚。", sourceLabel, doc.Name, doc.MCUChip, doc.MCURef, len(doc.Components), len(doc.Nets), len(busInfo.Buses))
 	report := &ImportReport{
 		Folder:    doc.Name,
 		Chip:      chip,
-		Mode:      "嘉立创EDA工程",
+		Mode:      sourceLabel + "工程",
 		Routines:  len(p.Routines),
 		Notes:     notes,
 		FilesKept: 0,
