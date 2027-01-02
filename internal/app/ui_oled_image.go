@@ -1,10 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"fmt"
 	"image"
-	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,35 +13,132 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type oledPreviewCache struct {
+	textKey    string
+	textImg    image.Image
+	textSrc    ui.ImageSource
+	imgProj    *Project
+	imgBlock   *Block
+	imgRev     uint64
+	imgScale   int
+	imgW       int
+	imgH       int
+	img        image.Image
+	imgSrc     ui.ImageSource
+	arrProj    *Project
+	arrBlock   *Block
+	arrRev     uint64
+	arrSymbol  string
+	arrDataLen int
+	arrText    string
+}
+
+// oledTextPreviewSource caches the rendered monochrome preview between
+// repaints. Text rendering allocates an RGBA image and rasterizes glyphs; the
+// inspector used to repeat that work for every hover/scroll/spring frame.
+func (a *App) oledTextPreviewSource(b *Block, w, h, scale int, text string) (ui.ImageSource, image.Image) {
+	if b == nil {
+		return nil, nil
+	}
+	fontKey := oledFontKey(b.Params["font"])
+	line := cIntValue(b.Params["line"], 1)
+	col := cIntValue(b.Params["col"], 0)
+	key := fmt.Sprintf("%p|%p|%dx%d@%d|%s|%d|%d|%d|%t", a.proj, b, w, h, scale, text, fontKey, line, col, lazyAssetIsLoaded(lazyAssetKindHZK16))
+	cache := &a.oledPreviewCache
+	if key == cache.textKey && cache.textSrc != nil {
+		return cache.textSrc, cache.textImg
+	}
+	img := RenderOLEDTextPreview(a.proj, b, scale)
+	src := oledPNGImageSource(img)
+	if src == nil {
+		return nil, nil
+	}
+	cache.textKey = key
+	cache.textImg = img
+	cache.textSrc = src
+	return src, img
+}
+
+// oledImagePreviewSource caches the inspector preview for an OLED image block.
+func (a *App) oledImagePreviewSource(b *Block, data []byte, w, h, scale int) (ui.ImageSource, int, int) {
+	if b == nil || len(data) == 0 || w <= 0 || h <= 0 {
+		return nil, 0, 0
+	}
+	cache := &a.oledPreviewCache
+	if cache.imgSrc != nil && cache.imgBlock == b && cache.imgProj == a.proj && cache.imgRev == a.projectRev && cache.imgScale == scale {
+		return cache.imgSrc, cache.imgW, cache.imgH
+	}
+	img := RenderOLEDBitmapPreview(data, w, h, scale)
+	if img == nil {
+		return nil, 0, 0
+	}
+	bounds := img.Bounds()
+	src := oledPNGImageSource(img)
+	if src == nil {
+		return nil, 0, 0
+	}
+	cache.imgProj = a.proj
+	cache.imgBlock = b
+	cache.imgRev = a.projectRev
+	cache.imgScale = scale
+	cache.imgW, cache.imgH = bounds.Dx(), bounds.Dy()
+	cache.img = img
+	cache.imgSrc = src
+	return src, cache.imgW, cache.imgH
+}
+
+// oledCArrayTextFor caches the formatted C array preview for the inspector.
+// Formatting one hex byte at a time was previously repeated on every frame.
+func (a *App) oledCArrayTextFor(b *Block, data []byte, symbol string) string {
+	if b == nil {
+		return ""
+	}
+	cache := &a.oledPreviewCache
+	if cache.arrText != "" && cache.arrBlock == b && cache.arrProj == a.proj && cache.arrRev == a.projectRev && cache.arrSymbol == symbol && cache.arrDataLen == len(data) {
+		return cache.arrText
+	}
+	text := oledCArrayPreview(symbol, data)
+	cache.arrProj = a.proj
+	cache.arrBlock = b
+	cache.arrRev = a.projectRev
+	cache.arrSymbol = symbol
+	cache.arrDataLen = len(data)
+	cache.arrText = text
+	return text
+}
+
 func oledPNGImageSource(img image.Image) ui.ImageSource {
 	if img == nil {
 		return nil
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil
-	}
-	src, err := ui.DecodeBitmap(buf.Bytes())
-	if err != nil {
-		return nil
-	}
-	return src
+	// Build the bitmap directly from pixels. The previous PNG encode/decode
+	// round trip re-compressed the same tiny OLED image on every frame and
+	// showed up as one of the largest frame-time hotspots.
+	return ui.NewBitmap(img)
 }
 
 func oledCArrayPreview(symbol string, data []byte) string {
 	symbol = sanitizeOLEDImageSymbol(symbol, "oled_img_1")
+	const hexDigits = "0123456789ABCDEF"
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("const unsigned char %s[%d] = {\n", symbol, len(data)))
+	b.Grow(64 + len(data)*6 + len(data)/16)
+	b.WriteString("const unsigned char ")
+	b.WriteString(symbol)
+	b.WriteByte('[')
+	b.WriteString(strconv.Itoa(len(data)))
+	b.WriteString("] = {\n")
 	for i, v := range data {
 		if i%16 == 0 {
 			b.WriteString("    ")
 		}
-		b.WriteString(fmt.Sprintf("0x%02X", v))
+		b.WriteString("0x")
+		b.WriteByte(hexDigits[v>>4])
+		b.WriteByte(hexDigits[v&0x0F])
 		if i != len(data)-1 {
 			b.WriteString(", ")
 		}
 		if i%16 == 15 || i == len(data)-1 {
-			b.WriteString("\n")
+			b.WriteByte('\n')
 		}
 	}
 	b.WriteString("};")
@@ -80,14 +175,13 @@ func (a *App) inspectorOLEDTextPreview(c *ui.Context, p palette, b *Block) {
 		})
 		return
 	}
-	img := RenderOLEDTextPreview(a.proj, b, oledPreviewScaleForSize(w, h))
 	ui.Column(c).FillWidth().Gap(5).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			textT(c, "显示预览").FontSize(10.8).Bold().TextColor(p.Text2).Grow(1).SingleLine()
 			badge(c, p, "模拟屏幕", p.Accent, p.AccentSoft)
 		})
-		if src := oledPNGImageSource(img); src != nil && img != nil {
-			bounds := img.Bounds()
+		if src, cachedImg := a.oledTextPreviewSource(b, w, h, oledPreviewScaleForSize(w, h), text); src != nil && cachedImg != nil {
+			bounds := cachedImg.Bounds()
 			ui.Image(c, src).Width(float32(bounds.Dx())).Height(float32(bounds.Dy())).AlignSelf(ui.Center)
 		}
 		fontName := strings.TrimSpace(b.Params["font"])
@@ -116,6 +210,12 @@ func (a *App) inspectorOLEDTextPreview(c *ui.Context, p palette, b *Block) {
 
 func (a *App) inspectorOLEDImageSection(c *ui.Context, p palette, b *Block) {
 	hasData := strings.TrimSpace(b.Params["data"]) != ""
+	var data []byte
+	var imgW, imgH int
+	var dataErr error
+	if hasData {
+		data, imgW, imgH, dataErr = oledImageBlockData(b)
+	}
 	ui.Column(c).FillWidth().Gap(6).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			textT(c, "图片预览").FontSize(10.8).Bold().TextColor(p.Text2).Grow(1).SingleLine()
@@ -126,15 +226,16 @@ func (a *App) inspectorOLEDImageSection(c *ui.Context, p palette, b *Block) {
 			}
 		})
 		if hasData {
-			if img := oledImageBlockPreview(b, 2); img != nil {
-				bounds := img.Bounds()
-				ui.Image(c, oledPNGImageSource(img)).Width(float32(bounds.Dx())).Height(float32(bounds.Dy())).AlignSelf(ui.Center)
+			if dataErr == nil {
+				if src, pw, ph := a.oledImagePreviewSource(b, data, imgW, imgH, 2); src != nil {
+					ui.Image(c, src).Width(float32(pw)).Height(float32(ph)).AlignSelf(ui.Center)
+				}
 			}
-			data, w, h, _ := oledImageBlockData(b)
 			opts := parseOLEDImageOptions(b)
-			meta := fmt.Sprintf("%dx%d · 阈值 %d · %s · %s · 反色:%s", w, h, opts.Threshold, opts.Dither, opts.Fit, map[bool]string{true: "是", false: "否"}[opts.Invert])
+			meta := fmt.Sprintf("%dx%d · 阈值 %d · %s · %s · 反色:%s", imgW, imgH, opts.Threshold, opts.Dither, opts.Fit, map[bool]string{true: "是", false: "否"}[opts.Invert])
 			textT(c, meta).FontSize(9.8).TextColor(p.Text4).Wrap()
-			textT(c, fmt.Sprintf("数组 %s · %d 字节", sanitizeOLEDImageSymbol(b.Params["symbol"], "oled_img_1"), len(data))).FontSize(9.8).TextColor(p.Text4).Wrap()
+			sym := sanitizeOLEDImageSymbol(b.Params["symbol"], "oled_img_1")
+			textT(c, fmt.Sprintf("数组 %s · %d 字节", sym, len(data))).FontSize(9.8).TextColor(p.Text4).Wrap()
 			row := ui.Row(c).FillWidth().Gap(6).Children(func() {
 				edit := iconButtonSmall(c, "shape-line", "编辑图片", "打开图片预览/调整窗口，可改阈值、反色、缩放方式")
 				if edit.Clicked() {
@@ -146,8 +247,8 @@ func (a *App) inspectorOLEDImageSection(c *ui.Context, p palette, b *Block) {
 				}
 				cp := iconButtonSmall(c, "file-copy-line", "复制数组", "复制已生成的 C 数组内容")
 				if cp.Clicked() {
-					if d, _, _, err := oledImageBlockData(b); err == nil {
-						a.copyTextValue("OLED 图片数组", oledCArrayPreview(sanitizeOLEDImageSymbol(b.Params["symbol"], "oled_img_1"), d))
+					if dataErr == nil {
+						a.copyTextValue("OLED 图片数组", a.oledCArrayTextFor(b, data, sym))
 					}
 				}
 				board := iconButtonSmall(c, "palette-line", "像素画板", "打开像素画板直接绘制图标并替换当前图片")
@@ -156,8 +257,8 @@ func (a *App) inspectorOLEDImageSection(c *ui.Context, p palette, b *Block) {
 				}
 			})
 			_ = row
-			if data, _, _, err := oledImageBlockData(b); err == nil {
-				arr := oledCArrayPreview(sanitizeOLEDImageSymbol(b.Params["symbol"], "oled_img_1"), data)
+			if dataErr == nil {
+				arr := a.oledCArrayTextFor(b, data, sym)
 				area := ui.TextArea(c, &arr).FillWidth().Height(92).Font(monoFont).FontSize(9.6).Label(T("数组内容")).ReadOnly(true)
 				_ = area
 			}

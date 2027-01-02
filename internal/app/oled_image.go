@@ -555,24 +555,26 @@ func RenderOLEDBitmapPreview(data []byte, w, h, scale int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w*scale, h*scale))
 	bg := color.RGBA{8, 14, 24, 255}
 	fg := color.RGBA{214, 244, 255, 255}
-	for y := 0; y < img.Bounds().Dy(); y++ {
-		for x := 0; x < img.Bounds().Dx(); x++ {
-			img.SetRGBA(x, y, bg)
-		}
-	}
+	outStride := img.Stride
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			on := false
-			if y*stride+x/8 < len(data) {
-				on = (data[y*stride+x/8]>>uint(7-x%8))&1 != 0
+			idx := y*stride + x/8
+			if idx < len(data) {
+				on = (data[idx]>>uint(7-x%8))&1 != 0
 			}
 			c := bg
 			if on {
 				c = fg
 			}
 			for sy := 0; sy < scale; sy++ {
+				row := (y*scale+sy)*outStride + x*scale*4
 				for sx := 0; sx < scale; sx++ {
-					img.SetRGBA(x*scale+sx, y*scale+sy, c)
+					off := row + sx*4
+					img.Pix[off] = c.R
+					img.Pix[off+1] = c.G
+					img.Pix[off+2] = c.B
+					img.Pix[off+3] = c.A
 				}
 			}
 		}
@@ -816,19 +818,24 @@ func RenderOLEDTextPreview(p *Project, b *Block, scale int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w*scale, h*scale))
 	bg := color.RGBA{8, 14, 24, 255}
 	fg := color.RGBA{214, 244, 255, 255}
-	for yy := 0; yy < h*scale; yy++ {
-		for xx := 0; xx < w*scale; xx++ {
-			img.SetRGBA(xx, yy, bg)
-		}
-	}
+	// Write the RGBA backing store directly instead of calling SetRGBA for
+	// every scaled pixel. Besides avoiding interface bounds checks, each source
+	// pixel is written once with its final background/foreground colour.
+	outStride := img.Stride
 	for py := 0; py < h; py++ {
 		for px := 0; px < w; px++ {
-			if !on[py*w+px] {
-				continue
+			c := bg
+			if on[py*w+px] {
+				c = fg
 			}
 			for sy := 0; sy < scale; sy++ {
+				row := (py*scale+sy)*outStride + px*scale*4
 				for sx := 0; sx < scale; sx++ {
-					img.SetRGBA(px*scale+sx, py*scale+sy, fg)
+					off := row + sx*4
+					img.Pix[off] = c.R
+					img.Pix[off+1] = c.G
+					img.Pix[off+2] = c.B
+					img.Pix[off+3] = c.A
 				}
 			}
 		}

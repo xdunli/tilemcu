@@ -1,8 +1,6 @@
 package app
 
 import (
-	"embed"
-	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -12,13 +10,11 @@ import (
 )
 
 // Remix Icon 4.9.1 (https://remixicon.com) line icons used across the native
-// UI. Only the icons the app actually needs are embedded; LICENSE sits beside
-// them in assets/icons/remix. Icons are parsed once and drawn natively as SVG
-// masks by mygo/ui — no webview, no icon font, no external network at runtime.
-//
-//go:embed assets/icons/remix/*.svg
-var remixIconFS embed.FS
-
+// UI. Desktop builds embed the SVG subset; browser builds externalize it to
+// chunks/icons.json.gz and load it in parallel with tilemcu.wasm so the main
+// module no longer carries the icon bytes. Icons are parsed once and drawn
+// natively as SVG masks by mygo/ui — no webview, no icon font, no external
+// network at runtime.
 const remixIconDir = "assets/icons/remix"
 
 var (
@@ -30,15 +26,8 @@ var (
 
 func loadRemixIconIndex() {
 	remixIconNames_ = map[string]bool{}
-	entries, err := fs.ReadDir(remixIconFS, remixIconDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".svg") {
-			continue
-		}
-		remixIconNames_[strings.TrimSuffix(entry.Name(), ".svg")] = true
+	for _, name := range remixIconAvailableNames() {
+		remixIconNames_[name] = true
 	}
 }
 
@@ -75,8 +64,8 @@ func loadRemixIcon(name string) *ui.SVG {
 	if !remixIconNames_[name] {
 		return nil
 	}
-	data, err := remixIconFS.ReadFile(remixIconDir + "/" + name + ".svg")
-	if err != nil {
+	data, ok := remixIconSource(name)
+	if !ok {
 		return nil
 	}
 	svg, err := ui.ParseSVG(data)
@@ -158,7 +147,7 @@ func iconElem(c *ui.Context, name string, size float32) ui.Element {
 // iconButton is the standard icon+label toolbar button.
 func iconButton(c *ui.Context, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := buttonT(c, "").Gap(6).Padding(6, 9).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	b := baseButtonT(c, "").Height(32).Gap(6).Padding(0, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
@@ -175,7 +164,7 @@ func iconButton(c *ui.Context, iconName, label, tip string) ui.Element {
 // primaryIconButton is the accent-colored primary action with an icon.
 func primaryIconButton(c *ui.Context, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := primaryButtonT(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
+	b := basePrimaryButtonT(c, "").Height(32).Gap(6).Padding(0, 10).Radius(7).FontSize(12).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
@@ -193,7 +182,7 @@ func primaryIconButton(c *ui.Context, iconName, label, tip string) ui.Element {
 // inspector rows and dense toolbars.
 func iconButtonCompact(c *ui.Context, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := buttonT(c, "").Gap(5).Padding(4, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
+	b := baseButtonT(c, "").Height(28).Gap(5).Padding(0, 8).Radius(6).FontSize(11.5).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
@@ -211,7 +200,7 @@ func iconButtonCompact(c *ui.Context, iconName, label, tip string) ui.Element {
 // dialogs.
 func iconButtonSmall(c *ui.Context, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := buttonT(c, "").Gap(4).Padding(3, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
+	b := baseButtonT(c, "").Height(26).Gap(4).Padding(0, 7).Radius(5).FontSize(10.5).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}
@@ -228,7 +217,7 @@ func iconButtonSmall(c *ui.Context, iconName, label, tip string) ui.Element {
 // iconOnlyButton is a pure icon toolbar button; the tooltip carries the label.
 func iconOnlyButton(c *ui.Context, iconName, tip string) ui.Element {
 	tip = T(tip)
-	b := buttonT(c, "").Padding(5, 7).Radius(7).Cursor(ui.CursorPointer)
+	b := baseButtonT(c, "").Width(32).Height(32).Padding(0, 0).Radius(7).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
 	}

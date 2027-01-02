@@ -664,6 +664,21 @@ func normalizeParamValue(pd ParamDef, val string, chip *ChipSpec, p *Project, r 
 			if chip.HasPin(val) {
 				return val
 			}
+			// 多引脚列表（例如 "PA4,PA5,PA6,PA7"）：所有 token 都是合法引脚时
+			// 保留原样，避免被 Kind=pin 的默认值归一化吞成单个 PA0。
+			if strings.Contains(val, ",") {
+				parts := strings.Split(val, ",")
+				ok := len(parts) > 0
+				for _, part := range parts {
+					if token := strings.TrimSpace(part); token == "" || !chip.HasPin(token) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					return val
+				}
+			}
 			key := pd.Key
 			if key == "rst_n" {
 				key = "rst"

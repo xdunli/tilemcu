@@ -844,6 +844,7 @@ func buildCodeTextRanges(content, lang string, p palette) []ui.TextRange {
 }
 
 type codePreviewTokenLine struct {
+	lineNo string
 	tokens []codeToken
 	spans  []ui.Span
 }
@@ -881,7 +882,7 @@ func highlightedPreviewLines(content, path string, maxLines int, p palette) ([]c
 	st := &codeHighlightState{}
 	lines := make([]codePreviewTokenLine, 0, len(rawLines))
 	maxCols := 0
-	for _, line := range rawLines {
+	for li, line := range rawLines {
 		disp := strings.ReplaceAll(line, "\t", "    ")
 		if cols := utf8.RuneCountInString(disp); cols > maxCols {
 			maxCols = cols
@@ -897,7 +898,7 @@ func highlightedPreviewLines(content, path string, maxLines int, p palette) ([]c
 			out = append(out, codeToken{Text: txt, Kind: tk.Kind})
 			spans = append(spans, ui.Span{Text: txt, Color: syntaxColor(p, tk.Kind), Font: monoFont, Size: 12.2})
 		}
-		lines = append(lines, codePreviewTokenLine{tokens: out, spans: spans})
+		lines = append(lines, codePreviewTokenLine{lineNo: fmtLineNo(li + 1), tokens: out, spans: spans})
 	}
 	codePreviewCacheMu.Lock()
 	codePreviewCache = codePreviewCacheEntry{valid: true, path: path, content: content, maxLines: maxLines, dark: p.Dark, lines: lines, maxCols: maxCols, truncated: truncated}
@@ -955,7 +956,7 @@ func codePreviewList(c *ui.Context, state *ui.ListState, p palette, content, pat
 		}
 		spans := lines[i].spans
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			textT(c, fmtLineNo(i+1)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine().Unselectable()
+			textT(c, lines[i].lineNo).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine().Unselectable()
 			if len(spans) == 0 {
 				ui.RichText(c, ui.Span{Text: " ", Color: p.Text2}).Font(monoFont).FontSize(12.2).SingleLine()
 				return

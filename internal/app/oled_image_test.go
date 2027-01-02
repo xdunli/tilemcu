@@ -269,6 +269,7 @@ func TestOLEDImageInspectorAndDialogRender(t *testing.T) {
 	ApplyOLEDImageToBlock(imgB, opts, pngBytes, ow, oh, data)
 	p.AddEdge(p.Main(), initB.ID, "out", imgB.ID, "in")
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = p.MainRoutine
 	a.syncEditors()
