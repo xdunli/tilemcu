@@ -19,9 +19,13 @@ const (
 // In the browser build there is no reopenable file path, so a full project
 // snapshot is stored in localStorage instead.
 type lastSessionRecord struct {
-	Format      string   `json:"format"`
-	Version     int      `json:"version"`
-	UpdatedAt   string   `json:"updatedAt"`
+	Format    string `json:"format"`
+	Version   int    `json:"version"`
+	UpdatedAt string `json:"updatedAt"`
+	// NormalClose 标记上一次进程是否通过关闭窗口/退出菜单正常结束。
+	// 只有异常退出（崩溃、强杀、断电）留下的记录才会在下次启动时自动恢复编辑器；
+	// 正常关闭后下次启动一律进入工程导览台。
+	NormalClose bool     `json:"normalClose,omitempty"`
 	ProjectPath string   `json:"projectPath,omitempty"`
 	ProjectName string   `json:"projectName,omitempty"`
 	Chip        string   `json:"chip,omitempty"`
@@ -78,8 +82,13 @@ func loadLastSessionRecord() (lastSessionRecord, bool) {
 
 // rememberLastSession persists the currently open project for next launch.
 // An unsaved new project clears the record so a discarded draft does not make
-// an older project reappear.
+// an older project reappear. This marks the record as an active (not normally
+// closed) session, so it is only restored after an unexpected exit.
 func (a *App) rememberLastSession() {
+	a.writeLastSessionForCurrentProject(false)
+}
+
+func (a *App) writeLastSessionForCurrentProject(normalClose bool) {
 	if a == nil || a.proj == nil {
 		return
 	}
@@ -88,6 +97,7 @@ func (a *App) rememberLastSession() {
 		Format:      lastSessionFormat,
 		Version:     1,
 		UpdatedAt:   time.Now().Format(time.RFC3339),
+		NormalClose: normalClose,
 		ProjectPath: path,
 		ProjectName: a.proj.Name,
 		Chip:        a.proj.Chip,
@@ -95,7 +105,10 @@ func (a *App) rememberLastSession() {
 	}
 	if isBrowserRuntime() {
 		rec.ProjectPath = ""
-		rec.Project = a.proj
+		// 正常关闭后下次启动固定进入导览台，无需再保存整份工程快照。
+		if !normalClose {
+			rec.Project = a.proj
+		}
 		raw, err := json.Marshal(rec)
 		if err != nil {
 			return
@@ -103,9 +116,41 @@ func (a *App) rememberLastSession() {
 		_ = browserConfigSet(lastSessionConfigName, raw)
 		return
 	}
-	if path == "" {
+	if path == "" && !normalClose {
+		// 异常退出且工程从未落盘时没有可重开的路径：清掉旧会话，
+		// 由自动保存草稿负责崩溃恢复。
 		_ = os.Remove(lastSessionFile())
 		_ = os.Remove(lastSessionFile() + ".tmp")
+		return
+	}
+	// 正常关闭时即使工程未落盘也写入 normalClose 标记，让下次启动
+	// 明确忽略任何残留草稿并停在导览台。
+	_ = writeLastSessionFile(rec)
+}
+
+// markLastSessionClosedCleanly 在窗口正常关闭/退出时调用：记录尚在编辑的工程
+// 但标记为正常关闭，确保下次打开进入导览台；若用户此时已经在导览台，则把旧的
+// 未关闭记录补标为正常关闭，避免陈旧崩溃标记导致下次误恢复编辑器。
+func (a *App) markLastSessionClosedCleanly() {
+	if a == nil {
+		return
+	}
+	if !a.homeOpen && a.proj != nil {
+		a.writeLastSessionForCurrentProject(true)
+		return
+	}
+	rec, ok := loadLastSessionRecord()
+	if !ok {
+		rec = lastSessionRecord{Format: lastSessionFormat, Version: 1}
+	}
+	rec.NormalClose = true
+	rec.UpdatedAt = time.Now().Format(time.RFC3339)
+	rec.Project = nil
+	if isBrowserRuntime() {
+		raw, err := json.Marshal(rec)
+		if err == nil {
+			_ = browserConfigSet(lastSessionConfigName, raw)
+		}
 		return
 	}
 	_ = writeLastSessionFile(rec)
@@ -136,6 +181,10 @@ func (a *App) restoreLastSession() bool {
 	}
 	rec, ok := loadLastSessionRecord()
 	if !ok {
+		return false
+	}
+	if rec.NormalClose {
+		// 上一次正常关闭：不恢复编辑器，由启动流程进入导览台。
 		return false
 	}
 	var (
@@ -184,6 +233,7 @@ func (a *App) restoreLastSession() bool {
 	if isBrowserRuntime() {
 		a.projectPath = ""
 		a.markProjectSaved()
+		a.rememberRecentProject()
 		a.rememberLastSession()
 	}
 	if strings.TrimSpace(rec.RoutineID) != "" && a.proj.RoutineByID(strings.TrimSpace(rec.RoutineID)) != nil {
