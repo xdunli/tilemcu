@@ -25,6 +25,7 @@ type AIWorkerRequest struct {
 	ChipName  string     `json:"chipName,omitempty"`
 	Prompt    string     `json:"prompt,omitempty"`
 	LocalOnly bool       `json:"localOnly,omitempty"`
+	AuthToken string     `json:"authToken,omitempty"`
 }
 
 type AIWorkerResponse struct {

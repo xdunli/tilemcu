@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"syscall/js"
 )
 
@@ -13,6 +14,15 @@ import (
 // Keeping the network call in JS avoids linking net/http and its TLS/HTTP2/
 // certificate stack into tilemcu.wasm.
 func aiChatHTTPPost(reqCtx context.Context, endpoint, apiKey string, payload []byte, viaProxy bool) (int, []byte, error) {
+	return aiChatHTTPPostAuth(reqCtx, endpoint, apiKey, payload, viaProxy, aiCloudAuthToken())
+}
+
+func aiChatHTTPPostAuth(reqCtx context.Context, endpoint, apiKey string, payload []byte, viaProxy bool, cloudToken string) (int, []byte, error) {
+	cloudToken = stringsTrimBearer(cloudToken)
+	builtinProxy := viaProxy && strings.TrimSpace(apiKey) == ""
+	if builtinProxy && cloudToken == "" {
+		return 401, []byte(`{"error":{"code":"AUTH_REQUIRED","message":"请先登录 TileMCU 账号后再使用内置 AI"}}`), nil
+	}
 	headers := map[string]string{
 		"Content-Type": "application/json",
 		"Accept":       "application/json",
@@ -24,16 +34,22 @@ func aiChatHTTPPost(reqCtx context.Context, endpoint, apiKey string, payload []b
 			// helper can also read this header and translate it back to Bearer.
 			headers["X-AI-Key"] = apiKey
 		}
+	} else if builtinProxy {
+		headers["Authorization"] = "Bearer " + cloudToken
 	}
 	if aiGateRequired(endpoint, apiKey, viaProxy) {
 		challengeURL, err := aiGateChallengeURL(endpoint)
 		if err != nil {
 			return 0, nil, err
 		}
-		gateStatus, gateBody, err := aiBrowserFetch(reqCtx, "GET", challengeURL, map[string]string{
+		challengeHeaders := map[string]string{
 			"Accept":           "application/json",
 			aiGateClientHeader: aiGateClientWeb,
-		}, nil, 32*1024)
+		}
+		if authz := headers["Authorization"]; authz != "" {
+			challengeHeaders["Authorization"] = authz
+		}
+		gateStatus, gateBody, err := aiBrowserFetch(reqCtx, "GET", challengeURL, challengeHeaders, nil, 32*1024)
 		if err != nil {
 			return 0, nil, err
 		}

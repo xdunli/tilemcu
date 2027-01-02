@@ -9,11 +9,12 @@ import (
 
 func generateAILayoutForPlatform(_ context.Context, cfg AIConfig, chipName, prompt string, base *Project) (AILayoutResult, error) {
 	resp, err := runAIWorker(AIWorkerRequest{
-		Op:       aiWorkerOpLayout,
-		Project:  base,
-		Config:   NormalizeAIConfig(cfg),
-		ChipName: chipName,
-		Prompt:   prompt,
+		Op:        aiWorkerOpLayout,
+		Project:   base,
+		Config:    NormalizeAIConfig(cfg),
+		ChipName:  chipName,
+		Prompt:    prompt,
+		AuthToken: aiCloudAuthToken(),
 	})
 	if err != nil {
 		return AILayoutResult{}, err

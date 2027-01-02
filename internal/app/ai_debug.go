@@ -324,9 +324,9 @@ func aiBrowserProxyMissingError(pageURL string, attempts []AIDebugAttempt) error
 	if strings.HasPrefix(lowerPage, "file://") {
 		b.WriteString("当前页面是 file:// 直接打开，浏览器无法访问本地 AI 代理；请运行 tilemcu.exe --headless 并打开它输出的 http://localhost:8080 地址（端口被占用会自动顺延），或改用桌面版")
 	} else if pageURL != "" {
-		b.WriteString("当前页面 " + pageURL + " 的同源 AI 代理不可用；如果是 python -m http.server 等纯静态服务器，请改用 tilemcu.exe --headless 启动的本地服务（提供 /api/ai/chat）或部署支持 PHP 的 ai-proxy.php，或改用桌面版")
+		b.WriteString("当前页面 " + pageURL + " 的同源 AI 代理不可用；如果是 python -m http.server 等纯静态服务器，请改用 tilemcu.exe --headless 启动的本地服务（提供 /api/ai/chat），或改用桌面版")
 	} else {
-		b.WriteString("未检测到可用的同源 AI 代理；请使用 tilemcu.exe --headless 启动的本地服务或部署 ai-proxy.php，或改用桌面版")
+		b.WriteString("未检测到可用的同源 AI 代理；请使用 tilemcu.exe --headless 启动的本地服务，或改用桌面版")
 	}
 	if detail := aiDebugAttemptsSummary(attempts); detail != "" {
 		b.WriteString("；尝试结果：" + detail)

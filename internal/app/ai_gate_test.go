@@ -68,7 +68,6 @@ func TestAIGateRequiredAndChallengeURL(t *testing.T) {
 		{DefaultAIProxyEndpoint, "user-key", true, false},
 		{"http://127.0.0.1:8080/api/ai/chat", "", true, false},
 		{"http://localhost:8080/api/ai/chat", "", true, false},
-		{"https://go.tilemcu.com/ai-proxy.php", "", true, false},
 		{DefaultAIProxyEndpoint, "", false, false},
 	}
 	for _, tc := range cases {
@@ -113,8 +112,21 @@ func TestBuiltinProxyDoesNotNeedKeyOrEmbedKey(t *testing.T) {
 	}
 }
 
+func TestAIBuiltinRequiresCloudLogin(t *testing.T) {
+	oldToken := aiCloudAuthToken()
+	setAICloudAuthToken("")
+	defer setAICloudAuthToken(oldToken)
+	_, err := callAIChat(context.Background(), builtinAIConfig(), []map[string]string{{"role": "user", "content": "hi"}})
+	if err == nil || !strings.Contains(err.Error(), "请先登录") {
+		t.Fatalf("expected login required error, got %v", err)
+	}
+}
+
 func TestAIDesktopProxyRetriesWithGate(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
+	oldToken := aiCloudAuthToken()
+	setAICloudAuthToken("test-cloud-token")
+	defer setAICloudAuthToken(oldToken)
 	proxy := newGateTestProxy(t)
 	defer proxy.Close()
 	withGateTestProxy(t, proxy.URL+"/api/ai/chat")

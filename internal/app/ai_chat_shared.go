@@ -81,7 +81,7 @@ type AIChatResult struct {
 }
 
 type AIDebugAttempt struct {
-	Transport  string `json:"transport,omitempty"` // browser-proxy / browser-php-proxy / desktop-http / browser-direct
+	Transport  string `json:"transport,omitempty"` // browser-proxy / desktop-proxy / desktop-http / browser-direct
 	Path       string `json:"path,omitempty"`
 	URL        string `json:"url,omitempty"`
 	Mode       int    `json:"mode,omitempty"`

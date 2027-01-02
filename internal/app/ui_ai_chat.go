@@ -321,7 +321,7 @@ func (a *App) aiSettingsDialog(c *ui.Context, p palette) {
 	if !a.aiSettingsOpen {
 		return
 	}
-	ui.DialogBase(c, &a.aiSettingsOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.aiSettingsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

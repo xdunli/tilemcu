@@ -152,14 +152,11 @@ func TestAIBrowserProxyMissingRecordsAttemptsAndExplainsStaticServer(t *testing.
 		t.Fatalf("expected one aiDebug call, got %+v", p.AIDebug)
 	}
 	call := p.AIDebug[0].Calls[0]
-	if len(call.Attempts) != 2 {
-		t.Fatalf("expected attempts for both proxy paths, got %+v", call.Attempts)
+	if len(call.Attempts) != 1 {
+		t.Fatalf("expected a single same-origin proxy attempt, got %+v", call.Attempts)
 	}
 	if call.Attempts[0].Path != "/api/ai/chat" || call.Attempts[0].Status != 501 {
 		t.Fatalf("unexpected first attempt: %+v", call.Attempts[0])
-	}
-	if call.Attempts[1].Path != "ai-proxy.php" || call.Attempts[1].Transport != "browser-php-proxy" {
-		t.Fatalf("unexpected second attempt: %+v", call.Attempts[1])
 	}
 	if !strings.Contains(call.Attempts[0].Body, "Unsupported method POST") {
 		t.Fatalf("response body should be recorded for diagnosis: %+v", call.Attempts[0])
@@ -183,8 +180,8 @@ func TestAIBrowserProxyMissingFilePageExplainsFileProtocol(t *testing.T) {
 	if !strings.Contains(res.Reply, "file://") || !strings.Contains(res.Reply, "Failed to fetch") {
 		t.Fatalf("file:// error should explain direct-open and fetch failure, got %q", res.Reply)
 	}
-	if len(p.AIDebug) != 1 || len(p.AIDebug[0].Calls[0].Attempts) != 2 {
-		t.Fatalf("expected two failed attempts recorded, got %+v", p.AIDebug)
+	if len(p.AIDebug) != 1 || len(p.AIDebug[0].Calls[0].Attempts) != 1 {
+		t.Fatalf("expected one failed attempt recorded, got %+v", p.AIDebug)
 	}
 	if p.AIDebug[0].Calls[0].Attempts[0].Error != "Failed to fetch" {
 		t.Fatalf("fetch error not recorded: %+v", p.AIDebug[0].Calls[0].Attempts[0])

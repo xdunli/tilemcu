@@ -221,7 +221,6 @@ type aiProxyTarget struct {
 
 var aiBrowserProxyPaths = []aiProxyTarget{
 	{Path: "/api/ai/chat", Transport: "browser-proxy"},
-	{Path: "ai-proxy.php", Transport: "browser-php-proxy"},
 }
 
 func aiDesktopProxyTargets() []aiProxyTarget {
@@ -240,9 +239,9 @@ type aiBrowserChatPostFunc func(ctx context.Context, endpoint, apiKey string, pa
 // callAIBrowserChat routes the built-in service through a same-origin helper.
 // The upstream API reflects CORS headers on POST but rejects browser preflight
 // (OPTIONS) with 401 because no API key can be sent there, so a direct browser
-// fetch always fails with "TypeError: Failed to fetch". Same-origin /api/ai/chat
-// (local headless server / Nginx) and ai-proxy.php (shared PHP hosting) avoid
-// the preflight entirely.
+// fetch always fails with "TypeError: Failed to fetch". Same-origin
+// /api/ai/chat (local headless server or EdgeOne Function) avoids the
+// preflight entirely and keeps account/quota checks on the server side.
 func callAIBrowserChat(reqCtx context.Context, cfg AIConfig, messages []map[string]string) (string, error) {
 	return callAIBrowserChatWith(reqCtx, cfg, messages, browserPageURL(), sendAIChatPOST, browserAbsoluteURL)
 }
@@ -384,12 +383,29 @@ func callAIProxyChatWith(reqCtx context.Context, cfg AIConfig, messages []map[st
 		}
 		return "", aiBrowserProxyMissingError(pageURL, attempts)
 	}
+	var httpErr *aiHTTPStatusError
+	if errors.As(lastErr, &httpErr) {
+		if httpErr.Status == 401 {
+			return "", errors.New("请先登录 TileMCU 账号后再使用内置 AI（登录状态可能已失效，请重新登录）")
+		}
+		if httpErr.Status == 429 {
+			if strings.Contains(httpErr.Body, "AI_QUOTA_EXCEEDED") {
+				return "", errors.New("今日内置 AI 使用次数已达上限，请明天再试")
+			}
+			if strings.Contains(httpErr.Body, "AI_RATE_LIMITED") {
+				return "", errors.New("内置 AI 请求过于频繁，请稍后再试")
+			}
+		}
+	}
 	return "", formatAIRequestError(reqCtx, lastErr)
 }
 
 func isAIRequestRetryableStatus(err error) bool {
 	var httpErr *aiHTTPStatusError
 	if !errors.As(err, &httpErr) {
+		return false
+	}
+	if httpErr.Status == 429 && (strings.Contains(httpErr.Body, "AI_QUOTA_EXCEEDED") || strings.Contains(httpErr.Body, "AI_RATE_LIMITED")) {
 		return false
 	}
 	// 400/422: some strict OpenAI-compatible gateways reject unknown request
@@ -428,6 +444,9 @@ func callAIChat(ctx context.Context, cfg AIConfig, messages []map[string]string)
 	reqCtx, cancel := context.WithTimeout(ctx, aiRequestTimeout)
 	defer cancel()
 	if aiBuiltinProxy(cfg) {
+		if aiCloudAuthToken() == "" {
+			return "", errors.New("请先登录 TileMCU 账号后再使用内置 AI")
+		}
 		if isBrowserRuntime() {
 			// Browser builds use the same-origin proxy (EdgeOne Function / local
 			// headless server); cfg.APIKey is legitimately empty here.
@@ -782,6 +801,8 @@ var aiBlockAliases = map[string]string{
 	"at.tcp_connect": "at.tcp_connect", "tcp.connect": "at.tcp_connect", "at.tcp_send": "at.tcp_send", "tcp.send": "at.tcp_send",
 	"at.mqtt_publish": "at.mqtt_publish", "mqtt.publish": "at.mqtt_publish", "at.mqtt": "at.mqtt_publish",
 	"at.on_urc": "at.on_urc", "at.urc": "at.on_urc", "at.on_receive": "at.on_urc", "at.listen": "at.on_urc",
+	"at.http_request": "at.http_request", "at.http_get": "at.http_request", "at.http_start": "at.http_request",
+	"at.http_poll": "at.http_poll", "at.http_read": "at.http_poll", "at.http_wait": "at.http_poll",
 	"component.init": "component.init", "sensor.init": "component.init", "device.init": "component.init",
 	"component.read": "component.read", "sensor.read": "component.read", "component.write": "component.write", "sensor.write": "component.write",
 	"component.on_irq": "component.on_irq", "sensor.on_irq": "component.on_irq", "component.on_event": "component.on_irq",

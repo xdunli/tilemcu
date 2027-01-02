@@ -54,13 +54,14 @@ func (a *App) startBrowserAIChatTurn(op, text, value string) {
 	cfg := NormalizeAIConfig(a.aiCfg)
 	before, _ := json.Marshal(projRef)
 	req := AIWorkerRequest{
-		Op:      op,
-		Project: projRef,
-		Config:  cfg,
-		Meta:    meta,
-		Text:    text,
-		Value:   value,
-		Source:  a.aiSource,
+		Op:        op,
+		Project:   projRef,
+		Config:    cfg,
+		Meta:      meta,
+		Text:      text,
+		Value:     value,
+		Source:    a.aiSource,
+		AuthToken: aiCloudAuthToken(),
 	}
 	a.aiChatBusy = true
 	a.aiChatGen++
@@ -143,12 +144,13 @@ func (a *App) finishBrowserAIWorkerTurn(gen int, projRef *Project, meta AIChatMe
 
 func (a *App) buildAIWorkerReplay(op, text, value string, meta AIChatMeta, resp AIWorkerResponse) *AIWorkerRequest {
 	req := &AIWorkerRequest{
-		Project: a.proj,
-		Config:  NormalizeAIConfig(a.aiCfg),
-		Meta:    meta,
-		Text:    text,
-		Value:   value,
-		Source:  a.aiSource,
+		Project:   a.proj,
+		Config:    NormalizeAIConfig(a.aiCfg),
+		Meta:      meta,
+		Text:      text,
+		Value:     value,
+		Source:    a.aiSource,
+		AuthToken: aiCloudAuthToken(),
 	}
 	switch {
 	case resp.Raw != "":

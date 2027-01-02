@@ -24,6 +24,7 @@ func runAIWorkerRequest(req AIWorkerRequest) (resp AIWorkerResponse) {
 	if req.Project == nil {
 		return AIWorkerResponse{Error: "缺少工程数据"}
 	}
+	setAICloudAuthToken(req.AuthToken)
 	p := req.Project
 	meta := req.Meta
 	op := strings.TrimSpace(req.Op)

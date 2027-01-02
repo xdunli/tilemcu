@@ -71,6 +71,11 @@ type WriterRequest struct {
 	Files        []GeneratedFile  `json:"files,omitempty"`
 	DeviceMacro  string           `json:"deviceMacro,omitempty"`
 	FamilyDefine string           `json:"familyDefine,omitempty"`
+	// Precomputed in the codegen worker (which has the full Project model and
+	// bsp_cmsis/bsp_stm32 templates) so the lightweight ide_writer worker does
+	// not need to embed BSP templates or the full project/pruning model.
+	ESP8266ComponentBSP string `json:"esp8266ComponentBsp,omitempty"`
+	STM32ArduinoBSP     string `json:"stm32ArduinoBsp,omitempty"`
 }
 
 type WriterResponse struct {
@@ -88,4 +93,7 @@ type WriterCapture struct {
 	ExtraIDE     bool             `json:"extraIDE,omitempty"`
 	ExtraProject *ProjectSnapshot `json:"extraProject,omitempty"`
 	ExtraLayout  *LayoutSnapshot  `json:"extraLayout,omitempty"`
+	// Precomputed Arduino-specific BSP payloads (see WriterRequest).
+	ESP8266ComponentBSP string `json:"esp8266ComponentBsp,omitempty"`
+	STM32ArduinoBSP     string `json:"stm32ArduinoBsp,omitempty"`
 }
