@@ -287,6 +287,9 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 	// endpoints and avoid two BlockDefByType + portWorldPos lookups per edge.
 	edgeCol := alphaColor(pal.Edge, 0.55)
 	edgeStride := minimapSampleStride(len(route.Edges), minimapMaxEdgeLines)
+	miniEdges := &a.canvasMinimapEdgePath
+	miniEdges.Reset()
+	hasMiniEdges := false
 	for i := 0; i < len(route.Edges); i += edgeStride {
 		e := route.Edges[i]
 		fb, tb := lookupBlock(e.From), lookupBlock(e.To)
@@ -297,17 +300,26 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 		tx, ty := blockCenter(tb)
 		x1, y1 := g.worldToMini(fx, fy)
 		x2, y2 := g.worldToMini(tx, ty)
-		p.Line(x1, y1, x2, y2, 1, edgeCol)
+		miniEdges.MoveTo(x1, y1)
+		miniEdges.LineTo(x2, y2)
+		hasMiniEdges = true
+	}
+	if hasMiniEdges {
+		p.StrokePath(miniEdges, 1, edgeCol)
 	}
 
 	blockStride := minimapSampleStride(len(route.Blocks), minimapMaxBlockRects)
+	miniBlocks := &a.canvasMinimapBlockPath
+	miniSelected := &a.canvasMinimapSelPath
+	miniBlocks.Reset()
+	miniSelected.Reset()
+	hasMiniBlocks, hasMiniSelected := false, false
+	addMiniRect := func(path *ui.Path, x, y, rw, rh float32) {
+		path.MoveTo(x, y).LineTo(x+rw, y).LineTo(x+rw, y+rh).LineTo(x, y+rh).Close()
+	}
 	for i := 0; i < len(route.Blocks); i += blockStride {
 		b := route.Blocks[i]
 		if b == nil {
-			continue
-		}
-		style := a.canvasStyleForBlock(b, pal)
-		if style == nil || style.def == nil {
 			continue
 		}
 		rot := normalizeRotation(b.Rotation)
@@ -321,11 +333,19 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 		if rh < 1.5 {
 			rh = 1.5
 		}
-		col := style.color
 		if a.isBlockSelected(b.ID) {
-			col = pal.Accent
+			addMiniRect(miniSelected, x1, y1, rw, rh)
+			hasMiniSelected = true
+		} else {
+			addMiniRect(miniBlocks, x1, y1, rw, rh)
+			hasMiniBlocks = true
 		}
-		p.Fill(ui.Rect{X: x1, Y: y1, W: rw, H: rh}, alphaColor(col, 0.86), 1.5)
+	}
+	if hasMiniBlocks {
+		p.FillPath(miniBlocks, alphaColor(pal.Edge, 0.82))
+	}
+	if hasMiniSelected {
+		p.FillPath(miniSelected, pal.Accent)
 	}
 
 	// Current viewport indicator, clipped inside the minimap frame.

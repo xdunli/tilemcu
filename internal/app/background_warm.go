@@ -2,11 +2,12 @@ package app
 
 import "time"
 
-// startBackgroundWarmup prepares the large model-block search index after the
-// first screen has settled. The index build allocates ~280MB and blocks the
-// goroutine for ~430ms, so running it ~1s after launch caused the startup
-// freeze users noticed. It is deferred until the welcome prompt and onboarding
-// tour are out of the way, and skipped entirely if the app is closed first.
+// startBackgroundWarmup prepares the lightweight model-block search templates
+// after the first screen has settled. It used to build every generated model
+// definition and search index entry here (~300MB, ~430ms), which caused a
+// visible stall well after launch. Now only ~5MB of keyword templates are
+// warmed; the matching modules/families are materialized on demand by search.
+// It also waits for the welcome prompt and onboarding tour to finish.
 func (a *App) startBackgroundWarmup() {
 	if a == nil || a.warmupStarted {
 		return

@@ -217,9 +217,8 @@ func (a *App) buildPaletteRows(query string) []paletteRowEntry {
 			shown++
 		}
 		if shown == 0 {
-			emptyHint := "没有匹配结果，换个关键词试试"
 			rows = append(rows, paletteRowEntry{
-				kind: paletteRowEmptyHint, key: "q:empty", label: emptyHint,
+				kind: paletteRowEmptyHint, key: "q:empty", label: "没有匹配结果，换个关键词试试",
 			})
 		}
 		return rows
@@ -304,10 +303,9 @@ func (a *App) buildPaletteRows(query string) []paletteRowEntry {
 		if len(mods) == 0 {
 			continue
 		}
-		badgeText := fmt.Sprintf("%d 款", len(mods))
 		rows = append(rows, paletteRowEntry{
 			kind: paletteRowSection, key: "sec:mod:" + cat,
-			icon: moduleIconName(cat), title: ModuleCategoryLabel(cat) + " 模组", badge: badgeText,
+			icon: moduleIconName(cat), title: ModuleCategoryLabel(cat) + " 模组", badge: fmt.Sprintf("%d 款", len(mods)),
 		})
 		for _, m := range mods {
 			rows = a.appendPaletteModelGroupRows(rows, m)
@@ -379,11 +377,7 @@ func (a *App) appendPaletteCompFamilyRows(rows []paletteRowEntry, cs ComponentSp
 	expanded := a.paletteExpanded == key
 	var defs []*BlockDef
 	if expanded {
-		rawDefs := ModelBlocksForFamily(cs.ID)
-		defs = make([]*BlockDef, 0, len(rawDefs))
-		for _, def := range rawDefs {
-			defs = append(defs, def)
-		}
+		defs = ModelBlocksForFamily(cs.ID)
 	}
 	modelCount := 0
 	if strings.TrimSpace(cs.Models) != "" {
@@ -440,22 +434,22 @@ func (a *App) renderPaletteList(c *ui.Context, p palette, query string) {
 		case paletteRowSection:
 			sectionLabel(c, p, r.icon, r.title, r.badge)
 		case paletteRowItem:
-			a.paletteItem(c, p, r.blockType, r.module, r.label, r.sub, r.category)
+			a.paletteItemSized(c, p, r.blockType, r.module, r.label, r.sub, r.category, false, query)
 		case paletteRowCompactItem:
-			a.paletteCompactItem(c, p, r.blockType, r.module, r.label, r.sub, r.category)
+			a.paletteItemSized(c, p, r.blockType, r.module, r.label, r.sub, r.category, true, query)
 		case paletteRowSnippet:
-			a.snippetPaletteItem(c, p, r.snippet)
+			a.snippetPaletteItem(c, p, r.snippet, query)
 		case paletteRowSnippetMore:
 			more := iconButtonSmall(c, "stack-line", r.label, "打开代码片段库")
 			if more.Clicked() {
 				a.openSnippetLibrary()
 			}
 		case paletteRowModelHeader:
-			a.renderPaletteModelHeader(c, p, r)
+			a.renderPaletteModelHeader(c, p, r, query)
 		case paletteRowCompFamilyHeader:
-			a.renderPaletteCompFamilyHeader(c, p, r)
+			a.renderPaletteCompFamilyHeader(c, p, r, query)
 		case paletteRowCompItem:
-			a.paletteItem(c, p, r.blockType, r.module, r.label, r.sub, r.category)
+			a.paletteItemSized(c, p, r.blockType, r.module, r.label, r.sub, r.category, false, query)
 		case paletteRowMountNote:
 			textT(c, r.label).FontSize(10).TextColor(p.Text3).Wrap().Padding(4, 6)
 		case paletteRowFoldSimple:
@@ -505,7 +499,7 @@ func (a *App) renderPaletteList(c *ui.Context, p palette, query string) {
 	})
 }
 
-func (a *App) renderPaletteModelHeader(c *ui.Context, p palette, r paletteRowEntry) {
+func (a *App) renderPaletteModelHeader(c *ui.Context, p palette, r paletteRowEntry, query string) {
 	m := r.modSpec
 	key := r.key
 	defs := r.modDefs
@@ -557,10 +551,10 @@ func (a *App) renderPaletteModelHeader(c *ui.Context, p palette, r paletteRowEnt
 			a.applyPaletteSearch()
 		}
 	}
-	a.paletteExpandHeader(c, p, key, moduleIconName(m.Category), r.label, r.sub, "module:"+m.Category, r.badge, menu)
+	a.paletteExpandHeaderQuery(c, p, key, moduleIconName(m.Category), r.label, r.sub, "module:"+m.Category, r.badge, menu, query)
 }
 
-func (a *App) renderPaletteCompFamilyHeader(c *ui.Context, p palette, r paletteRowEntry) {
+func (a *App) renderPaletteCompFamilyHeader(c *ui.Context, p palette, r paletteRowEntry, query string) {
 	cs := r.compSpec
 	key := r.key
 	menu := func(menu *ui.Menu) {
@@ -596,7 +590,7 @@ func (a *App) renderPaletteCompFamilyHeader(c *ui.Context, p palette, r paletteR
 			a.toast(fitRunes(cs.Name+"："+detail, 120))
 		}
 	}
-	a.paletteExpandHeader(c, p, key, componentIconName(cs), r.label, r.sub, "family:"+cs.ID, r.badge, menu)
+	a.paletteExpandHeaderQuery(c, p, key, componentIconName(cs), r.label, r.sub, "family:"+cs.ID, r.badge, menu, query)
 }
 
 // hoverBg paints a hover fill in the element's Draw callback so moving the

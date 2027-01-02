@@ -1,6 +1,7 @@
 package app
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -113,6 +114,61 @@ func (a *App) generatedProjectForUI() *GeneratedProject {
 	return gen
 }
 
+type codeTabFileIndex struct {
+	gen      *GeneratedProject
+	proj     *Project
+	rev      uint64
+	paths    []string
+	byPath   map[string]string
+	warnings []string
+}
+
+var codeTabPreferredPaths = []string{
+	"Core/Src/main.c", "Core/Src/blocks.c", "Core/Inc/board_pins.h", "Core/Inc/blocks.h",
+	"Core/Inc/tile_app_config.h", "Makefile", "CMakeLists.txt", "README.md",
+}
+
+// codeTabIndexForUI caches the generated-file map and preferred ordering for a
+// project revision. The code and business tabs used to rebuild the map,
+// allocate a sort slice and sort every path on every repaint.
+func (a *App) codeTabIndexForUI(gen *GeneratedProject) codeTabFileIndex {
+	idx := &a.codeTabIndex
+	if gen != nil && idx.gen == gen && idx.proj == a.proj && idx.rev == a.projectRev {
+		return *idx
+	}
+	if gen == nil {
+		return codeTabFileIndex{}
+	}
+	byPath := make(map[string]string, len(gen.Files))
+	order := make([]string, 0, len(gen.Files))
+	for _, f := range gen.Files {
+		byPath[f.Path] = f.Content
+		order = append(order, f.Path)
+	}
+	sort.Strings(order)
+	paths := make([]string, 0, len(order))
+	seen := make(map[string]bool, len(order))
+	for _, pth := range codeTabPreferredPaths {
+		if _, ok := byPath[pth]; ok {
+			paths = append(paths, pth)
+			seen[pth] = true
+		}
+	}
+	for _, pth := range order {
+		if !seen[pth] {
+			paths = append(paths, pth)
+			seen[pth] = true
+		}
+	}
+	idx.gen = gen
+	idx.proj = a.proj
+	idx.rev = a.projectRev
+	idx.paths = paths
+	idx.byPath = byPath
+	idx.warnings = gen.Warnings
+	return *idx
+}
+
 // projectIssuesForUI caches ValidateProject results for the property panel.
 func (a *App) projectIssuesForUI() []Issue {
 	if a.issueCache != nil && a.issueCacheProj == a.proj && a.issueCacheRev == a.projectRev {
@@ -195,18 +251,21 @@ func (a *App) sourcePathsForUI() []string {
 }
 
 type paletteBlockIndex struct {
-	def *BlockDef
-	hay string
+	def   *BlockDef
+	hay   string
+	pyHay string
 }
 
 type paletteModuleIndex struct {
-	spec ModuleSpec
-	hay  string
+	spec  ModuleSpec
+	hay   string
+	pyHay string
 }
 
 type paletteComponentIndex struct {
-	spec ComponentSpec
-	hay  string
+	spec  ComponentSpec
+	hay   string
+	pyHay string
 }
 
 type paletteStaticIndex struct {
@@ -232,19 +291,42 @@ func (a *App) ensurePaletteIndex() *paletteStaticIndex {
 			continue
 		}
 		hay := strings.ToLower(def.Name + " " + def.Type + " " + def.Category + " " + blockDescription(def))
-		idx.blocks = append(idx.blocks, paletteBlockIndex{def: def, hay: hay})
+		pyHay := strings.ToLower(def.Name + " " + def.Category + " " + blockDescription(def))
+		idx.blocks = append(idx.blocks, paletteBlockIndex{def: def, hay: hay, pyHay: pyHay})
 	}
 	for _, m := range ListModules() {
 		hay := strings.ToLower(m.Name + " " + m.Vendor + " " + m.CategoryName + " " + m.Interface + " " + m.Frequency + " " + m.Summary + " " + m.DriverDir + " " + ModuleSeriesText(m.Category) + " " + strings.Join(m.Aliases, " "))
-		idx.modules = append(idx.modules, paletteModuleIndex{spec: m, hay: hay})
+		// Pinyin fallback uses concise display metadata: the literal hay above
+		// contains long model-series lists and driver docs that are mostly Latin
+		// and would make per-character pinyin matching needlessly slow.
+		pyHay := strings.ToLower(m.Name + " " + m.Vendor + " " + m.VendorEN + " " + m.CategoryName + " " + m.Interface + " " + m.Chip + " " + m.Summary + " " + strings.Join(m.Aliases, " "))
+		idx.modules = append(idx.modules, paletteModuleIndex{spec: m, hay: hay, pyHay: pyHay})
 	}
 	for _, cs := range ListComponents() {
 		dc := cs
 		hay := strings.ToLower(dc.Name + " " + dc.ID + " " + dc.Group + " " + dc.Interface + " " + dc.Models + " " + dc.Summary)
-		idx.components = append(idx.components, paletteComponentIndex{spec: dc, hay: hay})
+		pyHay := strings.ToLower(dc.Name + " " + dc.Group + " " + dc.Interface + " " + dc.Models + " " + dc.Summary)
+		idx.components = append(idx.components, paletteComponentIndex{spec: dc, hay: hay, pyHay: pyHay})
 	}
 	a.paletteIndex = idx
 	return idx
+}
+
+// paletteIndexMatches checks each query token against the full literal hay
+// first, then falls back to pinyin matching on the concise display metadata.
+func paletteIndexMatches(hay, pyHay string, tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	for _, tok := range tokens {
+		if tok == "" || strings.Contains(hay, tok) {
+			continue
+		}
+		if !tokenHasASCIIAlpha(tok) || !textHasCJK(pyHay) || !searchTokenMatchesText(pyHay, tok) {
+			return false
+		}
+	}
+	return true
 }
 
 // paletteSearchFor returns cached search results for the palette query. The
@@ -256,22 +338,20 @@ func (a *App) paletteSearchFor(rawQuery string) *paletteSearchData {
 	}
 	idx := a.ensurePaletteIndex()
 	data := &paletteSearchData{}
+	tokens := searchQueryTokens(query)
 	data.modelResults = SearchModelBlocks(query)
 	for _, entry := range idx.blocks {
-		if strings.Contains(entry.hay, query) {
+		if paletteIndexMatches(entry.hay, entry.pyHay, tokens) {
 			data.blocks = append(data.blocks, entry.def)
 		}
 	}
 	for _, entry := range idx.modules {
-		if false {
-			continue
-		}
-		if strings.Contains(entry.hay, query) {
+		if paletteIndexMatches(entry.hay, entry.pyHay, tokens) {
 			data.modules = append(data.modules, entry.spec)
 		}
 	}
 	for _, entry := range idx.components {
-		if strings.Contains(entry.hay, query) {
+		if paletteIndexMatches(entry.hay, entry.pyHay, tokens) {
 			data.components = append(data.components, entry.spec)
 		}
 	}

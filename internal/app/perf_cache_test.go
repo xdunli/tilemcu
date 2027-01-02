@@ -7,6 +7,7 @@ import (
 
 func TestProjectCachesReuseAndInvalidate(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	gen1 := a.generatedProjectForUI()
 	if gen1 == nil || len(gen1.Files) == 0 {
 		t.Fatal("generated preview should not be empty")
@@ -74,6 +75,7 @@ func TestChipSDKSummaryMatchesCatalog(t *testing.T) {
 
 func TestPaletteSearchCacheStable(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	d1 := a.paletteSearchFor("Ra-01")
 	if d1 == nil || len(d1.modelResults) == 0 {
 		t.Fatal("expected model-specific blocks for Ra-01")
@@ -139,6 +141,7 @@ func BenchmarkCommonChipBriefs(b *testing.B) {
 
 func BenchmarkPaletteSearchCached(b *testing.B) {
 	a := newApp()
+	a.dismissModeHint()
 	a.paletteSearchFor("Ra-01")
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -148,6 +151,7 @@ func BenchmarkPaletteSearchCached(b *testing.B) {
 
 func BenchmarkGeneratedProjectCached(b *testing.B) {
 	a := newApp()
+	a.dismissModeHint()
 	a.generatedProjectForUI()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

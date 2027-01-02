@@ -43,6 +43,16 @@ func (a *App) ensureCanvasVisualCache(pal palette) {
 	a.canvasVisualDark = pal.Dark
 }
 
+// canvasMiniCardFill blends a card's category accent into the surface colour
+// for the single-op dense-overview tile. Kept opaque so hardware/software
+// compositing does not need an extra layer for hundreds of tiny cards.
+func canvasMiniCardFill(surface, accent ui.Color) ui.Color {
+	mix := func(a, b uint8) uint8 {
+		return uint8((int(a)*82 + int(b)*18 + 50) / 100)
+	}
+	return ui.RGB(mix(surface.R, accent.R), mix(surface.G, accent.G), mix(surface.B, accent.B))
+}
+
 // canvasFastInteraction reports whether the canvas is mid-gesture, where
 // dropping secondary text detail keeps pointer tracking responsive.
 func (a *App) canvasFastInteraction() bool {

@@ -13,6 +13,7 @@ func pinchTouch(id uint64, x, y float32, phase ui.TouchPhase) ui.Touch {
 
 func TestCanvasTouchPinchThroughMyGoTouchFrames(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Frame()
 	if a.canvasW <= 0 || a.canvasH <= 0 {

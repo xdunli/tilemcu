@@ -146,6 +146,27 @@ func portWorldDir(b *Block, def *BlockDef, output bool, portID string) (float32,
 	return dx, dy, true
 }
 
+// portWorldPosDir combines portWorldPos and portWorldDir for hot paint loops:
+// one local-port scan and one rotation computation per edge endpoint.
+func portWorldPosDir(b *Block, def *BlockDef, output bool, portID string) (float32, float32, float32, float32, bool) {
+	if b == nil {
+		return 0, 0, 0, 0, false
+	}
+	lx, ly, ok := portLocalPos(def, output, portID)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	rot := normalizeRotation(b.Rotation)
+	dx, dy := rotateVec(rot, lx-blockWidth/2, ly-blockHeight/2)
+	cx, cy := blockCenter(b)
+	dirX := float32(-1)
+	if output {
+		dirX = 1
+	}
+	dirX, dirY := rotateVec(rot, dirX, 0)
+	return cx + dx, cy + dy, dirX, dirY, true
+}
+
 func (a *App) worldToScreen(wx, wy float32) (float32, float32) {
 	return a.panX + wx*a.zoom, a.panY + wy*a.zoom
 }
@@ -523,18 +544,25 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		return route.BlockByID(id)
 	}
 
-	// Reusable paths avoid per-edge slice allocations during paint.
-	var edgePath, headPath ui.Path
 	// World-space viewport bounds with generous margin for fast edge culling.
 	viewMinWX, viewMinWY := a.screenToWorld(-120, -120)
 	viewMaxWX, viewMaxWY := a.screenToWorld(w+120, h+120)
 	edgePadW := float32(blockWidth + 120)
 	// Level-of-detail thresholds when zoomed far out over large graphs.
 	// computeFit clamps huge canvases to z = 0.30, so <= 0.35 catches fit-all view.
-	lodSimpleEdges := z <= 0.36
-	lodSkipPorts := z <= 0.32
 	lodCompactText := z <= 0.36
 	lodSkipFooter := z <= 0.48
+	// On a dense routine (hundreds of visible cards) stay in compact mode a
+	// little longer while zooming and skip per-card captions when they would
+	// be drawn at a dozen pixels or less. Text shaping dominates frame time at
+	// this density, and unreadable 7–9px captions only add visual noise.
+	denseLabelLOD := a.proj != nil && len(route.Blocks) > 320 && z <= 0.46
+	if denseLabelLOD {
+		lodCompactText = true
+		lodSkipFooter = true
+	}
+	lodSimpleEdges := z <= 0.36 || (denseLabelLOD && len(route.Edges) > 220)
+	lodSkipPorts := z <= 0.32 || denseLabelLOD
 	// While the user is actively panning, dragging, pinching or box-selecting,
 	// draw only titles/icons and skip secondary text and port labels. The full
 	// card detail returns as soon as the gesture ends, keeping drag frames light
@@ -545,6 +573,53 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	// labels dominate glyph resolution cost while carrying little information
 	// at normal zoom on a dense graph.
 	denseProject := a.proj != nil && a.proj.TotalBlocks() > 180
+
+	// Batch same-colour edges/arrowheads into a few reusable paths. In a dense
+	// graph this turns thousands of paint elements into at most a handful,
+	// cutting layout/diff/commit time while keeping every wire and arrowhead.
+	ewNormal := float32(2.2) * z
+	if ewNormal < 1.4 {
+		ewNormal = 1.4
+	}
+	ewSelected := float32(3.2) * z
+	if ewSelected < 2.2 {
+		ewSelected = 2.2
+	}
+	mutedEdgeCol := alphaColor(pal.Edge, 0.72)
+	batchNormal := &a.canvasEdgeBatchNormal
+	batchMuted := &a.canvasEdgeBatchMuted
+	batchSelected := &a.canvasEdgeBatchSelected
+	headNormal := &a.canvasEdgeHeadNormal
+	headMuted := &a.canvasEdgeHeadMuted
+	headSelected := &a.canvasEdgeHeadSelected
+	batchNormal.Reset()
+	batchMuted.Reset()
+	batchSelected.Reset()
+	headNormal.Reset()
+	headMuted.Reset()
+	headSelected.Reset()
+	var hasNormal, hasMuted, hasSelected, hasNormalHead, hasMutedHead, hasSelectedHead bool
+
+	aw := float32(9) * z
+	if aw < 5 {
+		aw = 5
+	}
+	ah := aw * 0.55
+	addEdgeHead := func(head *ui.Path, x2, y2, c2x, c2y float32) {
+		ux, uy := x2-c2x, y2-c2y
+		ulen := float32(math.Sqrt(float64(ux*ux + uy*uy)))
+		if ulen < 0.001 {
+			ux, uy, ulen = 1, 0, 1
+		}
+		ux, uy = ux/ulen, uy/ulen
+		tipX, tipY := x2-ux*aw*0.22, y2-uy*aw*0.22
+		baseX, baseY := tipX-ux*aw, tipY-uy*aw
+		px, py := -uy, ux
+		head.MoveTo(tipX, tipY)
+		head.LineTo(baseX+px*ah, baseY+py*ah)
+		head.LineTo(baseX-px*ah, baseY-py*ah)
+		head.Close()
+	}
 
 	// Edges (drawn beneath blocks).
 	for _, e := range route.Edges {
@@ -559,20 +634,16 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			(fb.Y-edgePadW > viewMaxWY && tb.Y-edgePadW > viewMaxWY) {
 			continue
 		}
-		col := pal.Edge
-		ew := float32(2.2) * z
-		if ew < 1.4 {
-			ew = 1.4
-		}
-		if e.ID == a.selectedEdgeID || a.isEdgeSelected(e.ID) {
-			col = pal.EdgeSelected
-			ew = float32(3.2) * z
-			if ew < 2.2 {
-				ew = 2.2
-			}
-		}
-		if e.FromPort == "exit" || e.FromPort == "false" {
-			col = alphaColor(col, 0.72)
+		selectedEdge := e.ID == a.selectedEdgeID || a.isEdgeSelected(e.ID)
+		mutedEdge := !selectedEdge && (e.FromPort == "exit" || e.FromPort == "false")
+		var batch *ui.Path
+		switch {
+		case selectedEdge:
+			batch = batchSelected
+		case mutedEdge:
+			batch = batchMuted
+		default:
+			batch = batchNormal
 		}
 		if lodSimpleEdges {
 			// When zoomed far out, draw a direct line between block centers to
@@ -584,15 +655,22 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			if max(x1, x2) < -40 || min(x1, x2) > w+40 || max(y1, y2) < -40 || min(y1, y2) > h+40 {
 				continue
 			}
-			p.Line(x1, y1, x2, y2, ew, col)
+			batch.MoveTo(x1, y1)
+			batch.LineTo(x2, y2)
+			switch batch {
+			case batchSelected:
+				hasSelected = true
+			case batchMuted:
+				hasMuted = true
+			default:
+				hasNormal = true
+			}
 			continue
 		}
 		fdef, tdef := BlockDefByType(fb.Type), BlockDefByType(tb.Type)
-		fx, fy, ok1 := portWorldPos(fb, fdef, true, e.FromPort)
-		tx, ty, ok2 := portWorldPos(tb, tdef, false, e.ToPort)
-		fdx, fdy, ok3 := portWorldDir(fb, fdef, true, e.FromPort)
-		tdx, tdy, ok4 := portWorldDir(tb, tdef, false, e.ToPort)
-		if !ok1 || !ok2 || !ok3 || !ok4 {
+		fx, fy, fdx, fdy, ok1 := portWorldPosDir(fb, fdef, true, e.FromPort)
+		tx, ty, tdx, tdy, ok2 := portWorldPosDir(tb, tdef, false, e.ToPort)
+		if !ok1 || !ok2 {
 			continue
 		}
 		x1, y1 := a.worldToScreen(fx, fy)
@@ -607,32 +685,42 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if maxX < -40 || minX > w+40 || maxY < -40 || minY > h+40 {
 			continue
 		}
-		edgePath.Reset()
-		edgePath.MoveTo(x1, y1)
-		edgePath.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
-		p.StrokePath(&edgePath, ew, col)
+		batch.MoveTo(x1, y1)
+		batch.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
 		// Arrowhead at the target input, oriented along the curve's final
 		// tangent so it points into the port from any of the four sides.
-		aw := float32(9) * z
-		if aw < 5 {
-			aw = 5
+		switch batch {
+		case batchSelected:
+			hasSelected = true
+			addEdgeHead(headSelected, x2, y2, c2x, c2y)
+			hasSelectedHead = true
+		case batchMuted:
+			hasMuted = true
+			addEdgeHead(headMuted, x2, y2, c2x, c2y)
+			hasMutedHead = true
+		default:
+			hasNormal = true
+			addEdgeHead(headNormal, x2, y2, c2x, c2y)
+			hasNormalHead = true
 		}
-		ah := aw * 0.55
-		ux, uy := x2-c2x, y2-c2y
-		ulen := float32(math.Hypot(float64(ux), float64(uy)))
-		if ulen < 0.001 {
-			ux, uy, ulen = 1, 0, 1
-		}
-		ux, uy = ux/ulen, uy/ulen
-		tipX, tipY := x2-ux*aw*0.22, y2-uy*aw*0.22
-		baseX, baseY := tipX-ux*aw, tipY-uy*aw
-		px, py := -uy, ux
-		headPath.Reset()
-		headPath.MoveTo(tipX, tipY)
-		headPath.LineTo(baseX+px*ah, baseY+py*ah)
-		headPath.LineTo(baseX-px*ah, baseY-py*ah)
-		headPath.Close()
-		p.FillPath(&headPath, col)
+	}
+	if hasNormal {
+		p.StrokePath(batchNormal, ewNormal, pal.Edge)
+	}
+	if hasMuted {
+		p.StrokePath(batchMuted, ewNormal, mutedEdgeCol)
+	}
+	if hasNormalHead {
+		p.FillPath(headNormal, pal.Edge)
+	}
+	if hasMutedHead {
+		p.FillPath(headMuted, mutedEdgeCol)
+	}
+	if hasSelected {
+		p.StrokePath(batchSelected, ewSelected, pal.EdgeSelected)
+	}
+	if hasSelectedHead {
+		p.FillPath(headSelected, pal.EdgeSelected)
 	}
 
 	// Linking preview.
@@ -696,6 +784,11 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		// it always stays upright and readable at every rotation.
 		centerX, centerY := screenX+bwZ/2, screenY+bhZ/2
 		sw, sh := blockWidth*z, blockHeight*z
+		// At dense-graph overview zoom, unselected cards collapse to a single
+		// softly category-tinted tile. One fill instead of background + border +
+		// accent strip + ports + label keeps the whole graph readable while
+		// cutting the paint list by ~5×; the selected card keeps full detail.
+		miniCard := denseLabelLOD && !selected && sw < 86
 
 		drawShell := func() {
 			sx, sy := centerX-sw/2, centerY-sh/2
@@ -704,6 +797,14 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				radius = 4
 			}
 			card := ui.Rect{X: sx, Y: sy, W: sw, H: sh}
+			if miniCard {
+				bg := canvasMiniCardFill(pal.Surface, blockCol)
+				if muted {
+					bg = alphaColor(bg, 0.55)
+				}
+				p.Fill(card, bg, radius)
+				return
+			}
 			bg := pal.Surface
 			if pal.Dark {
 				bg = ui.Hex("#171d1b")
@@ -778,6 +879,11 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		}
 
 		drawUprightText := func() {
+			// In dense overview mode non-selected cards show no text at all, so
+			// skip the cached label/summary computation for them entirely.
+			if denseLabelLOD && !selected {
+				return
+			}
 			ct := a.canvasTextForBlock(b, pal)
 			if ct == nil {
 				return
@@ -785,7 +891,10 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			if lodCompactText {
 				// Birds-eye zoom: draw only a compact title if the card is wide
 				// enough to fit readable text; smaller tiles stay crisp solid cards.
-				if sw < 56 {
+				if sw < 76 {
+					return
+				}
+				if denseLabelLOD && !selected {
 					return
 				}
 				sx, sy := centerX-sw/2, centerY-sh/2
