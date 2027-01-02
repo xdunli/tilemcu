@@ -345,7 +345,7 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, remixIcon(searchKindIcon(h.Kind))).FontSize(14).TextColor(p.Accent).Shrink(0)
 								badge(c, p, h.KindLabel(), p.Accent, p.AccentSoft)
-								textT(c, title).FontSize(11.5).Bold().TextColor(p.Text).SingleLine().Grow(1).Tooltip(title)
+								literalHighlightElement(c, p, title, a.searchQuery, a.searchMatchCase, 11.5, p.Text, false).Bold().SingleLine().Grow(1).Tooltip(title)
 								jump := iconButtonSmall(c, "map-pin-line", "定位", "跳转到这个匹配位置")
 								if jump.Clicked() {
 									a.jumpToSearchHit(h)
@@ -357,7 +357,7 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 									}
 								}
 							})
-							textT(c, h.Preview).Font(monoFont).FontSize(11).TextColor(p.Text2).Wrap().Selectable()
+							literalHighlightElement(c, p, h.Preview, a.searchQuery, a.searchMatchCase, 11, p.Text2, true).Wrap().Selectable()
 							if h.Kind == "block.param" || h.Kind == "block.label" {
 								textT(c, fmt.Sprintf("来源：%s / %s", h.RoutineName, h.BlockLabel)).FontSize(9.8).TextColor(p.Text4).SingleLine()
 							}

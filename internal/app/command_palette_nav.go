@@ -31,7 +31,7 @@ func (a *App) commandPaletteRows(query string) []commandPaletteRow {
 	templateRows := make([]commandPaletteRow, 0, 12)
 	for _, cmd := range a.quickCommandList() {
 		hay := strings.ToLower(cmd.Title + " " + cmd.Hint + " " + T(cmd.Title) + " " + T(cmd.Hint) + " " + cmd.ID)
-		if q != "" && !strings.Contains(hay, q) {
+		if q != "" && !searchTextMatchesQuery(hay, q) {
 			continue
 		}
 		// Template creation is ranked after concrete block insertion so typing
