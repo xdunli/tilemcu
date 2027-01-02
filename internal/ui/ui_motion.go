@@ -52,12 +52,18 @@ func PressState(e myui.Element, pressed bool, depth float32) myui.Element {
 // pressed state changes the pose: animating a scale lift on every pointer enter
 // makes dense toolbars and lists repaint continuously as the cursor moves.
 // Hover is still announced by the immediate background change, while press
-// gets the physical spring.
+// gets the physical spring. The target pose is set on every build (including
+// release back to Pose{}), otherwise the toolkit cannot spring from the
+// current scaled frame and the button snaps back abruptly.
 func PressHoverState(e myui.Element, pressed, hovered bool, depth float32) myui.Element {
-	if dialogMotionSuspended || !pressed {
+	if dialogMotionSuspended {
 		return e
 	}
-	return e.AnimatePose(myui.Pose{Scale: 1 - depth}, PressSpring)
+	target := myui.Pose{}
+	if pressed {
+		target.Scale = 1 - depth
+	}
+	return e.AnimatePose(target, PressSpring)
 }
 
 // paneTransition brings a pane in with a short slide + fade. Only colors are
@@ -65,11 +71,12 @@ func PressHoverState(e myui.Element, pressed, hovered bool, depth float32) myui.
 // pane itself.
 func PaneTransition() myui.ElementTransition {
 	return myui.ElementTransition{
-		Duration: MotionBase,
-		Ease:     myui.EaseOut,
-		Colors:   true,
-		Enter:    &myui.Motion{Y: 6},
-		Exit:     &myui.Motion{Y: -3},
+		Duration:     MotionBase,
+		ExitDuration: MotionFast,
+		Ease:         myui.EaseOut,
+		Colors:       true,
+		Enter:        &myui.Motion{Y: 6},
+		Exit:         &myui.Motion{Y: -3},
 	}
 }
 

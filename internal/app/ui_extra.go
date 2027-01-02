@@ -26,7 +26,7 @@ func (a *App) isBlockSelected(id string) bool {
 	if id == "" {
 		return false
 	}
-	if a.selectedBlockIDs != nil && a.selectedBlockIDs[id] {
+	if len(a.selectedBlockIDs) > 0 && a.selectedBlockIDs[id] {
 		return true
 	}
 	return a.selectedBlockID == id

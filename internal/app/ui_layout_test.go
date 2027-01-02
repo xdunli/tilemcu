@@ -19,6 +19,7 @@ func hasExactText(tt *ui.Tester, want string) bool {
 func TestUILayoutSimpleDefaults(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	if a.uiMode != uiModePro {
 		t.Fatalf("fresh install should default to pro UI mode, got %q", a.uiMode)
 	}
@@ -47,6 +48,7 @@ func TestUILayoutSimpleDefaults(t *testing.T) {
 func TestUILayoutPreferencesPersistAndApply(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.beginLayoutSettingsDraft()
 	a.settingsUIMode = uiModePro
 	a.settingsToolbarPrefs["compile"] = layoutPrefFold
@@ -78,6 +80,7 @@ func TestUILayoutPreferencesPersistAndApply(t *testing.T) {
 		t.Fatalf("persisted panel prefs mismatch: %+v", prefs.PanelPrefs)
 	}
 	reloaded := newApp()
+	reloaded.dismissModeHint()
 	if reloaded.uiMode != uiModePro || reloaded.effectiveToolbarPref("compile") != layoutPrefFold ||
 		reloaded.effectivePanelPref("panel_vars") != layoutPrefShow {
 		t.Fatalf("reloaded app did not restore UI layout prefs")
@@ -147,6 +150,7 @@ func TestSplitOverflowActionsWithPrefs(t *testing.T) {
 func TestSettingsDialogShowsAndAppliesLayoutCard(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.openSettingsDialog()
 	tt := ui.NewTester(a.view, 1440, 900)
@@ -192,6 +196,7 @@ func TestSettingsDialogShowsAndAppliesLayoutCard(t *testing.T) {
 func TestSimpleModeHidesSecondaryToolbarAndRightPanelSections(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModeSimple
 	a.proj = NewDemoProject()
 	tt := ui.NewTester(a.view, 1600, 900)
@@ -316,6 +321,7 @@ func TestSimpleModeCorePaletteCoversCommonFunctions(t *testing.T) {
 func TestSimpleModeProjectRenameUsesDialog(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj.Name = "旧工程名"
 	a.openRenameDialog("project", a.proj.Name, a.proj.Name)
 	a.renameValue = "新工程名"
@@ -331,6 +337,7 @@ func TestSimpleModeProjectRenameUsesDialog(t *testing.T) {
 func TestProModeShowsAllToolbarButtonsImmediately(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.uiMode = uiModePro
 	for _, id := range []string{"pinout", "guide", "theme", "compile", "export", "settings"} {

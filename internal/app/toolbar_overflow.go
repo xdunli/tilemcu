@@ -24,14 +24,14 @@ type overflowAction struct {
 }
 
 func iconOnlyButtonW() float32 {
-	// padding 7*2 + 16px icon + borders/buffer.
-	return 38
+	// Fixed 32x32 icon-only square plus border/hit buffer.
+	return 36
 }
 
 func textButtonW(label string, fontSize float32) float32 {
 	label = T(label)
-	// padding 9*2 + 15px icon + 6px gap + text + borders/buffer.
-	return 44 + approxTextW(label, fontSize)
+	// padding 10*2 + 15px icon + 6px gap + text + borders/buffer.
+	return 45 + approxTextW(label, fontSize)
 }
 
 func compactButtonW(label string) float32 {
@@ -121,18 +121,45 @@ func overflowActionIsMenuItem(it overflowAction) bool {
 // explicit "fold" buttons always go to the menu; "auto" buttons fill the
 // remaining width. Original button order is preserved.
 func splitOverflowActionsWithPrefs(avail float32, actions []overflowAction, prefs map[string]string) (shown, hidden []overflowAction) {
-	if len(actions) == 0 {
+	n := len(actions)
+	if n == 0 {
 		return nil, nil
 	}
-	hiddenFlag := make([]bool, len(actions))
-	for i, it := range actions {
-		if overflowActionPref(prefs, it.id) == layoutPrefFold {
-			hiddenFlag[i] = true
+	// Compact bit mask avoids allocating a bool slice on every toolbar frame.
+	// Toolbars have a few dozen actions at most; keep a slice fallback for
+	// unusually large action lists.
+	var mask uint64
+	var flags []bool
+	if n <= 64 {
+		for i, it := range actions {
+			if overflowActionPref(prefs, it.id) == layoutPrefFold {
+				mask |= 1 << uint(i)
+			}
 		}
+	} else {
+		flags = make([]bool, n)
+		for i, it := range actions {
+			if overflowActionPref(prefs, it.id) == layoutPrefFold {
+				flags[i] = true
+			}
+		}
+	}
+	isHidden := func(i int) bool {
+		if flags != nil {
+			return flags[i]
+		}
+		return mask&(1<<uint(i)) != 0
+	}
+	setHidden := func(i int) {
+		if flags != nil {
+			flags[i] = true
+			return
+		}
+		mask |= 1 << uint(i)
 	}
 	hasHiddenMenuItem := func() bool {
 		for i, it := range actions {
-			if hiddenFlag[i] && overflowActionIsMenuItem(it) {
+			if isHidden(i) && overflowActionIsMenuItem(it) {
 				return true
 			}
 		}
@@ -142,7 +169,7 @@ func splitOverflowActionsWithPrefs(avail float32, actions []overflowAction, pref
 		total := float32(0)
 		count := 0
 		for i, it := range actions {
-			if hiddenFlag[i] {
+			if isHidden(i) {
 				continue
 			}
 			total += toolbarGap + it.width
@@ -160,8 +187,8 @@ func splitOverflowActionsWithPrefs(avail float32, actions []overflowAction, pref
 		idx := -1
 		// First trim auto buttons from the end, then forced-show buttons only
 		// as a last resort so the toolbar never overflows narrow windows.
-		for i := len(actions) - 1; i >= 0; i-- {
-			if hiddenFlag[i] {
+		for i := n - 1; i >= 0; i-- {
+			if isHidden(i) {
 				continue
 			}
 			if overflowActionPref(prefs, actions[i].id) != layoutPrefShow {
@@ -170,8 +197,8 @@ func splitOverflowActionsWithPrefs(avail float32, actions []overflowAction, pref
 			}
 		}
 		if idx < 0 {
-			for i := len(actions) - 1; i >= 0; i-- {
-				if !hiddenFlag[i] {
+			for i := n - 1; i >= 0; i-- {
+				if !isHidden(i) {
 					idx = i
 					break
 				}
@@ -180,16 +207,34 @@ func splitOverflowActionsWithPrefs(avail float32, actions []overflowAction, pref
 		if idx < 0 {
 			break
 		}
-		hiddenFlag[idx] = true
+		setHidden(idx)
 	}
-	for i, it := range actions {
-		if hiddenFlag[i] {
-			hidden = append(hidden, it)
-		} else {
-			shown = append(shown, it)
+	shownCount := 0
+	for i := range actions {
+		if !isHidden(i) {
+			shownCount++
 		}
 	}
-	return shown, hidden
+	if shownCount == n {
+		return actions, nil
+	}
+	if shownCount == 0 {
+		return nil, actions
+	}
+	// One backing array for both halves avoids two growing append buffers per
+	// frame while preserving original order inside shown and hidden groups.
+	out := make([]overflowAction, n)
+	si, hi := 0, shownCount
+	for i, it := range actions {
+		if isHidden(i) {
+			out[hi] = it
+			hi++
+		} else {
+			out[si] = it
+			si++
+		}
+	}
+	return out[:shownCount], out[shownCount:]
 }
 
 func renderOverflowActionLists(c *ui.Context, shown, hidden []overflowAction) {

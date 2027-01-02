@@ -35,6 +35,7 @@ func TestSplitOverflowActions(t *testing.T) {
 func TestToolbarShowsMoreMenuWhenNarrow(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.uiMode = uiModeSimple
 	a.proj = NewDemoProject()
 
@@ -79,6 +80,7 @@ func TestToolbarShowsMoreMenuWhenNarrow(t *testing.T) {
 func TestZoomPercentIsNotListedInMoreMenu(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewDemoProject()
 	a.uiMode = uiModePro
 	if r := a.currentRoutine(); r != nil && len(r.Blocks) > 0 {

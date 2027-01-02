@@ -31,4 +31,7 @@ func TestPaneTransitionOnlyAnimatesColorsAndFades(t *testing.T) {
 	if tr.Enter == nil || tr.Exit == nil {
 		t.Fatalf("PaneTransition should animate enter and exit")
 	}
+	if tr.ExitDuration <= 0 || tr.ExitDuration >= tr.Duration {
+		t.Fatalf("PaneTransition should leave faster than it enters so tabs feel snappy: exit=%v enter=%v", tr.ExitDuration, tr.Duration)
+	}
 }

@@ -81,6 +81,7 @@ $codegenWorkerFiles = @(
     "ide_writer_capture_js.go", "embed_assets_js.go",
     "sdk_virtual_js.go", "sdk_index_js.go", "blocks.go", "blocks_schema.go", "blocks_esp_idf.go",
     "core_catalog.go", "core_catalog_browser.go", "chip.go", "chip_catalog.go",
+    "pinyin_search_worker_stub.go",
     "history.go", "user_vars.go", "oled_image.go", "oled_pixelart.go", "oled_hzk.go",
     "model_blocks.go", "module_block_support_native.go", "components.go", "components_js.go",
     "module_catalog.go", "modules.go",
@@ -102,7 +103,7 @@ Write-Host "构建按需加载的工程导入模块（独立 WASM Worker）..."
 $importWorkerFiles = @(
     (@($codegenWorkerFiles | Where-Object { $_ -ne "codegen_worker_main.go" -and $_ -ne "codegen_worker_keil_stub.go" -and $_ -ne "browser_reverse_stubs_js.go" }) + @(
         "import_worker_main.go", "import_worker_protocol.go",
-        "import.go", "import_pipeline.go", "import_ino.go", "jlc_import.go", "reverse.go", "reverse_http_client.go", "reverse_arduino.go", "keil_config.go",
+        "import.go", "import_pipeline.go", "import_ino.go", "jlc_import.go", "eda_bus_analyzer.go", "easyeda_std_import.go", "kicad_import.go", "eda_import.go", "eda_generic_components.go", "reverse.go", "reverse_http_client.go", "reverse_arduino.go", "keil_config.go",
         "project_file.go", "project_meta_embed.go", "source_context.go"
     )) | Select-Object -Unique
 )
@@ -121,6 +122,7 @@ $aiWorkerFiles = @(
     "model_blocks.go", "module_block_support_native.go", "blocks.go", "blocks_esp_idf.go", "blocks_esp8266.go", "blocks_car.go",
     "blocks_schema.go", "blocks_wireless_mesh.go", "components.go", "components_js.go", "components_gap_catalog_js.go", "gap_parts_data_js.go",
     "chip.go", "chip_catalog.go", "core_catalog.go", "core_catalog_browser.go",
+    "pinyin_search_worker_stub.go",
     "modules.go", "module_catalog.go",
     "module_instances.go", "export_targets.go",
     "layout.go", "history.go", "user_vars.go", "oled.go", "oled_image.go", "oled_pixelart.go",
@@ -128,3 +130,9 @@ $aiWorkerFiles = @(
     "browser_reverse_stubs_js.go", "c_source_parse.go"
 )
 Build-WorkerWasm -Name "ai_worker" -OutPath (Join-Path $ChunksDir "ai_worker.wasm") -Files $aiWorkerFiles -Tags "ai_worker"
+Write-Host "构建按需加载的邀请海报模块（独立 WASM Worker）..."
+$posterWorkerFiles = @(
+    "poster_worker_main.go", "poster_worker_support_js.go", "invite_poster_render.go",
+    "invite_poster_common.go", "poster_assets_js.go"
+)
+Build-WorkerWasm -Name "poster" -OutPath (Join-Path $ChunksDir "poster_worker.wasm") -Files $posterWorkerFiles -Tags "poster_worker"

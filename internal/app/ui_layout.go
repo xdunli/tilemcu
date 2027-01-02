@@ -119,6 +119,7 @@ func (a *App) setUIMode(mode string) {
 		return
 	}
 	a.uiMode = mode
+	a.toolbarPrefsCacheValid = false
 	a.simpleInfoPanelOpen = false
 	if mode == uiModePro {
 		a.rightSidebarCollapsed = false
@@ -192,6 +193,7 @@ func (a *App) loadLayoutPreferencesFrom(prefs uiPreferences) {
 	a.uiMode = normalizeUIMode(prefs.UIMode)
 	a.toolbarPrefs = cloneStringPrefMap(prefs.ToolbarPrefs)
 	a.panelPrefs = cloneStringPrefMap(prefs.PanelPrefs)
+	a.toolbarPrefsCacheValid = false
 }
 
 // effectiveToolbarPref returns the explicit user choice first, then the
@@ -212,7 +214,10 @@ func (a *App) effectiveToolbarPref(id string) string {
 // effectiveToolbarPrefs snapshots the effective state of every configurable
 // button for the overflow splitter.
 func (a *App) effectiveToolbarPrefs() map[string]string {
-	out := map[string]string{}
+	if a.toolbarPrefsCacheValid && a.toolbarPrefsCacheMode == a.uiMode && a.toolbarPrefsCache != nil {
+		return a.toolbarPrefsCache
+	}
+	out := make(map[string]string, len(mainToolbarButtonSpecs)+len(canvasToolbarButtonSpecs)+len(simpleModeFoldButtons))
 	for _, sp := range mainToolbarButtonSpecs {
 		out[sp.ID] = a.effectiveToolbarPref(sp.ID)
 	}
@@ -224,6 +229,9 @@ func (a *App) effectiveToolbarPrefs() map[string]string {
 			out[id] = a.effectiveToolbarPref(id)
 		}
 	}
+	a.toolbarPrefsCache = out
+	a.toolbarPrefsCacheMode = a.uiMode
+	a.toolbarPrefsCacheValid = true
 	return out
 }
 
