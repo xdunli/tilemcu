@@ -164,7 +164,7 @@ func TestGapLoraDriverBodyAccuracy(t *testing.T) {
 		"lr1121":  {"LR1121"},
 		"lr2021":  {"LR2021"},
 	}
-	sx127xMarkers := []string{"RegFifo", "0x42", "SX1276/SX1278 兼容"}
+	sx127xMarkers := []string{"RegFifo", "SPI probe reg 0x42", "SX1276/SX1278 兼容"}
 
 	found := map[string]ModuleSpec{}
 	for _, m := range loraGapSet(t) {
