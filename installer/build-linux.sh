@@ -26,7 +26,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 cd "$ROOT"
-go run ./cmd/resourcegen -root "$ROOT"
 
 write_desktop() {
   cp "$ROOT/installer/tilemcu.desktop" "$1"
@@ -63,7 +62,6 @@ build_one() {
   local appdir="$portable/TileMCU"
   mkdir -p "$appdir/i18n"
   install -m 0755 "$bin" "$appdir/tilemcu"
-  cp -R "$ROOT/resources" "$appdir/resources"
   cp "$ROOT"/i18n/*.json "$appdir/i18n/"
   cp "$ROOT/README.md" "$ROOT/LICENSE" "$appdir/"
   cp "$ROOT/assets/icon.png" "$appdir/tilemcu.png"
@@ -82,7 +80,6 @@ build_one() {
     "$debroot/usr/share/icons/hicolor/512x512/apps" \
     "$debroot/usr/share/doc/tilemcu"
   install -m 0755 "$bin" "$debroot/usr/lib/tilemcu/tilemcu"
-  cp -R "$ROOT/resources" "$debroot/usr/lib/tilemcu/resources"
   cp "$ROOT"/i18n/*.json "$debroot/usr/lib/tilemcu/i18n/"
   ln -s ../lib/tilemcu/tilemcu "$debroot/usr/bin/tilemcu"
   write_desktop "$debroot/usr/share/applications/tilemcu.desktop"

@@ -19,8 +19,6 @@ if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
 }
 $viVersion = "$Version.0"
 
-& (Join-Path $PSScriptRoot "scripts\build-resources.ps1") -Root $PSScriptRoot
-
 if (-not $SkipBuild) {
     if ($Arch -eq "amd64") {
         & (Join-Path $PSScriptRoot "build.ps1") -SkipWeb -Version $Version
@@ -45,8 +43,6 @@ if (-not $SkipBuild) {
 
 $guiExe = Join-Path $PSScriptRoot "tilemcu.exe"
 if (-not (Test-Path $guiExe)) { throw "缺少构建产物：$guiExe，请先运行 build.ps1" }
-$resourcesDir = Join-Path $PSScriptRoot "resources"
-if (-not (Test-Path (Join-Path $resourcesDir "manifest.json"))) { throw "缺少外部资源目录 $resourcesDir，请先运行 build.ps1 生成 resources/" }
 
 function Find-MakeNSIS {
     if ($env:TILEMCU_MAKENSIS -and (Test-Path $env:TILEMCU_MAKENSIS)) { return $env:TILEMCU_MAKENSIS }
@@ -99,8 +95,7 @@ if (-not $OutputName) {
     $OutputName = if ($Arch -eq "amd64") { "TileMCU-Setup-$Version.exe" } else { "TileMCU-Setup-$Version-$Arch.exe" }
 }
 $installerPath = Join-Path $OutputDir $OutputName
-$resourceBytes = (Get-ChildItem -LiteralPath $resourcesDir -Recurse -File | Measure-Object Length -Sum).Sum
-$sizeKB = [int]([Math]::Ceiling(((Get-Item $guiExe).Length + $resourceBytes) / 1024))
+$sizeKB = [int]([Math]::Ceiling((Get-Item $guiExe).Length / 1024))
 $archLabel = if ($Arch -eq "amd64") { "x64" } else { "arm64" }
 
 $nsi = Join-Path $PSScriptRoot "installer\tilemcu.nsi"

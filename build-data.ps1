@@ -23,7 +23,7 @@ if (-not $SkipSync) {
     $env:TILEMCU_SYNC_TEMPLATE_CATALOG = "1"
     $env:TILEMCU_SYNC_CORE_CATALOG = "1"
     $env:TILEMCU_SYNC_CODEGEN_RUNTIME = "1"
-    go test -run '^(TestSyncProjectTemplateCatalogChunk|TestSyncCoreCatalogAsset|TestSyncCodegenRuntimeSources)$' ./internal/app
+    go test -run '^(TestSyncProjectTemplateCatalogChunk|TestSyncCoreCatalogAsset|TestSyncCodegenRuntimeSources)$' .
     $syncExit = $LASTEXITCODE
     if ($null -eq $oldSync) { Remove-Item Env:TILEMCU_SYNC_TEMPLATE_CATALOG -ErrorAction SilentlyContinue } else { $env:TILEMCU_SYNC_TEMPLATE_CATALOG = $oldSync }
     if ($null -eq $oldCoreSync) { Remove-Item Env:TILEMCU_SYNC_CORE_CATALOG -ErrorAction SilentlyContinue } else { $env:TILEMCU_SYNC_CORE_CATALOG = $oldCoreSync }
@@ -45,10 +45,10 @@ function Get-ShortSha256([string]$text) {
 }
 
 $dataSeed = ""
-$dataChunks = Get-ChildItem -LiteralPath $chunksDir -File | Where-Object { $_.Name -notlike "*.wasm.gz" } | Sort-Object Name
-if (-not $dataChunks) { throw "web/chunks 下没有外部数据分块" }
-foreach ($dataChunk in $dataChunks) {
-    $dataSeed += (Get-FileHash $dataChunk.FullName -Algorithm SHA256).Hash
+foreach ($chunkName in @("chip_catalog.json.gz", "templates.json.gz", "spl_f1.json.gz", "hzk16.bin.gz", "ai_prompts.json.gz", "codegen_templates.json.gz", "codegen_extras.json.gz", "project_templates.json.gz", "drivers.json.gz", "core_catalog.json.gz", "gap_parts.json.gz")) {
+    $chunkPath = Join-Path $chunksDir $chunkName
+    if (-not (Test-Path $chunkPath)) { throw "缺少数据分块 $chunkName" }
+    $dataSeed += (Get-FileHash $chunkPath -Algorithm SHA256).Hash
 }
 $dataVersion = Get-ShortSha256 $dataSeed
 

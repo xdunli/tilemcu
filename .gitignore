@@ -2,7 +2,6 @@
 *.test
 *.out
 *.log
-*.o
 .DS_Store
 Thumbs.db*~
 ai.local.json
@@ -10,11 +9,9 @@ ai.local.json
 
 web/
 web-url.txt
-resources/
-dist/legacy/
 
 # Tencent Cloud EdgeOne
 .env
 .edgeone/*
 .tef_dist/*
-worker_stage/
+  

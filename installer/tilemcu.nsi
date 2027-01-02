@@ -31,8 +31,10 @@ InstallDir "$LOCALAPPDATA\Programs\TileMCU"
 InstallDirRegKey HKCU "Software\TileMCU" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-; The executable is a thin shell; catalogs, templates and chunks are installed
-; next to it under resources/ and loaded from disk at runtime.
+; Both executables are ~35 MB. The solid dictionary must be larger than one
+; binary so the second (nearly identical CLI build) is deduplicated against
+; the first; 32 MB silently stopped matching once the exe grew past 32 MB and
+; doubled the installer size.
 SetCompressorDictSize 64
 ShowInstDetails show
 ShowUninstDetails show
@@ -71,10 +73,6 @@ Section "安装 ${APP_NAME}" SecMain
   SetOutPath "$INSTDIR"
 
   File "..\tilemcu.exe"
-  ; 外部资源目录（目录/目录数据/模板/分块），运行时从程序目录读取，不内嵌进 exe
-  SetOutPath "$INSTDIR\resources"
-  File /r "..\resources\*.*"
-  SetOutPath "$INSTDIR"
   ; 外部界面语言包（运行时按需从程序目录 i18n 读取，不内嵌进 exe）
   SetOutPath "$INSTDIR\i18n"
   File "..\i18n\*.json"
@@ -127,7 +125,6 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\Uninstall.exe"
-  RMDir /r "$INSTDIR\resources"
   RMDir /r "$INSTDIR\i18n"
   RMDir "$INSTDIR"
 

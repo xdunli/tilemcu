@@ -26,7 +26,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 cd "$ROOT"
-go run ./cmd/resourcegen -root "$ROOT"
 
 make_icns() {
   local out="$1"
@@ -104,7 +103,6 @@ build_one() {
   GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build \
     -trimpath -ldflags "-s -w -X tilemcu/internal/app.appVersion=${VERSION}" -o "$app/Contents/MacOS/tilemcu" .
   cp "$ROOT"/i18n/*.json "$app/Contents/MacOS/i18n/"
-  cp -R "$ROOT/resources" "$app/Contents/MacOS/resources"
   cp "$ICNS" "$app/Contents/Resources/AppIcon.icns"
   cp "$ROOT/README.md" "$ROOT/LICENSE" "$app/Contents/Resources/"
   write_plist "$app/Contents/Info.plist"
