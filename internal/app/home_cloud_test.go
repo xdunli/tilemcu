@@ -18,6 +18,7 @@ func TestNormalCloseShowsHomeInsteadOfRestoring(t *testing.T) {
 		t.Fatalf("save project: %v", err)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	a.adoptProject(p, path, "opened", 1)
 	a.markLastSessionClosedCleanly()
 
@@ -30,6 +31,7 @@ func TestNormalCloseShowsHomeInsteadOfRestoring(t *testing.T) {
 	}
 
 	b := newApp()
+	b.dismissModeHint()
 	if b.restoreStartupSession() {
 		t.Fatal("a normally closed session must not restore the editor")
 	}
@@ -42,6 +44,7 @@ func TestNormalCloseShowsHomeInsteadOfRestoring(t *testing.T) {
 func TestNormalCloseOfUnsavedProjectIgnoresStaleDraft(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	p := NewProject("draft_only", "STM32F103C8T6")
 	a.adoptProject(p, "", "new", 1)
 	if err := a.writeAutoSaveDraft(projectDigest(p)); err != nil {
@@ -54,6 +57,7 @@ func TestNormalCloseOfUnsavedProjectIgnoresStaleDraft(t *testing.T) {
 		t.Fatalf("normal close should write a normalClose marker even without a path: ok=%v rec=%+v", ok, rec)
 	}
 	b := newApp()
+	b.dismissModeHint()
 	if b.recoveredDraftAtStartup {
 		t.Fatal("a normally closed unsaved project must not restore its leftover draft")
 	}
@@ -65,6 +69,7 @@ func TestNormalCloseOfUnsavedProjectIgnoresStaleDraft(t *testing.T) {
 func TestHomeCloseMarksNormalEvenWithoutExistingSession(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.homeOpen = true
 	a.markLastSessionClosedCleanly()
 	rec, ok := loadLastSessionRecord()
@@ -81,6 +86,7 @@ func TestCrashSessionStillRestoresEditor(t *testing.T) {
 		t.Fatalf("save project: %v", err)
 	}
 	a := newApp()
+	a.dismissModeHint()
 	a.adoptProject(p, path, "opened", 1)
 	// 未调用 markLastSessionClosedCleanly：模拟异常退出。
 	rec, ok := loadLastSessionRecord()
@@ -89,6 +95,7 @@ func TestCrashSessionStillRestoresEditor(t *testing.T) {
 	}
 
 	b := newApp()
+	b.dismissModeHint()
 	if !b.restoreStartupSession() {
 		t.Fatal("an abnormally closed session should restore the editor")
 	}
@@ -103,6 +110,7 @@ func TestCrashSessionStillRestoresEditor(t *testing.T) {
 func TestLogoutClearsPendingUnsavedAction(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	p := NewProject("pending_unsaved", "STM32F103C8T6")
 	a.adoptProject(p, "", "new", 1)
 	called := false
@@ -123,6 +131,7 @@ func TestHomeNavigationState(t *testing.T) {
 	RecordRecentProject(RecentProjectEntry{Path: path, Name: "recent_project", Chip: "STM32F103C8T6", Blocks: 3})
 
 	a := newApp()
+	a.dismissModeHint()
 	a.home.section = ""
 	a.showHome()
 	if !a.homeOpen || a.home.section != homeSectionRecent {
@@ -153,6 +162,7 @@ func TestHomeNavigationState(t *testing.T) {
 func TestCloudSessionAndLinksPersistPerUser(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	expires := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	a.applyCloudAuth(CloudAuthResult{
 		Token:     "tok_abc",
@@ -172,6 +182,7 @@ func TestCloudSessionAndLinksPersistPerUser(t *testing.T) {
 	a.saveCloudLinks()
 
 	b := newApp()
+	b.dismissModeHint()
 	if !b.cloud.hasSession || b.cloud.token != "tok_abc" || b.cloud.user.UserID != "user_1" {
 		t.Fatalf("session did not reload: %+v", b.cloud)
 	}
@@ -194,6 +205,7 @@ func TestCloudSessionAndLinksPersistPerUser(t *testing.T) {
 		t.Fatalf("write links: %v", err)
 	}
 	c := newApp()
+	c.dismissModeHint()
 	if len(c.cloud.links) != 0 {
 		t.Fatalf("links owned by another user must be isolated, got %+v", c.cloud.links)
 	}
@@ -205,6 +217,7 @@ func TestCloudSessionAndLinksPersistPerUser(t *testing.T) {
 func TestCloudLinkReconcileFillsEmptyVersionAndSyncsActiveBase(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.applyCloudAuth(CloudAuthResult{Token: "tok", ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339), User: CloudUser{UserID: "u1"}})
 	a.proj = NewProject("reconcile_proj", "ESP32-S3")
 	key := a.cloudLocalProjectKey()
@@ -227,6 +240,7 @@ func TestCloudLinkReconcileFillsEmptyVersionAndSyncsActiveBase(t *testing.T) {
 func TestHomeRecentItemsMergesLinkedLocalAndCloudOnly(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	now := time.Now().UTC()
 	a.cloud.hasSession = true
 	a.cloud.user.UserID = "u1"

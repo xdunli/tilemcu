@@ -103,6 +103,7 @@ func TestFetchRemoteAppConfigParsesEnvelope(t *testing.T) {
 func TestRemoteConfigCacheAndStartupFlow(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	cfg := sampleRemoteConfig()
 
 	a.applyRemoteConfig(cfg, true)
@@ -154,6 +155,7 @@ func TestRemoteConfigCacheAndStartupFlow(t *testing.T) {
 
 	// 重新启动（模拟新 App）后，普通公告已读不再弹出，强制公告仍会再次弹出。
 	a2 := newApp()
+	a2.dismissModeHint()
 	if !a2.announcementIsAcked(cfg.Announcements[0]) {
 		t.Fatal("ack should persist across restart")
 	}
@@ -173,6 +175,7 @@ func TestRemoteConfigCacheAndStartupFlow(t *testing.T) {
 func TestRegisterRequiresAgreementBeforeRequest(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.openAuthDialog("register")
 	a.cloud.authEmail = "newuser@example.com"
 	a.cloud.authPassword = "Passw0rd!123"
@@ -189,6 +192,7 @@ func TestRegisterRequiresAgreementBeforeRequest(t *testing.T) {
 func TestRegisterDialogRendersAgreementControls(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.openAuthDialog("register")
 	tt := ui.NewTester(a.view, 1280, 900)
 	tt.Frame()
@@ -203,6 +207,7 @@ func TestRegisterDialogRendersAgreementControls(t *testing.T) {
 func TestInviteLinkPrefillsAndLocksInviteCode(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.openAuthDialogForInvite("ab12cd")
 	if !a.cloud.authInviteLocked || a.cloud.authInviteCode != "AB12CD" {
 		t.Fatalf("invite prefill/lock = %q locked=%v", a.cloud.authInviteCode, a.cloud.authInviteLocked)
@@ -225,6 +230,7 @@ func TestInviteLinkPrefillsAndLocksInviteCode(t *testing.T) {
 func TestRemoteAboutRespectsCloudClearedFields(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	cfg := sampleRemoteConfig()
 	cfg.About.Description = ""
 	cfg.About.Links = []CloudAboutLink{}

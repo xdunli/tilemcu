@@ -37,7 +37,7 @@ func cloudTextField(c *ui.Context, p palette, value *string, placeholder string,
 
 func cloudDangerButton(c *ui.Context, p palette, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := primaryButtonT(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).
+	b := primaryButtonT(c, "").Height(32).Gap(6).Padding(0, 10).Radius(7).FontSize(12).
 		Background(p.Danger).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
@@ -51,7 +51,7 @@ func cloudDangerButton(c *ui.Context, p palette, iconName, label, tip string) ui
 
 func cloudSoftButton(c *ui.Context, p palette, iconName, label, tip string) ui.Element {
 	tip = T(tip)
-	b := buttonT(c, "").Gap(6).Padding(6, 10).Radius(7).FontSize(12).
+	b := buttonT(c, "").Height(32).Gap(6).Padding(0, 10).Radius(7).FontSize(12).
 		Background(p.Surface2).Border(1, p.Border).Cursor(ui.CursorPointer)
 	if tip != "" {
 		b = b.Tooltip(tip)
@@ -156,13 +156,35 @@ func (a *App) cloudAuthDialog(c *ui.Context, p palette) {
 				formCol := ui.Column(c).Grow(1).FillHeight().Padding(20, 24, 20, 24).Gap(10)
 				formCol.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						// 顶部登录/注册/找回密码使用等宽分段 + 独立高亮块。高亮块
+						// 保留稳定节点并用弹簧 X 位移动画滑动，切换时不再整块闪跳。
+						dialogW := float32(840)
+						if winW < 880 {
+							dialogW = winW * 0.94
+							if dialogW > 840 {
+								dialogW = 840
+							}
+						}
+						formW := dialogW - 48
+						if wide {
+							formW -= 308
+						}
+						tabW := (formW - 6 - 4) / 3
+						if tabW < 72 {
+							tabW = 72
+						}
+						tabIdx := 0
+						if register {
+							tabIdx = 1
+						} else if forgot {
+							tabIdx = 2
+						}
 						authTab := func(label, iconName string, active bool, onClick func()) {
-							b := ui.ButtonBase(c).Height(34).Padding(0, 12).Gap(5).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-								Cursor(ui.CursorPointer).Label(label)
+							b := ui.ButtonBase(c).Width(tabW).Height(34).Padding(0, 10).Gap(5).Radius(8).
+								AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label(label)
 							hovered := b.Hovered()
-							if active {
-								b = b.Background(p.Surface).Border(1, p.Border)
-							} else if hovered {
+							pressed := b.Pressed()
+							if !active && hovered {
 								b = b.Background(p.Hover)
 							}
 							if b.Clicked() {
@@ -177,9 +199,13 @@ func (a *App) cloudAuthDialog(c *ui.Context, p palette) {
 								textT(c, label).FontSize(12.2).Bold().TextColor(col).SingleLine()
 							})
 							b = colorsOnly(b)
-							_ = pressHoverState(b, b.Pressed(), hovered, 0.025)
+							b = pressHoverState(b, pressed, hovered, 0.025)
 						}
 						ui.Row(c).Height(40).Padding(3).Radius(11).Background(p.Surface2).Gap(2).AlignItems(ui.Center).Children(func() {
+							indicator := ui.Box(c).Key("auth-tab-indicator").Absolute().Left(3).Top(3).
+								Width(tabW).Height(34).Radius(8).Background(p.Surface).Border(1, p.Border).IgnoreInput(true)
+							indicator = colorsOnly(indicator)
+							_ = indicator.AnimatePose(ui.Pose{X: float32(tabIdx) * (tabW + 2)}, chevronSpring)
 							authTab("登录", "shield-keyhole-line", a.cloud.authMode == "login", func() { a.switchAuthMode("login") })
 							authTab("注册", "file-add-line", register, func() { a.switchAuthMode("register") })
 							authTab("找回密码", "question-line", forgot, func() { a.switchAuthMode("forgot") })
@@ -254,7 +280,7 @@ func (a *App) cloudAuthDialog(c *ui.Context, p palette) {
 								passwordPlaceholder = "设置新密码（至少 8 位）"
 							}
 							cloudTextField(c, p, &a.cloud.authPassword, passwordPlaceholder, true, a.submitAuth, passwordLabel)
-							textT(c, "密码会在本设备派生为验证凭据后再传输，请求中不包含明文密码。").FontSize(9.6).TextColor(p.Text4).Wrap()
+							textT(c, "至少 8 位，建议混合使用字母、数字和符号。").FontSize(9.6).TextColor(p.Text4).Wrap()
 							if register {
 								cloudTextField(c, p, &a.cloud.authNickname, "怎么称呼你", false, a.submitAuth, "昵称（选填）")
 								if a.cloud.authInviteLocked && strings.TrimSpace(a.cloud.authInviteCode) != "" {
@@ -288,7 +314,7 @@ func (a *App) cloudAuthDialog(c *ui.Context, p palette) {
 											textT(c, label).FontSize(10.2).Bold().TextColor(p.Accent).SingleLine()
 										})
 										link = colorsOnly(link)
-										_ = pressHoverState(link, link.Pressed(), hovered, 0.03)
+										link = pressHoverState(link, link.Pressed(), hovered, 0.03)
 									}
 									legalLink("《用户协议》", "agreement")
 									textT(c, "和").FontSize(10.2).TextColor(p.Text3).Shrink(0).SingleLine()
@@ -344,7 +370,7 @@ func (a *App) cloudAuthDialog(c *ui.Context, p palette) {
 							textT(c, label).FontSize(10.8).Bold().TextColor(p.Accent).SingleLine()
 						})
 						link = colorsOnly(link)
-						_ = pressHoverState(link, link.Pressed(), hovered, 0.03)
+						link = pressHoverState(link, link.Pressed(), hovered, 0.03)
 					}
 					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						switch {

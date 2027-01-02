@@ -30,16 +30,11 @@ func homeMutedBG(p palette) ui.Color {
 }
 
 func homeMatchesQuery(query string, fields ...string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := strings.TrimSpace(query)
 	if q == "" {
 		return true
 	}
-	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), q) {
-			return true
-		}
-	}
-	return false
+	return searchTextMatchesQuery(strings.Join(fields, " "), q)
 }
 
 func homeClampPercent(v float32) float32 {
@@ -717,7 +712,7 @@ func (a *App) localProjectRow(c *ui.Context, p palette, e RecentProjectEntry, co
 		})
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				textT(c, fitRunes(e.Name, 34)).FontSize(13.2).Bold().TextColor(p.Text).SingleLine().Tooltip(e.Name)
+				searchHighlightElement(c, p, fitRunes(e.Name, 34), a.home.query, 13.2, p.Text, true).SingleLine().Tooltip(e.Name)
 				if strings.TrimSpace(e.Chip) != "" {
 					iconBadge(c, "cpu-line", e.Chip, p.Text2, p.Surface3)
 				}
@@ -772,7 +767,7 @@ func (a *App) homeRecentContent(c *ui.Context, p palette, compact bool) {
 		if newBtn.Clicked() {
 			a.homeStartNew()
 		}
-		jlcBtn := iconButtonCompact(c, "cpu-line", "导入嘉立创", "解析嘉立创EDA专业版 .eprj3 工程并生成初始化积木")
+		jlcBtn := iconButtonCompact(c, "cpu-line", "导入EDA", "解析嘉立创EDA .eprj3 / 标准版 JSON 或 KiCad .kicad_sch 工程并生成初始化积木")
 		if jlcBtn.Clicked() {
 			a.startJLCImport()
 		}
@@ -857,7 +852,7 @@ func (a *App) homeRecentCloudRow(c *ui.Context, p palette, cp CloudProject, comp
 		})
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				textT(c, fitRunes(cp.Name, 34)).FontSize(13.2).Bold().TextColor(p.Text).SingleLine().Tooltip(cp.Name)
+				searchHighlightElement(c, p, fitRunes(cp.Name, 34), a.home.query, 13.2, p.Text, true).SingleLine().Tooltip(cp.Name)
 				if strings.TrimSpace(cp.Chip) != "" {
 					iconBadge(c, "cpu-line", cp.Chip, p.Text2, p.Surface3)
 				}
@@ -1222,7 +1217,7 @@ func (a *App) homeCloudProjectCard(c *ui.Context, p palette, cp CloudProject, co
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-					textT(c, fitRunes(cp.Name, 32)).FontSize(13.2).Bold().TextColor(p.Text).SingleLine().Tooltip(cp.Name)
+					searchHighlightElement(c, p, fitRunes(cp.Name, 32), a.home.query, 13.2, p.Text, true).SingleLine().Tooltip(cp.Name)
 					if strings.TrimSpace(cp.Chip) != "" {
 						iconBadge(c, "cpu-line", cp.Chip, p.Text2, p.Surface3)
 					}
@@ -1231,7 +1226,7 @@ func (a *App) homeCloudProjectCard(c *ui.Context, p palette, cp CloudProject, co
 				sub := fmt.Sprintf("%d 个版本 · 最近更新 %s · 占用 %s", cp.VersionCount, formatCloudRelative(cp.UpdatedAt), formatFileSize(cp.TotalBytes))
 				textT(c, sub).FontSize(10.5).TextColor(p.Text3).SingleLine().Tooltip(cp.ProjectID)
 				if !compact && strings.TrimSpace(cp.Description) != "" {
-					textT(c, fitRunes(cp.Description, 56)).FontSize(10.2).TextColor(p.Text4).SingleLine().Tooltip(cp.Description)
+					searchHighlightElement(c, p, fitRunes(cp.Description, 56), a.home.query, 10.2, p.Text4, false).SingleLine().Tooltip(cp.Description)
 				}
 			})
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {

@@ -11,6 +11,7 @@ func newCloudUpgradeSmokeApp(t *testing.T) *App {
 	t.Helper()
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.remote.loaded = true
 	a.remote.config.Help.FAQs = []CloudFAQ{
 		{ID: "faq-1", Category: "云备份", Question: "如何回滚版本？", Answer: "在云端备份中展开版本列表，点击回滚即可。"},
