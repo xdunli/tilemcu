@@ -149,11 +149,11 @@ func (a *App) openQuickInsertSmartForSelection() bool {
 	if a == nil {
 		return false
 	}
-	if len(a.selectedBlockSet()) == 0 && len(a.selectedEdgeSet()) == 1 {
+	if a.selectedBlockCount() == 0 && a.selectedEdgeCount() == 1 {
 		return a.openQuickInsertPaletteForEdge(a.selectedEdgeIDsInOrder()[0])
 	}
 	ids := a.selectedBlockIDsInOrder()
-	if len(ids) == 1 && len(a.selectedEdgeSet()) == 0 {
+	if len(ids) == 1 && a.selectedEdgeCount() == 0 {
 		return a.openQuickInsertPaletteAfterBlock(ids[0])
 	}
 	return false

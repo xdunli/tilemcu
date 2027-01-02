@@ -310,7 +310,9 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 		a.cmdPaletteCacheWireEdge == a.wireInsertEdgeID &&
 		a.cmdPaletteCacheWireBlk == a.wireInsertAfterID &&
 		a.cmdPaletteCacheSnips == len(a.snippets) &&
-		a.cmdPaletteCacheRecents == len(a.recentProjects) {
+		a.cmdPaletteCacheRecents == len(a.recentProjects) &&
+		a.cmdPaletteCacheDataRev == a.uiDataRev &&
+		a.cmdPaletteCacheSDKRev == currentChipSDKSummaryRev() {
 		rows = a.cmdPaletteCacheRows
 	} else {
 		rows = a.commandPaletteRows(a.commandQuery)
@@ -322,10 +324,12 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 		a.cmdPaletteCacheWireBlk = a.wireInsertAfterID
 		a.cmdPaletteCacheSnips = len(a.snippets)
 		a.cmdPaletteCacheRecents = len(a.recentProjects)
+		a.cmdPaletteCacheDataRev = a.uiDataRev
+		a.cmdPaletteCacheSDKRev = currentChipSDKSummaryRev()
 		a.cmdPaletteCacheRows = rows
 	}
 	activeIdx := a.commandPaletteActiveIndex(len(rows))
-	ui.DialogBase(c, &a.commandOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.commandOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

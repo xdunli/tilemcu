@@ -45,6 +45,21 @@ func (a *App) selectedBlockSet() map[string]bool {
 	return set
 }
 
+// selectedBlockCount is the allocation-free counterpart of
+// len(selectedBlockSet()) for hot view code.
+func (a *App) selectedBlockCount() int {
+	n := 0
+	for id, on := range a.selectedBlockIDs {
+		if on && id != "" {
+			n++
+		}
+	}
+	if n == 0 && a.selectedBlockID != "" {
+		return 1
+	}
+	return n
+}
+
 func (a *App) selectedBlockIDsInOrder() []string {
 	r := a.currentRoutine()
 	if r == nil {
@@ -81,6 +96,21 @@ func (a *App) selectedEdgeSet() map[string]bool {
 		set[a.selectedEdgeID] = true
 	}
 	return set
+}
+
+// selectedEdgeCount is the allocation-free counterpart of
+// len(selectedEdgeSet()) for hot view code.
+func (a *App) selectedEdgeCount() int {
+	n := 0
+	for id, on := range a.selectedEdgeIDs {
+		if on && id != "" {
+			n++
+		}
+	}
+	if n == 0 && a.selectedEdgeID != "" {
+		return 1
+	}
+	return n
 }
 
 func (a *App) selectedEdgeIDsInOrder() []string {
@@ -164,7 +194,7 @@ func (a *App) toggleEdgeSelection(id string) {
 		a.selectedEdgeID = id
 	}
 	a.editSessionActive = false
-	n := len(a.selectedEdgeSet())
+	n := a.selectedEdgeCount()
 	if n == 0 {
 		a.status = "已取消选择连线"
 	} else {
@@ -893,7 +923,7 @@ func (a *App) settingsDialog(c *ui.Context, p palette) {
 	winW, _ := c.Size()
 	mobile := isMobileLayoutWidth(winW)
 	narrow := mobile || winW < 720
-	ui.DialogBase(c, &a.settingsOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.settingsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

@@ -125,7 +125,7 @@ func (a *App) unsavedDialog(c *ui.Context, p palette) {
 		}
 		return
 	}
-	ui.DialogBase(c, &a.unsavedOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.unsavedOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.54))
 		modalCard(c, panel, p, 640, 320)
 		panel.Children(func() {

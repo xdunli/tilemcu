@@ -63,10 +63,14 @@ func (a *App) inspectorOLEDTextPreview(c *ui.Context, p palette, b *Block) {
 			textT(c, "显示预览").FontSize(10.8).Bold().TextColor(p.Text2).SingleLine()
 			if err := lazyAssetError(lazyAssetKindHZK16); err != nil {
 				textT(c, "中文字库加载失败："+err.Error()).FontSize(10).TextColor(p.Text3).Wrap()
-				btn := buttonT(c, "重试加载字库").Padding(5, 10).Radius(7).Cursor(ui.CursorPointer)
+				btn := buttonT(c, "").Gap(5).Padding(5, 10).Radius(7).Cursor(ui.CursorPointer)
 				if btn.Clicked() {
 					a.retryBrowserAsset(lazyAssetKindHZK16)
 				}
+				btn.Children(func() {
+					ui.Icon(c, remixIcon("refresh-line")).FontSize(13).Shrink(0)
+					textT(c, "重试加载字库").FontSize(12).SingleLine()
+				})
 			} else {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					loadingSpinner(c, p.Accent, 12, "正在加载中文字库（HZK16）")
@@ -410,7 +414,7 @@ func (a *App) oledImageDialog(c *ui.Context, p palette) {
 		return
 	}
 	d := &a.oledImgDraft
-	ui.DialogBase(c, &a.oledImgOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.oledImgOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

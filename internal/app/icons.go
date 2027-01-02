@@ -54,6 +54,12 @@ func resolveRemixName(name string) string {
 		return "radio-button-line"
 	case "checkbox-multiple-line":
 		return "shape-line"
+	case "check-circle-fill":
+		return "checkbox-circle-line"
+	case "git-compare-line":
+		return "git-merge-line"
+	case "waveform-line":
+		return "equalizer-line"
 	}
 	return name
 }
@@ -505,7 +511,8 @@ func blockIconName(def *BlockDef) string {
 		return "radar-line"
 	case "lorawan.config", "lorawan.join", "lorawan.send", "lorawan.recv":
 		return "broadcast-line"
-	case "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc":
+	case "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc",
+		"at.http_request", "at.http_poll":
 		return "terminal-box-line"
 	case "uwb.range":
 		return "crosshair-2-line"

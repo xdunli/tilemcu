@@ -459,7 +459,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 	defer setDialogMotionSuspended(prevMotion)
 	winW, _ := c.Size()
 	mobile := isMobileLayoutWidth(winW)
-	ui.DialogBase(c, &a.chipPickerOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.chipPickerOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.50))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -483,6 +483,18 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 					a.chipPickerPage = 0
 					a.chipPickerChoice = ""
 				})
+				if a.onboarding.active {
+					if bx, by := search.LocalToWindow(0, 0); by > 0 {
+						sw := float32(840) - 64
+						if mobile {
+							sw = winW - 32
+						}
+						if sw < 200 {
+							sw = 200
+						}
+						a.recordOnboardingTarget("chip-search", ui.Rect{X: bx, Y: by, W: sw, H: 38})
+					}
+				}
 				if a.chipPickerQuery != "" {
 					clear := iconButtonSmall(c, "close-circle-line", "清空", "清空搜索关键词")
 					if clear.Clicked() {
@@ -501,6 +513,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				filterKind, filterGroup = chipPickerKindAll, ""
 			}
 			usageRev := atomic.LoadUint64(&chipUsageRevision)
+			sdkRev := currentChipSDKSummaryRev()
 			catCount := CatalogChipCount()
 			var items []chipBrief
 			var total, pages, page int
@@ -510,7 +523,8 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				a.chipPickerCacheGroup == filterGroup &&
 				a.chipPickerCachePage == a.chipPickerPage &&
 				a.chipPickerCacheCatalogLen == catCount &&
-				a.chipPickerCacheUsageRev == usageRev {
+				a.chipPickerCacheUsageRev == usageRev &&
+				a.chipPickerCacheSDKRev == sdkRev {
 				items = a.chipPickerCacheItems
 				total = a.chipPickerCacheTotal
 				pages = a.chipPickerCachePages
@@ -524,6 +538,7 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				a.chipPickerCachePage = a.chipPickerPage
 				a.chipPickerCacheCatalogLen = catCount
 				a.chipPickerCacheUsageRev = usageRev
+				a.chipPickerCacheSDKRev = sdkRev
 				a.chipPickerCacheItems = items
 				a.chipPickerCacheTotal = total
 				a.chipPickerCachePages = pages

@@ -5,13 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen || a.oledImgOpen || a.pixelArtOpen || a.mobileContextOpen || a.snippetOpen || a.snippetSaveOpen || a.myTemplateSaveOpen || a.browserUnsupportedOpen || a.batchParamOpen || a.batchPinOpen
+	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen || a.oledImgOpen || a.pixelArtOpen || a.mobileContextOpen || a.snippetOpen || a.snippetSaveOpen || a.myTemplateSaveOpen || a.browserUnsupportedOpen || a.batchParamOpen || a.batchPinOpen || a.cloud.authOpen || a.cloud.userCenterOpen || a.cloud.confirmOpen || a.remote.updateDialogOpen || a.remote.announcementCurrent != nil || a.remote.legalOpen || a.remote.announcementCenterOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -22,6 +23,8 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	}
 	a.proj = p
 	a.projectPath = path
+	// 打开/新建任何工程即进入编辑器视图，离开导览台。
+	a.homeOpen = false
 	if path != "" {
 		a.lastProjectDir = filepath.Dir(path)
 		a.markProjectSaved()
@@ -31,6 +34,11 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	}
 	a.syncRememberedExportDir()
 	if path != "" {
+		a.rememberRecentProject()
+		a.rememberLastSession()
+	} else if isBrowserRuntime() {
+		// 浏览器端没有可重开的文件路径：保存最近工程快照并记录活跃会话，
+		// 正常关闭后由导览台展示，异常退出后自动恢复编辑器。
 		a.rememberRecentProject()
 		a.rememberLastSession()
 	}
@@ -55,6 +63,14 @@ func (a *App) adoptProject(p *Project, path, status string, leftTab int) {
 	a.syncEditors()
 	a.status = status
 	a.retrySDKSupportOnDemand(true)
+	// 根据当前工程路径/快照恢复它对应的云端工程关联，防止把上一工程的
+	// projectId 误用到新打开的工程上。
+	a.cloud.activeID = ""
+	a.cloud.activeBase = ""
+	if link, ok := a.cloud.links[a.cloudLocalProjectKey()]; ok && link.ProjectID != "" {
+		a.cloud.activeID = link.ProjectID
+		a.cloud.activeBase = link.LatestVersionID
+	}
 }
 
 func (a *App) newFromTemplate(t ProjectTemplate) {
@@ -245,6 +261,7 @@ func (a *App) loadProjectFromBytes(base string, raw []byte) {
 			a.pushUndo()
 			a.adoptProject(p, "", "已打开工程："+base, 1)
 			a.markProjectSaved()
+			a.rememberRecentProject()
 			a.rememberLastSession()
 			a.toast(fmt.Sprintf("已打开「%s」：%d 个子程序，%d 个代码块", base, len(p.Routines), p.TotalBlocks()))
 		})
@@ -325,7 +342,9 @@ func (a *App) saveProjectInBrowser() bool {
 		return false
 	}
 	a.markProjectSaved()
+	a.rememberRecentProject()
 	a.rememberLastSession()
+	a.autoCloudBackupAfterSave()
 	a.status = "已下载：" + name
 	a.toast("已下载工程文件")
 	return true
@@ -349,6 +368,27 @@ func (a *App) saveProjectTo(path string) bool {
 	a.markProjectSaved()
 	a.rememberRecentProject()
 	a.rememberLastSession()
+	// 另存为到新路径时，把这个工程已有的云端关联迁移到新路径键下。
+	newKey := a.cloudLocalProjectKey()
+	if link, ok := a.cloud.links[newKey]; ok && link.ProjectID != "" {
+		a.cloud.activeID = link.ProjectID
+		a.cloud.activeBase = link.LatestVersionID
+	} else if a.cloud.activeID != "" {
+		if a.cloud.links == nil {
+			a.cloud.links = map[string]cloudProjectLink{}
+		}
+		a.cloud.links[newKey] = cloudProjectLink{
+			ProjectID:       a.cloud.activeID,
+			LatestVersionID: a.cloud.activeBase,
+			Name:            a.proj.Name,
+			UpdatedAt:       time.Now().Format(time.RFC3339),
+		}
+		a.saveCloudLinks()
+	} else {
+		a.cloud.activeID = ""
+		a.cloud.activeBase = ""
+	}
+	a.autoCloudBackupAfterSave()
 	if !changed {
 		a.status = "工程未变化：" + path
 		return true
@@ -571,7 +611,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 	}
 	var catCounts map[string]int
 	var visible []ProjectTemplate
-	if a.templateCacheValid && a.templateCacheCat == activeCat && a.templateCacheQuery == a.templateAppliedQuery && a.templateCacheTotal == len(templates) {
+	if a.templateCacheValid && a.templateCacheCat == activeCat && a.templateCacheQuery == a.templateAppliedQuery && a.templateCacheTotal == len(templates) && a.templateCacheDataRev == a.uiDataRev {
 		catCounts = a.templateCacheCatCounts
 		visible = a.templateCacheVisible
 	} else {
@@ -588,6 +628,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 		a.templateCacheCat = activeCat
 		a.templateCacheQuery = a.templateAppliedQuery
 		a.templateCacheTotal = len(templates)
+		a.templateCacheDataRev = a.uiDataRev
 		a.templateCacheCatCounts = catCounts
 		a.templateCacheVisible = visible
 	}
@@ -595,7 +636,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 	filtering := a.templateFilterBusy()
 	pageSize := templatePageSizeForMobile(mobile)
 	shownCount := 0
-	ui.DialogBase(c, &a.templateOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.templateOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -797,8 +838,8 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 								Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
 							if active {
 								item = item.Border(1, p.Accent).Background(p.AccentSoft)
-							} else if item.Hovered() {
-								item = item.Background(p.Hover)
+							} else {
+								item = hoverBg(item, p.Hover, 7)
 							}
 							if item.Clicked() {
 								a.selectTemplateCategory(cat)
@@ -814,6 +855,8 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 									textT(c, fmt.Sprintf("%d", catCounts[cat])).FontSize(10).TextColor(p.Text4).SingleLine()
 								})
 							})
+							item = colorsOnly(item)
+							_ = pressState(item, item.Pressed(), 0.03)
 						}
 					})
 					ui.Box(c).Width(1).FillHeight().Background(p.Border)
@@ -870,7 +913,7 @@ func (a *App) versionDialog(c *ui.Context, p palette) {
 	if !a.versionOpen {
 		return
 	}
-	ui.DialogBase(c, &a.versionOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.versionOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

@@ -401,7 +401,7 @@ func (a *App) pixelArtDialog(c *ui.Context, p palette) {
 			d.Err = "请输入要绑定的字符（例如 ★ / A / 图）"
 		}
 	}
-	ui.DialogBase(c, &a.pixelArtOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.pixelArtOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

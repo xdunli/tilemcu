@@ -42,7 +42,7 @@ func (a *App) variableSectionBody(c *ui.Context, p palette) {
 		}
 		ui.Select(c, &a.varNewType, userVarTypeOptions).FillWidth().FontSize(11.5).Label(T("类型"))
 		ui.TextInput(c, &a.varNewInit).FillWidth().FontSize(11.5).Label(T("初值 / 表达式")).Placeholder(T("0 / 1.5 / false"))
-		add := buttonT(c, "新建变量").FillWidth().Padding(5, 8).Radius(7).Cursor(ui.CursorPointer)
+		add := buttonT(c, "").Gap(5).FillWidth().Padding(5, 8).Radius(7).Cursor(ui.CursorPointer)
 		if add.Clicked() {
 			rawName := a.varNewName
 			name := sanitizeInstanceName(rawName)
@@ -63,6 +63,10 @@ func (a *App) variableSectionBody(c *ui.Context, p palette) {
 				}
 			}
 		}
+		add.Children(func() {
+			ui.Icon(c, remixIcon("add-line")).FontSize(13).Shrink(0)
+			textT(c, "新建变量").FontSize(12).SingleLine()
+		})
 		if len(a.proj.Variables) > 0 {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				for _, v := range a.proj.Variables {
@@ -77,14 +81,22 @@ func (a *App) variableSectionBody(c *ui.Context, p palette) {
 									a.varRenameError = ""
 								})
 								ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-									ok := buttonT(c, "确定").Grow(1).Padding(4, 7).Radius(6).Cursor(ui.CursorPointer)
+									ok := buttonT(c, "").Gap(3).Grow(1).Padding(4, 7).Radius(6).Cursor(ui.CursorPointer)
 									if ok.Clicked() {
 										a.applyVariableRename()
 									}
-									cancel := buttonT(c, "取消").Grow(1).Padding(4, 7).Radius(6).Cursor(ui.CursorPointer)
+									ok.Children(func() {
+										ui.Icon(c, remixIcon("check-line")).FontSize(12).Shrink(0)
+										textT(c, "确定").FontSize(11.5).SingleLine()
+									})
+									cancel := buttonT(c, "").Gap(3).Grow(1).Padding(4, 7).Radius(6).Cursor(ui.CursorPointer)
 									if cancel.Clicked() {
 										a.cancelVariableRename()
 									}
+									cancel.Children(func() {
+										ui.Icon(c, remixIcon("close-line")).FontSize(12).Shrink(0)
+										textT(c, "取消").FontSize(11.5).SingleLine()
+									})
 								})
 								if a.varRenameError != "" {
 									textT(c, a.varRenameError).FontSize(10.2).TextColor(p.Danger).Wrap()

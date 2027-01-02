@@ -84,7 +84,7 @@ func (a *App) snippetSaveDialog(c *ui.Context, p palette) {
 	if !a.snippetSaveOpen {
 		return
 	}
-	ui.DialogBase(c, &a.snippetSaveOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.snippetSaveOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, 560, 466)
 		panel.Children(func() {
@@ -140,7 +140,7 @@ func (a *App) snippetLibraryDialog(c *ui.Context, p palette) {
 	if !a.snippetOpen {
 		return
 	}
-	ui.DialogBase(c, &a.snippetOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.snippetOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -270,9 +270,7 @@ func (a *App) snippetPaletteItem(c *ui.Context, p palette, s BlockSnippet) {
 	}
 	item := ui.ButtonBase(c).FillWidth().Height(44).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Tooltip("我的代码片段\n点击插入到当前画布")
-	if item.Hovered() {
-		item = item.Background(p.Hover)
-	}
+	item = hoverBg(item, p.Hover, 8)
 	if item.Clicked() {
 		if a.insertSnippet(sid, false, 0, 0) {
 			a.toast("已插入代码片段：" + s.Name)
@@ -288,6 +286,8 @@ func (a *App) snippetPaletteItem(c *ui.Context, p palette, s BlockSnippet) {
 		})
 		ui.Icon(c, remixIcon("add-line")).FontSize(14).TextColor(p.Text4).Shrink(0)
 	})
+	item = pressState(item, item.Pressed(), 0.025)
+	_ = item
 	item.ContextMenu(func(m *ui.Menu) {
 		if menuItem(m, "add-line", "插入到当前画布").Chosen() {
 			if a.insertSnippet(sid, false, 0, 0) {

@@ -12,10 +12,14 @@ func (a *App) assetLoadingView(c *ui.Context, p palette, kind, label string) {
 		if err := lazyAssetError(kind); err != nil {
 			textT(c, "加载"+label+"失败").FontSize(14).Bold().TextColor(p.Text)
 			textT(c, err.Error()).FontSize(12).TextColor(p.Text3).Wrap()
-			btn := buttonT(c, "重试加载").Padding(6, 14).Radius(7).Cursor(ui.CursorPointer)
+			btn := buttonT(c, "").Gap(6).Padding(6, 14).Radius(7).Cursor(ui.CursorPointer)
 			if btn.Clicked() {
 				a.retryBrowserAsset(kind)
 			}
+			btn.Children(func() {
+				ui.Icon(c, remixIcon("refresh-line")).FontSize(14).Shrink(0)
+				textT(c, "重试加载").FontSize(12).SingleLine()
+			})
 			return
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {

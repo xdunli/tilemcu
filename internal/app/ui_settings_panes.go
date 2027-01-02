@@ -298,30 +298,9 @@ func (a *App) settingsHistoryPane(c *ui.Context, p palette) {
 }
 
 func (a *App) settingsAboutPane(c *ui.Context, p palette) {
-	// About: product intro, source repository and AGPL-3.0 license.
-	ui.Column(c).FillWidth().Gap(6).Padding(14).Radius(12).Background(p.Surface2).Border(1, p.Border).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, remixIcon("information-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
-			textT(c, "关于 TileMCU").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
-			badge(c, p, "AGPL-3.0", p.Success, p.SuccessSoft)
-		})
-		textT(c, "图形化嵌入式开发工具，支持 STM32 / 8051 / RISC-V 等芯片。").FontSize(10.8).TextColor(p.Text2).Wrap()
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			textT(c, "官方网站：https://tilemcu.com").FontSize(10.8).TextColor(p.Accent).Grow(1).Wrap().Selectable()
-			cp := iconButtonSmall(c, "file-copy-line", "复制", "复制官网地址")
-			if cp.Clicked() {
-				a.copyTextValue("官网地址", "https://tilemcu.com")
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			textT(c, "开源地址：https://github.com/xdunli/tilemcu").FontSize(10.8).TextColor(p.Accent).Grow(1).Wrap().Selectable()
-			cp := iconButtonSmall(c, "file-copy-line", "复制", "复制开源地址")
-			if cp.Clicked() {
-				a.copyTextValue("开源地址", "https://github.com/xdunli/tilemcu")
-			}
-		})
-		textT(c, "Copyright (C) 2026 Xdunli · GNU Affero General Public License v3.0 (AGPL-3.0)").FontSize(10.2).TextColor(p.Text3).Wrap()
-	})
+	// About: cloud-controlled product intro, links, contacts and update check,
+	// with built-in defaults (product intro, source repo, AGPL-3.0) offline.
+	a.cloudAboutPane(c, p)
 }
 
 func (a *App) settingsActivePane(c *ui.Context, p palette, narrow bool) {

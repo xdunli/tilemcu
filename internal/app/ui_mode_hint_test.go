@@ -2,12 +2,11 @@ package app
 
 import (
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func TestFirstRunModeHintShowsOnFreshInstallAndPersistsSeen(t *testing.T) {
+func TestFirstRunPromptOffersOnboardingAndPersistsSeen(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TILEMCU_CONFIG_DIR", dir)
 
@@ -16,112 +15,88 @@ func TestFirstRunModeHintShowsOnFreshInstallAndPersistsSeen(t *testing.T) {
 		t.Fatalf("fresh install should default to pro mode, got %q", a.uiMode)
 	}
 	if !a.modeHintVisible || a.modeHintEligible {
-		t.Fatalf("fresh install should show the one-time mode hint: visible=%v eligible=%v", a.modeHintVisible, a.modeHintEligible)
+		t.Fatalf("fresh install should show the one-time onboarding prompt: visible=%v eligible=%v", a.modeHintVisible, a.modeHintEligible)
 	}
-	if a.modeHintTimer == nil {
-		t.Fatal("mode hint should schedule its auto-dismiss timer")
+	if !a.onboarding.warmPaused.Load() {
+		t.Fatal("startup warmup must stay paused while the welcome prompt is visible")
 	}
 	prefs := loadUIPreferences()
 	if !prefs.UIModeHintSeen || prefs.UIMode != uiModePro {
-		t.Fatalf("first-run hint should persist seen state and default mode: %+v", prefs)
+		t.Fatalf("first-run prompt should persist seen state and default mode: %+v", prefs)
 	}
 
 	a.proj = NewDemoProject()
+	a.homeOpen = true
 	tt := ui.NewTester(a.view, 1440, 900)
 	tt.Frame()
-	for _, want := range []string{"第一次使用？", "切换模式快速上手", "后续可前往设置进行切换"} {
+	for _, want := range []string{"欢迎使用 TileMCU", "开始新手引导", "先自己逛逛"} {
 		if !tt.HasText(want) {
-			t.Fatalf("mode hint banner missing %q; texts=%v", want, tt.Texts())
+			t.Fatalf("first-run prompt missing %q; texts=%v", want, tt.Texts())
 		}
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "关闭模式引导"); !ok {
-		if _, ok := tt.Find("关闭模式引导"); !ok {
-			t.Fatal("mode hint banner should expose a close button")
-		}
-	}
-	if err := tt.Click("切换到简洁模式快速上手"); err != nil {
-		t.Fatalf("click mode hint arrow: %v", err)
+	if err := tt.Click("开始新手引导"); err != nil {
+		t.Fatalf("click start onboarding: %v", err)
 	}
 	tt.Frame()
 	if a.modeHintVisible {
-		t.Fatal("clicking the arrow should dismiss the mode hint")
+		t.Fatal("starting onboarding should dismiss the welcome prompt")
 	}
-	if a.uiMode != uiModeSimple {
-		t.Fatalf("clicking the arrow should switch to simple mode, got %q", a.uiMode)
+	if !a.onboarding.active || a.onboarding.step != 0 || !a.onboarding.fromFirstRun {
+		t.Fatalf("expected active first-run onboarding step 0, got active=%v step=%d first=%v", a.onboarding.active, a.onboarding.step, a.onboarding.fromFirstRun)
 	}
-	prefs = loadUIPreferences()
-	if !prefs.UIModeHintSeen || prefs.UIMode != uiModeSimple {
-		t.Fatalf("clicked mode hint should persist simple mode: %+v", prefs)
+	if a.homeOpen {
+		t.Fatal("starting onboarding should enter the editor with the tutorial project")
+	}
+	if a.proj == nil || a.proj.Name != "LED 闪烁入门" {
+		t.Fatalf("tutorial project not loaded: %+v", a.proj)
+	}
+	if tt.HasText("打开芯片库") == false {
+		t.Fatalf("step 0 coach card should be visible; texts=%v", tt.Texts())
 	}
 
-	// A second launch in the same config directory must never show it again.
+	// A second launch in the same config directory must never show the prompt again.
 	reloaded := newApp()
 	if reloaded.modeHintVisible || reloaded.modeHintEligible {
-		t.Fatalf("mode hint must not reappear after being seen: visible=%v eligible=%v", reloaded.modeHintVisible, reloaded.modeHintEligible)
-	}
-	if reloaded.uiMode != uiModeSimple {
-		t.Fatalf("reloaded mode = %q, want simple", reloaded.uiMode)
+		t.Fatalf("prompt must not reappear after being seen: visible=%v eligible=%v", reloaded.modeHintVisible, reloaded.modeHintEligible)
 	}
 }
 
-func TestFirstRunModeHintCloseButtonAndManualSwitchPersist(t *testing.T) {
+func TestFirstRunPromptDismissKeepsModeAndPersists(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
 	a.proj = NewDemoProject()
+	a.homeOpen = true
 	tt := ui.NewTester(a.view, 1440, 900)
 	tt.Frame()
-	if err := tt.Click("关闭模式引导"); err != nil {
-		t.Fatalf("click mode hint close button: %v", err)
+	if err := tt.Click("先自己逛逛"); err != nil {
+		t.Fatalf("click dismiss prompt: %v", err)
 	}
 	tt.Frame()
 	if a.modeHintVisible {
-		t.Fatal("close button should dismiss the mode hint")
+		t.Fatal("dismiss button should close the prompt")
 	}
 	if a.uiMode != uiModePro {
-		t.Fatalf("close button should keep pro mode, got %q", a.uiMode)
+		t.Fatalf("dismiss should keep pro mode, got %q", a.uiMode)
 	}
-	if tt.HasText("第一次使用？") {
-		t.Fatalf("dismissed hint should disappear from the canvas; texts=%v", tt.Texts())
+	if tt.HasText("欢迎使用 TileMCU") {
+		t.Fatalf("dismissed prompt should disappear; texts=%v", tt.Texts())
 	}
 	if again := newApp(); again.modeHintVisible {
-		t.Fatal("closing the hint should mark it seen for later launches")
+		t.Fatal("closing the prompt should mark it seen for later launches")
 	}
+}
 
+func TestManualModeSwitchDismissesFirstRunPrompt(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	manual := newApp()
 	if !manual.modeHintVisible {
-		t.Fatal("fresh config should show the hint before a manual switch")
+		t.Fatal("fresh config should show the prompt")
 	}
 	manual.setUIMode(uiModeSimple)
 	if manual.modeHintVisible {
-		t.Fatal("manual mode switch should dismiss the hint immediately")
+		t.Fatal("manual mode switch should dismiss the prompt immediately")
 	}
 	if again := newApp(); again.modeHintVisible {
-		t.Fatal("after a manual switch the hint must stay dismissed on later launches")
-	}
-}
-
-func TestFirstRunModeHintAutoDismissesAfterCountdown(t *testing.T) {
-	oldDuration := modeHintDuration
-	modeHintDuration = 400 * time.Millisecond
-	t.Cleanup(func() { modeHintDuration = oldDuration })
-
-	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
-	a := newApp()
-	if !a.modeHintVisible {
-		t.Fatal("fresh config should show the hint")
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if !a.modeHintVisible {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if a.modeHintVisible {
-		t.Fatal("mode hint should auto-dismiss after the countdown")
-	}
-	if again := newApp(); again.modeHintVisible {
-		t.Fatal("auto-dismissed hint must stay dismissed on later launches")
+		t.Fatal("after a manual switch the prompt must stay dismissed on later launches")
 	}
 }

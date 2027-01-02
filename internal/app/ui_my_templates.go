@@ -12,7 +12,7 @@ import (
 
 // templateCategoriesForUI returns the category order including the personal
 // "我的模板" bucket at the front, right after "全部".
-func templateCategoriesForUI() []string {
+var templateCategoriesUI = func() []string {
 	out := make([]string, 0, len(TemplateCategoryOrder)+1)
 	if len(TemplateCategoryOrder) > 0 {
 		out = append(out, TemplateCategoryOrder[0])
@@ -22,6 +22,10 @@ func templateCategoriesForUI() []string {
 		out = append(out, TemplateCategoryOrder[1:]...)
 	}
 	return out
+}()
+
+func templateCategoriesForUI() []string {
+	return templateCategoriesUI
 }
 
 func templateCategoryIconForUI(cat string) string {
@@ -34,15 +38,28 @@ func templateCategoryIconForUI(cat string) string {
 // templateCatalogForUI merges built-in presets with personal templates. The
 // built-ins stay untouched so lazy loading and catalogue tests remain stable.
 func (a *App) templateCatalogForUI() []ProjectTemplate {
+	builtinN := builtinTemplateCount()
+	if a.templateCatalogCache != nil &&
+		a.templateCatalogCacheRev == a.uiDataRev &&
+		a.templateCatalogCacheBuiltin == builtinN &&
+		a.templateCatalogCacheUserLen == len(a.userTemplates) &&
+		len(a.templateCatalogCache) == builtinN+len(a.userTemplates) {
+		return a.templateCatalogCache
+	}
 	builtins := ListProjectTemplates()
 	out := make([]ProjectTemplate, 0, len(builtins)+len(a.userTemplates))
 	out = append(out, builtins...)
 	out = append(out, UserTemplatesAsProjectTemplates(a.userTemplates)...)
+	a.templateCatalogCache = out
+	a.templateCatalogCacheRev = a.uiDataRev
+	a.templateCatalogCacheBuiltin = builtinN
+	a.templateCatalogCacheUserLen = len(a.userTemplates)
 	return out
 }
 
 func (a *App) reloadUserTemplates() {
 	a.userTemplates = LoadUserProjectTemplates()
+	a.uiDataRev++
 }
 
 func (a *App) userTemplateNameExists(name, skipID string) bool {
@@ -169,6 +186,7 @@ func (a *App) confirmTemplateSaveDialog() {
 		return
 	}
 	a.userTemplates = list
+	a.uiDataRev++
 	a.myTemplateSaveOpen = false
 	a.myTemplateSaveError = ""
 	a.myTemplateSaveEditID = ""
@@ -196,6 +214,7 @@ func (a *App) deleteUserTemplateFromPicker(t ProjectTemplate) {
 		return
 	}
 	a.userTemplates = list
+	a.uiDataRev++
 	a.resetTemplateListPaging()
 	a.refreshTemplateFilter()
 	a.status = "已删除我的模板：" + t.Name
@@ -220,7 +239,7 @@ func (a *App) templateSaveDialog(c *ui.Context, p palette) {
 		title = "编辑我的模板"
 		hint = "修改模板名称或说明，不会改变已保存的工程内容。"
 	}
-	ui.DialogBase(c, &a.myTemplateSaveOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.myTemplateSaveOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, 560, 400)
 		panel.Children(func() {

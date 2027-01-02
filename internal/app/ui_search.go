@@ -250,7 +250,7 @@ func (a *App) searchDialog(c *ui.Context, p palette) {
 	if !a.searchOpen {
 		return
 	}
-	ui.DialogBase(c, &a.searchOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.searchOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

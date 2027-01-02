@@ -23,12 +23,12 @@ func TestUILayoutSimpleDefaults(t *testing.T) {
 		t.Fatalf("fresh install should default to pro UI mode, got %q", a.uiMode)
 	}
 	a.uiMode = uiModeSimple
-	for _, id := range []string{"undo", "redo", "project", "pinout", "settings", "export", "guide", "theme", "canvas_search", "canvas_command", "canvas_auto_layout", "canvas_zoom_out", "canvas_zoom_in", "canvas_zoom_fit"} {
+	for _, id := range []string{"undo", "redo", "pinout", "settings", "guide", "theme", "compile", "canvas_search", "canvas_command", "canvas_auto_layout", "canvas_zoom_out", "canvas_zoom_in", "canvas_zoom_fit"} {
 		if got := a.effectiveToolbarPref(id); got != layoutPrefFold {
 			t.Fatalf("simple mode should fold %s, got %q", id, got)
 		}
 	}
-	for _, id := range []string{"open", "compile"} {
+	for _, id := range []string{"open", "project", "export"} {
 		if got := a.effectiveToolbarPref(id); got != layoutPrefAuto {
 			t.Fatalf("simple mode should keep %s on auto, got %q", id, got)
 		}

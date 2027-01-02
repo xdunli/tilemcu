@@ -92,7 +92,7 @@ func (a *App) rightSidebarVisible() bool {
 	if a.simpleInfoPanelOpen {
 		return true
 	}
-	if len(a.selectedBlockSet()) > 0 || len(a.selectedEdgeSet()) > 0 {
+	if a.selectedBlockCount() > 0 || a.selectedEdgeCount() > 0 {
 		return true
 	}
 	return false

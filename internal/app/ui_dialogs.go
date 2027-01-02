@@ -19,7 +19,7 @@ const (
 
 func modalCard(c *ui.Context, panel ui.Element, p palette, width, height float32) ui.Element {
 	e := panel.Width(width).Height(height).MaxWidthPercent(94).MaxHeightPercent(92).Padding(0).Gap(0).Radius(16).
-		Background(p.Surface).Border(1, p.BorderStrong).Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, 0.34)).Clip()
+		Background(p.Surface).Border(1, p.BorderStrong).Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.30)).Clip()
 	return dialogEnter(c, e)
 }
 
@@ -193,7 +193,7 @@ func (a *App) pinoutDialog(c *ui.Context, p palette) {
 
 	winW, winH := c.Size()
 	mobile := isMobileLayoutWidth(winW)
-	ui.DialogBase(c, &a.pinoutOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.pinoutOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -479,10 +479,14 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 					})
 				}
 			}
-			fixAll := buttonT(c, "一键修复全部冲突").FillWidth().Padding(5, 8).Radius(6).FontSize(10.8).Background(p.Surface).Border(1, p.BorderStrong).TextColor(p.Danger).Cursor(ui.CursorPointer).Tooltip(T("自动把冲突引脚迁移到空闲引脚，不删除积木"))
+			fixAll := buttonT(c, "").FillWidth().Gap(5).Padding(5, 8).Radius(6).FontSize(10.8).Background(p.Surface).Border(1, p.BorderStrong).TextColor(p.Danger).Cursor(ui.CursorPointer).Tooltip(T("自动把冲突引脚迁移到空闲引脚，不删除积木"))
 			if fixAll.Clicked() {
 				a.autoFixAllPinConflicts()
 			}
+			fixAll.Children(func() {
+				ui.Icon(c, remixIcon("magic-line")).FontSize(12).TextColor(p.Danger).Shrink(0)
+				textT(c, "一键修复全部冲突").FontSize(10.8).TextColor(p.Danger).SingleLine()
+			})
 		})
 	}
 
@@ -495,10 +499,14 @@ func (a *App) pinoutDetails(c *ui.Context, p palette, chip *ChipSpec, pin string
 			textT(c, "把全工程所有积木中对该引脚的引用统一替换为目标引脚。").FontSize(10.3).TextColor(p.Text3).Wrap()
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &a.pinRemapTo).Grow(1).Font(monoFont).FontSize(11.5).Label(T("目标引脚")).Placeholder(T("如 PA4"))
-				remapBtn := buttonT(c, "迁移").Padding(5, 10).Radius(6).FontSize(10.8).Background(p.AccentSoft).TextColor(p.Accent).Cursor(ui.CursorPointer).Tooltip("把全工程的 " + pin + " 迁移到输入的目标引脚")
+				remapBtn := buttonT(c, "").Gap(4).Padding(5, 10).Radius(6).FontSize(10.8).Background(p.AccentSoft).TextColor(p.Accent).Cursor(ui.CursorPointer).Tooltip("把全工程的 " + pin + " 迁移到输入的目标引脚")
 				if remapBtn.Clicked() {
 					a.applyPinRemap(pin, a.pinRemapTo)
 				}
+				remapBtn.Children(func() {
+					ui.Icon(c, remixIcon("arrow-left-right-line")).FontSize(12).TextColor(p.Accent).Shrink(0)
+					textT(c, "迁移").FontSize(10.8).TextColor(p.Accent).SingleLine()
+				})
 			})
 		})
 		_ = remapCard
@@ -566,7 +574,7 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 			changed = v != a.sourceEdit
 		}
 	}
-	ui.DialogBase(c, &a.sourceOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.sourceOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -691,7 +699,7 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 		{"8. 快捷键",
 			"通用：Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+S 保存 · Ctrl+Shift+S 另存为 · Ctrl+Shift+O 打开 · Ctrl+O 导入文件夹 · Ctrl+E 导出 · Ctrl+F / Ctrl+H 搜索替换 · Ctrl+P / Ctrl+Shift+P 命令面板 · Ctrl+Shift+I 快速插入积木 · Ctrl+Shift+M 串口监视器 · Ctrl+B AI 助手 · Ctrl+K 切换芯片 · F7 编译 · F8 编译并烧录。\n画布：Ctrl+C/X/V 复制剪切粘贴 · Ctrl+D 复制所选 · Ctrl+A 全选 · Delete/Backspace 删除 · 空格旋转 90°；双击空白处快速插入积木；Ctrl+点击多选连线，Shift+点击选整条链路。"},
 	}
-	ui.DialogBase(c, &a.guideOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.guideOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {
@@ -713,10 +721,22 @@ func (a *App) guideDialog(c *ui.Context, p palette) {
 			})
 			dialogFooterRow(c, p, func() {
 				ui.Box(c).Grow(1)
-				ok := primaryIconButton(c, "check-line", "知道了，开始使用", "关闭上手指南")
+				tour := primaryIconButton(c, "magic-line", "开始新手引导", "用遮罩引导一步步做一个 LED 闪烁项目")
+				if tour.Clicked() {
+					a.guideOpen = false
+					a.startOnboarding(false)
+				}
+				ok := buttonT(c, "").Gap(6).Padding(6, 12).Radius(7).FontSize(12).Background(p.Surface2).Border(1, p.Border).Cursor(ui.CursorPointer)
+				if ok.Hovered() {
+					ok = ok.Background(p.Hover)
+				}
 				if ok.Clicked() {
 					a.guideOpen = false
 				}
+				ok.Children(func() {
+					ui.Icon(c, remixIcon("check-line")).FontSize(14).TextColor(p.Text2).Shrink(0)
+					textT(c, "知道了，开始使用").FontSize(12).TextColor(p.Text).SingleLine()
+				})
 			})
 		})
 	})

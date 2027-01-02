@@ -224,7 +224,7 @@ func (a *App) batchPinDialog(c *ui.Context, p palette) {
 	if !a.batchPinOpen {
 		return
 	}
-	ui.DialogBase(c, &a.batchPinOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.batchPinOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
 		modalCard(c, panel, p, standardDialogW, standardDialogH)
 		panel.Children(func() {

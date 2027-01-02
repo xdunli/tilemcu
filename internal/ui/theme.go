@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"sync"
+
 	myui "github.com/egoist/mygo/ui"
 )
 
@@ -87,7 +89,16 @@ func LightPalette() Palette {
 	}
 }
 
+// paletteThemeCache keeps the framework Theme for each palette. Building a
+// fresh Theme (and copying all its maps/slices) on every UI frame is pure
+// garbage: the palette is a comparable value and the finished Theme is only
+// read by the framework, so one immutable instance per palette is enough.
+var paletteThemeCache sync.Map
+
 func (p Palette) Theme() *myui.Theme {
+	if cached, ok := paletteThemeCache.Load(p); ok {
+		return cached.(*myui.Theme)
+	}
 	var t *myui.Theme
 	if p.Dark {
 		t = myui.DarkTheme()
@@ -128,6 +139,7 @@ func (p Palette) Theme() *myui.Theme {
 	}
 	t.Scrollbar = p.Text3.Alpha(0.42)
 	t.ScrollbarWidth = 7
+	paletteThemeCache.Store(p, t)
 	return t
 }
 
