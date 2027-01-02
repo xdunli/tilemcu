@@ -1,8 +1,9 @@
+//go:build !js || poster_worker
+
 package app
 
 import (
 	"bytes"
-	"embed"
 	"errors"
 	"fmt"
 	"image"
@@ -10,7 +11,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
-	"net/url"
 	"strings"
 	"sync"
 
@@ -20,155 +20,92 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// The poster is rendered in-process from embedded, recompressed product
-// screenshots and an OFL-licensed subset of Noto Sans SC. Keeping it native
-// means the invite code, link and QR payload always match the signed-in user.
-//
-//go:embed assets/poster/poster_pc.jpg
-//go:embed assets/poster/poster_export.jpg
-//go:embed assets/poster/poster_phone_editor.jpg
-//go:embed assets/poster/poster_phone_code.jpg
-//go:embed assets/poster/NotoSansSC-Regular-subset.ttf
-//go:embed assets/poster/NotoSansSC-Medium-subset.ttf
-//go:embed assets/poster/NotoSansSC-Bold-subset.ttf
-//go:embed assets/poster/NotoSansSC-Black-subset.ttf
-//go:embed assets/poster/OFL.txt
-//go:embed assets/icon.png
-var posterAssetFS embed.FS
-
-const (
-	posterWidth  = 1080
-	posterHeight = 1920
-
-	posterWeightRegular = 400
-	posterWeightMedium  = 500
-	posterWeightBold    = 700
-	posterWeightBlack   = 900
-
-	posterHomeURL = "https://go.tilemcu.com"
-)
-
-// invitePosterLink returns the registration link encoded in the poster QR
-// code. The web app reads ?invite= and pre-fills the register dialog.
-func invitePosterLink(code string) string {
-	code = normalizeInviteCodeInput(code)
-	if code == "" {
-		return posterHomeURL + "/"
-	}
-	return posterHomeURL + "/?invite=" + url.QueryEscape(code)
-}
-
-// parseInviteCodeFromURL extracts a valid invite code from a landing URL.
-func parseInviteCodeFromURL(rawURL string) string {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return ""
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return ""
-	}
-	q := u.Query()
-	code := normalizeInviteCodeInput(q.Get("invite"))
-	if code == "" {
-		if frags, err := url.ParseQuery(strings.TrimPrefix(u.Fragment, "#")); err == nil {
-			code = normalizeInviteCodeInput(frags.Get("invite"))
-		}
-	}
-	if len(code) != 6 {
-		return ""
-	}
-	return code
-}
-
+// The poster is rendered in-process from product screenshots and an
+// OFL-licensed subset of Noto Sans SC. Desktop builds embed the assets; the
+// browser build fetches them on demand via readPosterAsset. Keeping the code,
+// invite code, link and QR payload together guarantees they always match the
+// signed-in user.
 type posterEmbeddedAssets struct {
 	pc, exportPC, phoneEditor, phoneCode, logo *image.RGBA
-	fonts                                     map[int]*opentype.Font
+	fonts                                      map[int]*opentype.Font
 }
 
 var (
-	posterAssetsOnce sync.Once
-	posterAssets     posterEmbeddedAssets
-	posterAssetsErr  error
+	posterAssetsMu    sync.Mutex
+	posterAssetsReady bool
+	posterAssets      posterEmbeddedAssets
 )
 
 func loadPosterAssets() (*posterEmbeddedAssets, error) {
-	posterAssetsOnce.Do(func() {
-		loadJPEG := func(name, label string) (*image.RGBA, error) {
-			raw, err := posterAssetFS.ReadFile(name)
-			if err != nil {
-				return nil, err
-			}
-			im, err := jpeg.Decode(bytes.NewReader(raw))
-			if err != nil {
-				return nil, err
-			}
-			if im == nil {
-				return nil, fmt.Errorf("加载海报%s失败", label)
-			}
-			return imageToRGBA(im), nil
-		}
-		pc, err := loadJPEG("assets/poster/poster_pc.jpg", "主图")
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报主图失败：%w", err)
-			return
-		}
-		exportPC, err := loadJPEG("assets/poster/poster_export.jpg", "导出界面")
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报导出界面失败：%w", err)
-			return
-		}
-		phoneEditor, err := loadJPEG("assets/poster/poster_phone_editor.jpg", "手机画布图")
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报手机图失败：%w", err)
-			return
-		}
-		phoneCode, err := loadJPEG("assets/poster/poster_phone_code.jpg", "手机代码图")
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报手机图失败：%w", err)
-			return
-		}
-		logoRaw, err := posterAssetFS.ReadFile("assets/icon.png")
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报 Logo 失败：%w", err)
-			return
-		}
-		logoImg, err := png.Decode(bytes.NewReader(logoRaw))
-		if err != nil {
-			posterAssetsErr = fmt.Errorf("加载海报 Logo 失败：%w", err)
-			return
-		}
-		fonts := map[int]*opentype.Font{}
-		for weight, name := range map[int]string{
-			posterWeightRegular: "assets/poster/NotoSansSC-Regular-subset.ttf",
-			posterWeightMedium:  "assets/poster/NotoSansSC-Medium-subset.ttf",
-			posterWeightBold:    "assets/poster/NotoSansSC-Bold-subset.ttf",
-			posterWeightBlack:   "assets/poster/NotoSansSC-Black-subset.ttf",
-		} {
-			raw, err := posterAssetFS.ReadFile(name)
-			if err != nil {
-				posterAssetsErr = fmt.Errorf("加载海报字体失败：%w", err)
-				return
-			}
-			f, err := opentype.Parse(raw)
-			if err != nil {
-				posterAssetsErr = fmt.Errorf("解析海报字体失败：%w", err)
-				return
-			}
-			fonts[weight] = f
-		}
-		posterAssets = posterEmbeddedAssets{
-			pc:          pc,
-			exportPC:    exportPC,
-			phoneEditor: phoneEditor,
-			phoneCode:   phoneCode,
-			logo:        imageToRGBA(logoImg),
-			fonts:       fonts,
-		}
-	})
-	if posterAssetsErr != nil {
-		return nil, posterAssetsErr
+	posterAssetsMu.Lock()
+	defer posterAssetsMu.Unlock()
+	if posterAssetsReady {
+		return &posterAssets, nil
 	}
+	loadJPEG := func(name, label string) (*image.RGBA, error) {
+		raw, err := readPosterAsset(name)
+		if err != nil {
+			return nil, err
+		}
+		im, err := jpeg.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		if im == nil {
+			return nil, fmt.Errorf("加载海报%s失败", label)
+		}
+		return imageToRGBA(im), nil
+	}
+	pc, err := loadJPEG("assets/poster/poster_pc.jpg", "主图")
+	if err != nil {
+		return nil, fmt.Errorf("加载海报主图失败：%w", err)
+	}
+	exportPC, err := loadJPEG("assets/poster/poster_export.jpg", "导出界面")
+	if err != nil {
+		return nil, fmt.Errorf("加载海报导出界面失败：%w", err)
+	}
+	phoneEditor, err := loadJPEG("assets/poster/poster_phone_editor.jpg", "手机画布图")
+	if err != nil {
+		return nil, fmt.Errorf("加载海报手机图失败：%w", err)
+	}
+	phoneCode, err := loadJPEG("assets/poster/poster_phone_code.jpg", "手机代码图")
+	if err != nil {
+		return nil, fmt.Errorf("加载海报手机图失败：%w", err)
+	}
+	logoRaw, err := readPosterAsset("assets/icon.png")
+	if err != nil {
+		return nil, fmt.Errorf("加载海报 Logo 失败：%w", err)
+	}
+	logoImg, err := png.Decode(bytes.NewReader(logoRaw))
+	if err != nil {
+		return nil, fmt.Errorf("加载海报 Logo 失败：%w", err)
+	}
+	fonts := map[int]*opentype.Font{}
+	for weight, name := range map[int]string{
+		posterWeightRegular: "assets/poster/NotoSansSC-Regular-subset.ttf",
+		posterWeightMedium:  "assets/poster/NotoSansSC-Medium-subset.ttf",
+		posterWeightBold:    "assets/poster/NotoSansSC-Bold-subset.ttf",
+		posterWeightBlack:   "assets/poster/NotoSansSC-Black-subset.ttf",
+	} {
+		raw, err := readPosterAsset(name)
+		if err != nil {
+			return nil, fmt.Errorf("加载海报字体失败：%w", err)
+		}
+		f, err := opentype.Parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("解析海报字体失败：%w", err)
+		}
+		fonts[weight] = f
+	}
+	posterAssets = posterEmbeddedAssets{
+		pc:          pc,
+		exportPC:    exportPC,
+		phoneEditor: phoneEditor,
+		phoneCode:   phoneCode,
+		logo:        imageToRGBA(logoImg),
+		fonts:       fonts,
+	}
+	posterAssetsReady = true
 	return &posterAssets, nil
 }
 
@@ -319,9 +256,9 @@ func (r *posterRenderer) paintBackground() {
 		}
 	}
 	// Soft brand glows and the faint engineering grid.
-	r.radialGlow(1000, 500, 430, 430, pcHex(0x45d6a5).withAlpha(48.0/255))
-	r.radialGlow(80, 1420, 420, 420, pcHex(0x409baa).withAlpha(38.0/255))
-	r.radialGlow(900, 1820, 360, 300, pcHex(0x45d6a5).withAlpha(22.0/255))
+	r.radialGlow(1000, 380, 430, 400, pcHex(0x45d6a5).withAlpha(48.0/255))
+	r.radialGlow(80, 1060, 420, 400, pcHex(0x409baa).withAlpha(38.0/255))
+	r.radialGlow(900, 1340, 360, 260, pcHex(0x45d6a5).withAlpha(22.0/255))
 	grid := posterColor{153.0 / 255, 230.0 / 255, 198.0 / 255, 9.0 / 255}
 	for x := 0; x <= posterWidth; x += 54 {
 		r.fillRect(float64(x), 0, 1, posterHeight, grid)
@@ -331,14 +268,14 @@ func (r *posterRenderer) paintBackground() {
 	}
 	// Faint circuit traces in the corners.
 	trace := pcHex(0x8df2cc).withAlpha(28.0 / 255)
-	r.fillRect(40, 1169, 170, 2, trace)
+	r.fillRect(40, 936, 170, 2, trace)
 	r.fillRect(83, 147, 69, 2, trace)
 	r.fillRect(151, 147, 2, 51, trace)
-	r.fillRect(41, 1520, 2, 98, trace)
-	r.fillRect(41, 1617, 131, 2, trace)
+	r.fillRect(41, 1146, 2, 98, trace)
+	r.fillRect(41, 1243, 131, 2, trace)
 	node := pcHex(0x8df2cc).withAlpha(38.0 / 255)
 	r.roundRect(152-9, 198-9, 18, 18, 4, node)
-	r.roundRect(42-9, 1520-9, 18, 18, 4, node)
+	r.roundRect(42-9, 1146-9, 18, 18, 4, node)
 }
 
 type posterPoint struct {
@@ -387,6 +324,30 @@ func (r *posterRenderer) radialGlow(cx, cy, rx, ry float64, c posterColor) {
 	}
 }
 
+// softScrim paints a feathered dark rounded panel. It sits between the collage
+// and the lower-left headline so white copy stays readable over light phone UI.
+func (r *posterRenderer) softScrim(x, y, w, h, rad, feather, strength float64) {
+	cx, cy := x+w/2, y+h/2
+	x0 := int(math.Max(0, math.Floor(x-feather)))
+	x1 := int(math.Min(posterWidth, math.Ceil(x+w+feather)))
+	y0 := int(math.Max(0, math.Floor(y-feather)))
+	y1 := int(math.Min(posterHeight, math.Ceil(y+h+feather)))
+	for py := y0; py < y1; py++ {
+		for px := x0; px < x1; px++ {
+			sdf := roundedBoxSDF(float64(px)+0.5, float64(py)+0.5, cx, cy, w, h, rad)
+			cov := 0.5 - sdf/feather
+			if cov <= 0 {
+				continue
+			}
+			if cov > 1 {
+				cov = 1
+			}
+			cov = cov * cov * (3 - 2*cov)
+			r.blend(px, py, posterColor{0, 0, 0, 1}, cov*strength)
+		}
+	}
+}
+
 func (r *posterRenderer) polygonGlow(pts []posterPoint, c posterColor) {
 	minX, minY := math.Inf(1), math.Inf(1)
 	maxX, maxY := math.Inf(-1), math.Inf(-1)
@@ -429,9 +390,9 @@ func (r *posterRenderer) roundRect(x, y, w, h, rad float64, c posterColor) {
 		return
 	}
 	x0 := int(math.Floor(x)) - 1
-	x1 := int(math.Ceil(x + w)) + 1
+	x1 := int(math.Ceil(x+w)) + 1
 	y0 := int(math.Floor(y)) - 1
-	y1 := int(math.Ceil(y + h)) + 1
+	y1 := int(math.Ceil(y+h)) + 1
 	cx, cy := x+w/2, y+h/2
 	for py := y0; py < y1; py++ {
 		for px := x0; px < x1; px++ {
@@ -647,6 +608,143 @@ func (r *posterRenderer) drawTextShadow(s string, x, baseline, size float64, wei
 	return r.drawText(s, x, baseline, size, weight, c, align)
 }
 
+// boxBlurAlpha applies a separable box blur to a normalized alpha mask.
+func boxBlurAlpha(src []float64, w, h, radius int) []float64 {
+	if radius <= 0 || w <= 0 || h <= 0 {
+		out := make([]float64, len(src))
+		copy(out, src)
+		return out
+	}
+	tmp := make([]float64, len(src))
+	dst := make([]float64, len(src))
+	win := float64(radius*2 + 1)
+	edge := func(v, max int) int {
+		if v < 0 {
+			return 0
+		}
+		if v >= max {
+			return max - 1
+		}
+		return v
+	}
+	for y := 0; y < h; y++ {
+		row := y * w
+		sum := 0.0
+		for k := -radius; k <= radius; k++ {
+			sum += src[row+edge(k, w)]
+		}
+		for x := 0; x < w; x++ {
+			tmp[row+x] = sum / win
+			sum -= src[row+edge(x-radius, w)]
+			sum += src[row+edge(x+radius+1, w)]
+		}
+	}
+	for x := 0; x < w; x++ {
+		sum := 0.0
+		for k := -radius; k <= radius; k++ {
+			sum += tmp[edge(k, h)*w+x]
+		}
+		for y := 0; y < h; y++ {
+			dst[y*w+x] = sum / win
+			sum -= tmp[edge(y-radius, h)*w+x]
+			sum += tmp[edge(y+radius+1, h)*w+x]
+		}
+	}
+	return dst
+}
+
+// drawTextSoftShadow renders a blurred, offset drop shadow for one line of text.
+func (r *posterRenderer) drawTextSoftShadow(s string, x, baseline, size float64, weight int, align string, shadowAlpha, blur, dx, dy float64) {
+	face := posterFaceFor(weight, size)
+	textW := r.measureText(s, weight, size)
+	if face == nil || textW <= 0 || shadowAlpha <= 0 {
+		return
+	}
+	left := x
+	switch align {
+	case "center":
+		left -= textW / 2
+	case "right":
+		left -= textW
+	}
+	pad := int(math.Ceil(blur*2)) + 2
+	metrics := face.Metrics()
+	ascent := metrics.Ascent.Ceil() + pad
+	descent := metrics.Descent.Ceil() + pad
+	maskW := int(math.Ceil(textW)) + pad*2 + 2
+	maskH := ascent + descent
+	if maskW <= 0 || maskH <= 0 {
+		return
+	}
+	originX := int(math.Floor(left)) - pad
+	originY := int(math.Floor(baseline)) - ascent
+	mask := image.NewAlpha(image.Rect(0, 0, maskW, maskH))
+	d := font.Drawer{
+		Dst:  mask,
+		Src:  image.Opaque,
+		Face: face,
+		Dot: fixed.Point26_6{
+			X: fixed.Int26_6(math.Round((left - float64(originX)) * 64)),
+			Y: fixed.Int26_6(math.Round((baseline - float64(originY)) * 64)),
+		},
+	}
+	d.DrawString(s)
+	alpha := make([]float64, maskW*maskH)
+	for y := 0; y < maskH; y++ {
+		off := mask.PixOffset(0, y)
+		for x := 0; x < maskW; x++ {
+			alpha[y*maskW+x] = float64(mask.Pix[off+x]) / 255
+		}
+	}
+	radius := int(math.Round(blur * 0.6))
+	if radius < 1 {
+		radius = 1
+	}
+	alpha = boxBlurAlpha(boxBlurAlpha(alpha, maskW, maskH, radius), maskW, maskH, radius)
+	sx := originX + int(math.Round(dx))
+	sy := originY + int(math.Round(dy))
+	shade := posterColor{0, 0, 0, 1}
+	for y := 0; y < maskH; y++ {
+		for x := 0; x < maskW; x++ {
+			a := alpha[y*maskW+x]
+			if a <= 0.002 {
+				continue
+			}
+			r.blend(sx+x, sy+y, shade, shadowAlpha*a)
+		}
+	}
+}
+
+func (r *posterRenderer) drawTextTopWithSoftShadow(s string, x, top, size float64, weight int, c posterColor, align string, shadowAlpha, blur, dx, dy float64) float64 {
+	baseline := r.baselineForTop(top, size, weight)
+	r.drawTextSoftShadow(s, x, baseline, size, weight, align, shadowAlpha, blur, dx, dy)
+	return r.drawText(s, x, baseline, size, weight, c, align)
+}
+
+func (r *posterRenderer) drawMixedLineLeftShadowed(segments []struct {
+	text   string
+	weight int
+	size   float64
+	color  posterColor
+}, x, top, shadowAlpha, blur, dx, dy float64) float64 {
+	total := 0.0
+	for _, seg := range segments {
+		total += r.measureText(seg.text, seg.weight, seg.size)
+	}
+	baseline := r.baselineForTop(top, segments[0].size, segments[0].weight)
+	cx := x
+	for _, seg := range segments {
+		r.drawTextSoftShadow(seg.text, cx, baseline, seg.size, seg.weight, "left", shadowAlpha, blur, dx, dy)
+		cx += r.measureText(seg.text, seg.weight, seg.size)
+	}
+	cx = x
+	for _, seg := range segments {
+		w := r.drawText(seg.text, cx, baseline, seg.size, seg.weight, seg.color, "left")
+		cx += w
+	}
+	return total
+}
+
 func (r *posterRenderer) drawMixedLineLeft(segments []struct {
 	text   string
 	weight int
@@ -659,6 +757,25 @@ func (r *posterRenderer) drawMixedLineLeft(segments []struct {
 	}
 	baseline := r.baselineForTop(top, segments[0].size, segments[0].weight)
 	cx := x
+	for _, seg := range segments {
+		w := r.drawText(seg.text, cx, baseline, seg.size, seg.weight, seg.color, "left")
+		cx += w
+	}
+	return total
+}
+
+func (r *posterRenderer) drawMixedLineCentered(segments []struct {
+	text   string
+	weight int
+	size   float64
+	color  posterColor
+}, centerX, top float64) float64 {
+	total := 0.0
+	for _, seg := range segments {
+		total += r.measureText(seg.text, seg.weight, seg.size)
+	}
+	baseline := r.baselineForTop(top, segments[0].size, segments[0].weight)
+	cx := centerX - total/2
 	for _, seg := range segments {
 		w := r.drawText(seg.text, cx, baseline, seg.size, seg.weight, seg.color, "left")
 		cx += w
@@ -739,10 +856,10 @@ func (r *posterRenderer) drawPhoneFrame(src *image.RGBA, screenW, angleDeg, cx, 
 }
 
 func (r *posterRenderer) drawRotatedCapsule(x, top float64, label string, bg, fg posterColor, angleDeg float64) float64 {
-	size := 34.0
+	size := 29.0
 	textW := r.measureText(label, posterWeightBold, size)
-	w := math.Round(textW) + 52
-	h := 62.0
+	w := math.Round(textW) + 46
+	h := 54.0
 	cx, cy := x+w/2, top+h/2
 	for i := 5; i >= 1; i-- {
 		r.rotatedRoundRect(cx+2, cy+8, w+float64(i)*7, h+float64(i)*6, angleDeg, h/2+float64(i)*3,
@@ -752,6 +869,40 @@ func (r *posterRenderer) drawRotatedCapsule(x, top float64, label string, bg, fg
 	r.rotatedRoundRect(cx, cy, w, h, angleDeg, h/2, &bg, &outline, 1)
 	r.drawRotatedText(label, cx, cy, size, posterWeightBold, fg, angleDeg)
 	return w
+}
+
+func trimQRQuietZone(bitmap [][]bool) [][]bool {
+	n := len(bitmap)
+	if n == 0 {
+		return bitmap
+	}
+	top, bottom, left, right := n, -1, n, -1
+	for y := 0; y < n; y++ {
+		for x := 0; x < len(bitmap[y]); x++ {
+			if bitmap[y][x] {
+				if y < top {
+					top = y
+				}
+				if y > bottom {
+					bottom = y
+				}
+				if x < left {
+					left = x
+				}
+				if x > right {
+					right = x
+				}
+			}
+		}
+	}
+	if bottom < top || right < left {
+		return bitmap
+	}
+	out := make([][]bool, bottom-top+1)
+	for y := top; y <= bottom; y++ {
+		out[y-top] = append([]bool(nil), bitmap[y][left:right+1]...)
+	}
+	return out
 }
 
 func (r *posterRenderer) drawQRCode(x, y, boxSize float64) {
@@ -780,140 +931,138 @@ func (r *posterRenderer) drawQRCode(x, y, boxSize float64) {
 func (r *posterRenderer) paintHeader() {
 	white := pcHex(0xf4fbf7)
 	// Centered brand mark + wordmark, matching the published OG poster.
-	logoSize := 72.0
-	wordSize := 54.0
+	logoSize := 60.0
+	wordSize := 46.0
 	wordW := r.measureText("TileMCU", posterWeightBold, wordSize)
-	gap := 20.0
+	gap := 16.0
 	startX := (posterWidth - (logoSize + gap + wordW)) / 2
-	r.drawRotatedImage(r.assets.logo, startX+logoSize/2, 30+logoSize/2, logoSize, logoSize, 0, 17)
-	r.drawText("TileMCU", startX+logoSize+gap, 66+wordSize*0.35, wordSize, posterWeightBold, white, "left")
-	r.fillRect(72, 120, 936, 1, white.withAlpha(26.0/255))
+	r.drawRotatedImage(r.assets.logo, startX+logoSize/2, 30+logoSize/2, logoSize, logoSize, 0, 15)
+	r.drawText("TileMCU", startX+logoSize+gap, 64+wordSize*0.35, wordSize, posterWeightBold, white, "left")
+	r.fillRect(72, 102, 936, 1, white.withAlpha(28.0/255))
 }
 
 func (r *posterRenderer) paintHero() {
 	white := pcHex(0xf4fbf7)
 	mint := pcHex(0x8df2cc)
-	// Hero headline on the left, with mint emphasis on 搭积木.
-	r.drawTextTop("让单片机毕设，", 72, 138, 102, posterWeightBlack, white, "left")
-	r.drawMixedLineLeft([]struct {
+	// Centered two-line hero title, with mint emphasis on 搭积木.
+	r.drawTextTop("让单片机毕设", posterWidth/2, 98, 84, posterWeightBlack, white, "center")
+	r.drawMixedLineCentered([]struct {
 		text   string
 		weight int
 		size   float64
 		color  posterColor
 	}{
-		{"像", posterWeightBlack, 102, white},
-		{"搭积木", posterWeightBlack, 102, mint},
-		{"一样简单", posterWeightBlack, 102, white},
-	}, 72, 256)
-	r.drawTextTop("Windows 桌面版 · 免费开源 · 单片机毕设图形化工作台", 76, 388, 36, posterWeightMedium, pcHex(0xb7ccc2), "left")
+		{"像", posterWeightBlack, 84, white},
+		{"搭积木", posterWeightBlack, 84, mint},
+		{"一样简单", posterWeightBlack, 84, white},
+	}, posterWidth/2, 186)
 
-	// Enlarged main PC window with the AI assistant conversation.
-	mainW := 984.0
+	// Main PC window, narrowed slightly so the 3:4 composition keeps breathing room.
+	mainW := 860.0
 	mainH := mainW * float64(r.assets.pc.Rect.Dy()) / float64(r.assets.pc.Rect.Dx())
-	mainX, mainY := 48.0, 456.0
-	r.radialGlow(540, mainY+mainH/2, 520, 300, pcHex(0x45d6a5).withAlpha(0.10))
-	r.drawRotatedWindow(r.assets.pc, mainX+mainW/2, mainY+mainH/2, mainW, mainH, 0, 22, 2,
-		pcHex(0x8df2cc).withAlpha(90.0/255), 0.62, 26)
+	mainX, mainY := 110.0, 300.0
+	r.radialGlow(540, mainY+mainH/2, 480, 280, pcHex(0x45d6a5).withAlpha(0.10))
+	r.drawRotatedWindow(r.assets.pc, mainX+mainW/2, mainY+mainH/2, mainW, mainH, 0, 20, 2,
+		pcHex(0x8df2cc).withAlpha(90.0/255), 0.62, 24)
 
 	// Secondary PC export window tucked on the lower right.
-	exportW := 660.0
+	exportW := 560.0
 	exportH := exportW * float64(r.assets.exportPC.Rect.Dy()) / float64(r.assets.exportPC.Rect.Dx())
-	r.drawRotatedWindow(r.assets.exportPC, 665, 1105, exportW, exportH, -2.0, 16, 4,
-		white, 0.62, 24)
+	r.drawRotatedWindow(r.assets.exportPC, 650, 828, exportW, exportH, -2.0, 15, 4,
+		white, 0.62, 22)
 
 	// Two phone UI previews overlapping the PC windows: code phone behind,
 	// canvas phone on top at the left.
-	r.drawPhoneFrame(r.assets.phoneCode, 176, -3.5, 338, 1120)
-	r.drawPhoneFrame(r.assets.phoneEditor, 180, 4.0, 178, 1140)
+	r.drawPhoneFrame(r.assets.phoneCode, 152, -3.5, 330, 836)
+	r.drawPhoneFrame(r.assets.phoneEditor, 156, 4.0, 170, 856)
 
-	// Three selling-point pills laid across the bottom of the collage.
-	r.drawRotatedCapsule(64, 1248, "手机随时修改", mint, pcHex(0x0d1f18), -2.5)
-	r.drawRotatedCapsule(418, 1248, "连接 AI 编写", pcHex(0x102c23), white, 1.5)
-	r.drawRotatedCapsule(752, 1248, "海量毕设模板", white, pcHex(0x0d1f18), 2.0)
+	// Darken the light phone bottoms behind the headline while keeping pills crisp.
+	r.softScrim(16, 952, 680, 192, 44, 72, 0.86)
+
+	// Three selling-point pills laid across the bottom of the collage, kept
+	// clear of the larger QR card on the right.
+	px := 30.0
+	px += r.drawRotatedCapsule(px, 908, "手机随时修改", mint, pcHex(0x0d1f18), -2.5) + 8
+	px += r.drawRotatedCapsule(px, 908, "连接 AI 编写", pcHex(0x102c23), white, 1.5) + 8
+	r.drawRotatedCapsule(px, 908, "海量毕设模板", white, pcHex(0x0d1f18), 2.0)
 }
 
 func (r *posterRenderer) paintFooter(code string) {
 	white := pcHex(0xf4fbf7)
 	mint := pcHex(0x8df2cc)
 	ink := pcHex(0x0d1f18)
+	faint := pcHex(0xffffff).withAlpha(0.42)
 
-	// Lower-left copy block, top aligned with the QR card.
-	r.drawTextTop("拖完连线，直接导出", 72, 1372, 48, posterWeightBold, white, "left")
-	r.drawMixedLineLeft([]struct {
+	// Invite code card in the earlier panel style, bottom aligned with the QR card.
+	cardX, cardY, cardW, cardH := 64.0, 1158.0, 620.0, 174.0
+
+	r.softShadow(cardX, cardY, cardW, cardH, 24, 26, 10, 0.22)
+	r.roundRect(cardX, cardY, cardW, cardH, 24, pcHex(0xffffff).withAlpha(0.075))
+	r.roundRectStroke(cardX, cardY, cardW, cardH, 24, 2, pcHex(0x8df2cc).withAlpha(0.55))
+	r.roundRect(cardX+26, cardY, 132, 3, 1.5, pcHex(0xb5ffdf).withAlpha(0.85))
+
+	r.drawTextTop("好友专属邀请码", cardX+28, cardY+18, 25, posterWeightBold, mint, "left")
+
+	codeRunes := []rune(strings.ToUpper(strings.TrimSpace(code)))
+	if len(codeRunes) > 12 {
+		codeRunes = codeRunes[:12]
+	}
+	if len(codeRunes) == 0 {
+		codeRunes = []rune("------")
+	}
+	gap := 12.0
+	tileW, tileH := 84.0, 86.0
+	if len(codeRunes) > 6 {
+		tileW = math.Max(40, (cardW-56-gap*float64(len(codeRunes)-1))/float64(len(codeRunes)))
+	}
+	tileY := cardY + 60
+	tileX := cardX + 28
+	fontSize := math.Min(56, tileW*0.72)
+	for i, ch := range codeRunes {
+		x := tileX + float64(i)*(tileW+gap)
+		r.roundRect(x, tileY, tileW, tileH, 16, pcHex(0xeffff7))
+		r.roundRectStroke(x, tileY, tileW, tileH, 16, 1.2, pcHex(0xffffff).withAlpha(0.85))
+		r.drawText(string(ch), x+tileW/2, tileY+tileH/2+fontSize*0.36, fontSize, posterWeightBlack, pcHex(0x083b2b), "center")
+	}
+
+	// QR card: quiet-zone-trimmed QR code filling the card width, with a more
+	// spacious, larger caption pair lifted higher; bottom aligns with invite card.
+	qx, qy, qw, qh := 696.0, 924.0, 312.0, 408.0
+	r.softShadow(qx, qy, qw, qh, 22, 28, 18, 0.34)
+	r.roundRect(qx, qy, qw, qh, 22, pcHex(0xf8fcfa))
+	qrSide := 290.0
+	qrX := qx + (qw-qrSide)/2
+	qrY := qy + 8
+	r.drawQRCode(qrX, qrY, qrSide)
+	r.drawTextTop("扫码开始做毕设", qx+qw/2, qrY+qrSide+8, 34, posterWeightBold, ink, "center")
+	r.drawTextTop("好友邀你享云备份", qx+qw/2, 1283, 22, posterWeightBold, pcHex(0x5a7067), "center")
+
+	// Lower-left copy block is painted after the cards so the QR card's soft
+	// shadow cannot dim the last glyph of the second line. The first line is
+	// smaller and centered over the invite card; the second line grows to meet
+	// the invite card's right border, with a clear gap between the two lines.
+	r.drawTextTopWithSoftShadow("拖完连线，直接导出", cardX+cardW/2, 1000, 48, posterWeightBold, white, "center", 0.68, 7, 0, 4)
+	line2Size := 47.9
+	line2W := r.measureText("可编译的", posterWeightBold, line2Size) +
+		r.measureText("单片机毕设", posterWeightBold, line2Size) +
+		r.measureText("完整工程", posterWeightBold, line2Size)
+	line2X := cardX + cardW - line2W + 2.4
+	r.drawMixedLineLeftShadowed([]struct {
 		text   string
 		weight int
 		size   float64
 		color  posterColor
 	}{
-		{"可编译的", posterWeightBold, 48, white},
-		{"单片机毕设", posterWeightBold, 48, mint},
-		{"完整工程", posterWeightBold, 48, white},
-	}, 72, 1440)
+		{"可编译的", posterWeightBold, line2Size, white},
+		{"单片机毕设", posterWeightBold, line2Size, mint},
+		{"完整工程", posterWeightBold, line2Size, white},
+	}, line2X, 1070, 0.68, 6, 0, 3)
 
-	// Feature pills (original OG copy).
-	pills := []string{"拖积木写逻辑", "AI 助手配外设", "导出 Keil 工程"}
-	px, py, ph := 72.0, 1538.0, 54.0
-	pillBg := posterColor{15.0 / 255, 47.0 / 255, 36.0 / 255, 225.0 / 255}
-	pillOutline := pcHex(0x8df2cc).withAlpha(62.0 / 255)
-	pillText := pcHex(0xd8f7eb)
-	for _, label := range pills {
-		tw := r.measureText(label, posterWeightMedium, 27)
-		pw := tw + 34
-		r.roundRect(px, py, pw, ph, 27, pillBg)
-		r.roundRectStroke(px, py, pw, ph, 27, 1, pillOutline)
-		r.drawText(label, px+17, py+ph/2+27*0.35, 27, posterWeightMedium, pillText, "left")
-		px += pw + 11
-	}
-
-	// Invite code strip integrated into the same visual language as the pills.
-	cardX, cardY, cardW, cardH := 72.0, 1602.0, 604.0, 136.0
-	r.roundRect(cardX, cardY, cardW, cardH, 18, pillBg)
-	r.roundRectStroke(cardX, cardY, cardW, cardH, 18, 1.2, pillOutline)
-	r.drawTextTop("好友专属邀请码", cardX+20, cardY+16, 22, posterWeightBold, mint, "left")
-	r.drawTextTop("注册时填写", cardX+cardW-20, cardY+18, 18, posterWeightRegular, pillText.withAlpha(0.85), "right")
-
-	codeRunes := []rune(strings.ToUpper(strings.TrimSpace(code)))
-	if len(codeRunes) > 8 {
-		codeRunes = codeRunes[:8]
-	}
-	slots := len(codeRunes)
-	if slots < 6 {
-		slots = 6
-	}
-	gap := 10.0
-	tileW, tileH := 62.0, 66.0
-	totalW := float64(slots)*tileW + float64(slots-1)*gap
-	if maxW := cardW - 40; totalW > maxW {
-		tileW = math.Max(36, (maxW-gap*float64(slots-1))/float64(slots))
-		totalW = float64(slots)*tileW + float64(slots-1)*gap
-	}
-	tileX := cardX + (cardW-totalW)/2
-	tileY := cardY + 46
-	fontSize := math.Min(40, tileW*0.68)
-	for i := 0; i < slots; i++ {
-		x := tileX + float64(i)*(tileW+gap)
-		r.roundRect(x, tileY, tileW, tileH, 12, pcHex(0xeffff7))
-		r.roundRectStroke(x, tileY, tileW, tileH, 12, 1.2, pcHex(0xffffff).withAlpha(0.85))
-		if i < len(codeRunes) {
-			r.drawText(string(codeRunes[i]), x+tileW/2, tileY+tileH/2+fontSize*0.36, fontSize, posterWeightBlack, ink, "center")
-		}
-	}
-
-	// QR card: larger code and a white card edge that hugs the QR + caption.
-	qx, qy, qw, qh := 704.0, 1372.0, 304.0, 366.0
-	r.softShadow(qx, qy, qw, qh, 24, 30, 20, 0.34)
-	r.roundRect(qx, qy, qw, qh, 24, pcHex(0xf8fcfa))
-	qrSide := 259.0
-	qrX := qx + (qw-qrSide)/2
-	qrY := qy + 20
-	r.drawQRCode(qrX, qrY, qrSide)
-	r.drawTextTop("扫码开始做毕设", qx+qw/2, qrY+qrSide+10, 28, posterWeightBold, ink, "center")
-	r.drawTextTop("注册时填写邀请码", qx+qw/2, qrY+qrSide+48, 21, posterWeightBold, pcHex(0x5a7067), "center")
-
-	// Footer: white lowercase URL on the left, matching call-to-action on the right.
-	r.fillRect(72, 1758, 936, 1, white.withAlpha(28.0/255))
-	r.drawTextTop("https://tilemcu.com", 72, 1766, 54, posterWeightBold, white, "left")
-	r.drawTextTop("无需下载 点击开搭", 1008, 1784, 36, posterWeightBold, white, "right")
+	// Footer: one quiet row matching the old closing slogan's tone, under the
+	// same long divider used at the top of the poster.
+	r.fillRect(72, 1360, 936, 1, white.withAlpha(28.0/255))
+	r.drawTextTop("Tilemcu.com", 72, 1364, 44, posterWeightBold, faint, "left")
+	r.drawTextTop("拖拽一下 开发如此简单", 1008, 1378, 30, posterWeightBold, faint, "right")
 }
 
 func renderInvitePoster(code string) (image.Image, []byte, error) {
@@ -930,7 +1079,7 @@ func renderInvitePoster(code string) (image.Image, []byte, error) {
 		return nil, nil, fmt.Errorf("生成邀请二维码失败：%w", err)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, posterWidth, posterHeight))
-	r := &posterRenderer{img: img, assets: assets, qr: qr.Bitmap()}
+	r := &posterRenderer{img: img, assets: assets, qr: trimQRQuietZone(qr.Bitmap())}
 	r.paintBackground()
 	r.paintHeader()
 	r.paintHero()

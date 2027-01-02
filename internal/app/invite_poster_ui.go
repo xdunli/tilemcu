@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 // is instant while the invite code is unchanged.
 type invitePosterState struct {
 	open        bool
+	actionsOpen bool
 	code        string
 	png         []byte
 	preview     *ui.Bitmap
@@ -37,7 +39,7 @@ func (a *App) openInvitePoster(code string) {
 		return
 	}
 	// Show the dialog immediately with a loading state; rasterizing and
-	// encoding a 1080×1920 poster takes a few hundred milliseconds.
+	// encoding a full-resolution poster takes a few hundred milliseconds.
 	st.open = true
 	st.code = code
 	st.generating = true
@@ -192,10 +194,35 @@ func (a *App) copyInvitePosterLink() {
 	a.toast("已复制带邀请码的注册链接")
 }
 
+func invitePosterSizeLabel() string {
+	return fmt.Sprintf("%d×%d", posterWidth, posterHeight)
+}
+
+func invitePosterPreviewHeight(width float32) float32 {
+	return (width-24)*float32(posterHeight)/float32(posterWidth) + 24
+}
+
 func (a *App) invitePosterPreview(c *ui.Context, p palette, st *invitePosterState, width, height float32) {
 	box := ui.Box(c).Width(width).Height(height).Radius(20).Background(ui.Hex("#081d16")).
 		Border(1, p.Border).Shadow(0, 18, 42, 0, ui.RGBA(0, 0, 0, 0.36)).
-		AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Clip()
+		AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Clip().
+		Label("邀请海报预览图")
+	posterMenu := func(m *ui.Menu) {
+		ready := len(st.png) > 0 && !st.generating
+		if menuItem(m, "save-line", "保存 PNG 海报").Disabled(!ready).Chosen() {
+			a.saveInvitePosterPNG()
+		}
+		if !isBrowserRuntime() {
+			if menuItem(m, "clipboard-line", "复制海报图片").Disabled(!ready).Chosen() {
+				a.copyInvitePosterImage()
+			}
+		}
+		if menuItem(m, "file-copy-line", "复制注册链接").Chosen() {
+			a.copyInvitePosterLink()
+		}
+	}
+	box = box.ContextMenu(posterMenu)
+	longPressed := box.LongPressed()
 	box.Children(func() {
 		if st.preview != nil {
 			imgW := width - 24
@@ -204,7 +231,11 @@ func (a *App) invitePosterPreview(c *ui.Context, p palette, st *invitePosterStat
 				imgH = height - 24
 				imgW = imgH * float32(posterWidth) / float32(posterHeight)
 			}
-			ui.Image(c, st.preview).Width(imgW).Height(imgH).Radius(12).Shadow(0, 8, 18, 0, ui.RGBA(0, 0, 0, 0.35))
+			img := ui.Image(c, st.preview).Width(imgW).Height(imgH).Radius(12).
+				Shadow(0, 8, 18, 0, ui.RGBA(0, 0, 0, 0.35)).ContextMenu(posterMenu)
+			if img.LongPressed() {
+				longPressed = true
+			}
 			return
 		}
 		if st.generating {
@@ -216,6 +247,9 @@ func (a *App) invitePosterPreview(c *ui.Context, p palette, st *invitePosterStat
 		}
 		ui.Icon(c, remixIcon("qr-scan-line")).FontSize(42).TextColor(p.Accent)
 	})
+	if longPressed && len(st.png) > 0 && !st.generating {
+		st.actionsOpen = true
+	}
 }
 
 func (a *App) invitePosterControls(c *ui.Context, p palette, st *invitePosterState, wide bool) {
@@ -274,7 +308,7 @@ func (a *App) invitePosterControls(c *ui.Context, p palette, st *invitePosterSta
 
 	// Actions.
 	actions := ui.Column(c).FillWidth().Gap(8).Children(func() {
-		saveBtn := primaryIconButton(c, "save-line", "保存 PNG 海报", "保存 1080×1920 PNG 到本地")
+		saveBtn := primaryIconButton(c, "save-line", "保存 PNG 海报", "保存 "+invitePosterSizeLabel()+" PNG 到本地")
 		if a.dialogBusy || st.generating || len(st.png) == 0 {
 			saveBtn = saveBtn.Disabled(true)
 		}
@@ -297,7 +331,7 @@ func (a *App) invitePosterControls(c *ui.Context, p palette, st *invitePosterSta
 			}
 		})
 		_ = secondary
-		note := "1080×1920 PNG，可直接发朋友圈、群聊或社区。"
+		note := invitePosterSizeLabel() + " PNG，可直接发朋友圈、群聊或社区。"
 		if isBrowserRuntime() {
 			note = "浏览器版点击「保存 PNG 海报」即可下载；桌面版还支持一键复制图片。"
 		}
@@ -330,6 +364,7 @@ func (a *App) invitePosterDialog(c *ui.Context, p palette) {
 			}
 			dialogHeader(c, p, "qr-scan-line", "邀请海报", hint, func() {
 				st.open = false
+				st.actionsOpen = false
 				a.redraw()
 			})
 			if st.err != "" && st.preview == nil {
@@ -344,7 +379,7 @@ func (a *App) invitePosterDialog(c *ui.Context, p palette) {
 				})
 			} else if wide {
 				ui.Row(c).Grow(1).FillWidth().Padding(6, 20, 6, 20).Gap(22).AlignItems(ui.Center).Children(func() {
-					a.invitePosterPreview(c, p, st, 344, 574)
+					a.invitePosterPreview(c, p, st, 388, invitePosterPreviewHeight(388))
 					ui.Column(c).Grow(1).FillHeight().Gap(13).Padding(2, 4, 2, 4).Children(func() {
 						a.invitePosterControls(c, p, st, true)
 					})
@@ -352,7 +387,7 @@ func (a *App) invitePosterDialog(c *ui.Context, p palette) {
 			} else {
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 					ui.Column(c).FillWidth().Padding(10, 16, 14, 16).Gap(14).AlignItems(ui.Center).Children(func() {
-						a.invitePosterPreview(c, p, st, 280, 498)
+						a.invitePosterPreview(c, p, st, 320, invitePosterPreviewHeight(320))
 						ui.Column(c).FillWidth().Gap(13).Children(func() {
 							a.invitePosterControls(c, p, st, false)
 						})
@@ -360,13 +395,67 @@ func (a *App) invitePosterDialog(c *ui.Context, p palette) {
 				})
 			}
 			dialogFooterRow(c, p, func() {
-				textT(c, "PNG 1080×1920 · 二维码已携带你的邀请码").FontSize(10.2).TextColor(p.Text3).SingleLine()
+				textT(c, "PNG "+invitePosterSizeLabel()+" · 二维码已携带你的邀请码").FontSize(10.2).TextColor(p.Text3).SingleLine()
 				ui.Box(c).Grow(1)
 				closeBtn := primaryIconButton(c, "check-line", "完成", "关闭邀请海报")
 				if closeBtn.Clicked() {
 					st.open = false
+					st.actionsOpen = false
 					a.redraw()
 				}
+			})
+		})
+	})
+	if !st.open {
+		return
+	}
+	a.invitePosterTouchActions(c, p, st)
+}
+
+// invitePosterTouchActions is the touch-friendly sheet opened by long-pressing
+// the poster preview. Desktop right-click uses the native ContextMenu instead.
+func (a *App) invitePosterTouchActions(c *ui.Context, p palette, st *invitePosterState) {
+	if !st.actionsOpen {
+		return
+	}
+	ready := len(st.png) > 0 && !st.generating
+	count := 2 // 保存 PNG / 取消
+	if !isBrowserRuntime() {
+		count++ // 复制海报图片
+	}
+	count++ // 复制注册链接
+	dialogBase(c, &st.actionsOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.55))
+		modalCard(c, panel, p, 344, 118+float32(count)*54)
+		panel.Children(func() {
+			dialogHeader(c, p, "qr-scan-line", "海报操作", "保存图片，或复制带邀请码的注册链接", func() {
+				st.actionsOpen = false
+			})
+			ui.Column(c).FillWidth().Grow(1).Padding(8, 16, 14, 16).Gap(8).Children(func() {
+				action := func(icon, label string, disabled bool, fn func()) {
+					b := buttonT(c, "").FillWidth().Height(46).Shrink(0).Padding(6, 12).Radius(10).Gap(10).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("长按海报："+label).
+						Background(p.Surface2).Border(1, p.Border)
+					if disabled {
+						b = b.Disabled(true)
+					}
+					b.Children(func() {
+						iconElem(c, icon, 17).TextColor(p.Accent)
+						textT(c, label).FontSize(13.5).TextColor(p.Text).SingleLine()
+					})
+					if b.Clicked() && !disabled {
+						st.actionsOpen = false
+						if fn != nil {
+							fn()
+						}
+					}
+				}
+				action("save-line", "保存 PNG 到本地…", !ready, a.saveInvitePosterPNG)
+				if !isBrowserRuntime() {
+					action("clipboard-line", "复制海报图片", !ready, a.copyInvitePosterImage)
+				}
+				action("file-copy-line", "复制注册链接", false, a.copyInvitePosterLink)
+				action("close-line", "取消", false, nil)
 			})
 		})
 	})
