@@ -160,6 +160,10 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return cliRunRenameVar(rest, stdout, stderr)
 	case "audit", "health":
 		return cliRunAudit(rest, stdout, stderr)
+	case "review", "hardware-review":
+		return cliRunReview(rest, stdout, stderr)
+	case "eco", "hardware-eco":
+		return cliRunECO(rest, stdout, stderr)
 	case "batch", "bulk":
 		return cliRunBatch(rest, stdout, stderr)
 	case "pinout", "wiring", "pinmap":
@@ -176,7 +180,7 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return cliRunWatch(rest, stdout, stderr)
 	case "import":
 		return cliRunImport(rest, stdout, stderr)
-	case "jlc":
+	case "jlc", "eda":
 		return cliRunJLC(rest, stdout, stderr)
 	case "flash":
 		return cliRunFlash(rest, stdout, stderr)
@@ -1278,12 +1282,32 @@ func cliRunImport(args []string, stdout, stderr io.Writer) int {
 	var p *Project
 	var report *ImportReport
 	if st.IsDir() {
-		p, report, err = ImportProjectFromFolder(input)
-	} else if isTileProjectFile(input) || strings.HasSuffix(strings.ToLower(input), ".json") {
+		if folderLooksLikeEDAProject(input) {
+			p, report, err = ImportEDAProjectFromFolder(input)
+		} else {
+			p, report, err = ImportProjectFromFolder(input)
+		}
+	} else if isTileProjectFile(input) {
 		p, err = OpenProjectFile(input)
 		if err == nil {
 			report = &ImportReport{Mode: "TileMCU 工程文件", Chip: p.Chip, FilesKept: len(p.ImportedFiles) + len(p.ImportedBin)}
 		}
+	} else if strings.HasSuffix(strings.ToLower(input), ".json") {
+		// 单个嘉立创EDA标准版 JSON 原理图与 TileMCU 工程同为 .json：先识别 EDA 原理图特征，再按 TileMCU 工程打开。
+		raw, readErr := os.ReadFile(input)
+		if readErr != nil {
+			err = readErr
+		} else if easyedaStdLooksLikeJSON(raw) {
+			name := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
+			p, report, err = ImportEDAProjectFromFiles(name, []ImportInput{{Path: filepath.Base(input), Data: raw}})
+		} else {
+			p, err = OpenProjectFile(input)
+			if err == nil {
+				report = &ImportReport{Mode: "TileMCU 工程文件", Chip: p.Chip, FilesKept: len(p.ImportedFiles) + len(p.ImportedBin)}
+			}
+		}
+	} else if isEDAProjectFile(input) {
+		p, report, err = ImportEDAProjectFromFolder(input)
 	} else if isImportableSourceFile(input) {
 		p, report, err = ImportSourceFile(input)
 	} else {
@@ -1313,6 +1337,12 @@ func cliRunImport(args []string, stdout, stderr io.Writer) int {
 	if _, err := os.Stat(outPath); err == nil && !parsed.set["force"] {
 		fmt.Fprintf(stderr, "错误：文件已存在：%s（加 --force 可覆盖）\n", outPath)
 		return 1
+	}
+	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintln(stderr, "错误：创建输出目录失败："+err.Error())
+			return 1
+		}
 	}
 	if _, _, err := SaveProjectFile(outPath, p); err != nil {
 		fmt.Fprintln(stderr, "错误：保存工程失败："+err.Error())
