@@ -55,6 +55,22 @@ type SDKPack struct {
 	HalMacro        string               `json:"-"`
 }
 
+// sdkPackIsAuxOnly reports packets that only carry auxiliary support
+// (SPL/FreeRTOS helper sources) rather than a chip/DFP target. They are kept
+// out of the chip SDK catalogue and resolved by their built-in descriptors on
+// demand, while still being indexed and served by cmd/sdkweb.
+func sdkPackIsAuxOnly(p *SDKPack) bool {
+	if p == nil || len(p.Targets) == 0 {
+		return false
+	}
+	for k := range p.Targets {
+		if !strings.HasPrefix(k, "__aux_") {
+			return false
+		}
+	}
+	return true
+}
+
 // EffectiveUpstreamURL returns the official vendor download URL recorded for
 // this SDK pack, falling back to Source when it already holds an HTTP(S) URL.
 func (p *SDKPack) EffectiveUpstreamURL() string {
@@ -319,12 +335,12 @@ func lookupDFPTarget(chipName string) (*sdkDFPHit, bool) {
 	defer sdkCacheMu.RUnlock()
 	cands := chipOrderableCandidates(up)
 	for _, cand := range cands {
-		if h, ok := sdkDFPIndex[cand]; ok {
+		if h, ok := sdkDFPIndex[cand]; ok && (h.diskOK || (h.pack != nil && strings.EqualFold(h.pack.HalFamily, "cmsis-catalog"))) {
 			return h, true
 		}
 	}
 	if tk := chipVendorDFPTargetAlias(up); tk != "" {
-		if h, ok := sdkDFPIndex[strings.ToUpper(tk)]; ok {
+		if h, ok := sdkDFPIndex[strings.ToUpper(tk)]; ok && (h.diskOK || (h.pack != nil && strings.EqualFold(h.pack.HalFamily, "cmsis-catalog"))) {
 			return h, true
 		}
 	}
@@ -347,7 +363,74 @@ func lookupDFPTarget(chipName string) (*sdkDFPHit, bool) {
 			}
 		}
 	}
+	// Vendor DFPs often use a base family device name (R7FA4M1AB,
+	// MM32F103C8T, K32L3A60xxx) while the catalog/order code appends the
+	// package/temperature/flash suffix (R7FA4M1AB3CFM, MM32F103C8T6,
+	// K32L3A60VPJ1A). Prefer the longest concrete prefix that still has real
+	// vendor files on disk, and accept variable-tail wildcard device templates
+	// such as K32L3A60xxx only as a family prefix.
+	var bestPrefix *sdkDFPHit
+	bestPrefixLen := 0
+	for key, h := range sdkDFPIndex {
+		if strings.ContainsAny(key, "X") {
+			continue
+		}
+		if len(key) < 8 || !strings.HasPrefix(up, key) || len(up) == len(key) {
+			continue
+		}
+		if !sdkOrderSuffixOK(up[len(key):]) {
+			continue
+		}
+		// A DFP target whose header/startup is missing on disk cannot build a
+		// real project (for example the metadata-only Renesas RA pack); let the
+		// caller fall back to the generic CMSIS catalog support instead.
+		if !h.diskOK {
+			continue
+		}
+		if len(key) > bestPrefixLen {
+			bestPrefix = h
+			bestPrefixLen = len(key)
+		}
+	}
+	if bestPrefix != nil {
+		return bestPrefix, true
+	}
+	var bestWild *sdkDFPHit
+	bestWildLen := 0
+	for _, pat := range sdkDFFPatterns {
+		if pat == nil || pat.pack == nil {
+			continue
+		}
+		key := strings.ToUpper(strings.TrimSpace(pat.key))
+		firstX := strings.IndexByte(key, 'X')
+		if firstX < 8 || firstX >= len(key) || !strings.HasPrefix(up, key[:firstX]) {
+			continue
+		}
+		if bestWild == nil || firstX > bestWildLen || (firstX == bestWildLen && pat.diskOK && !bestWild.diskOK) {
+			bestWild = pat
+			bestWildLen = firstX
+		}
+	}
+	if bestWild != nil {
+		return bestWild, true
+	}
 	return nil, false
+}
+
+// sdkOrderSuffixOK limits prefix-fallback matching to plausible package/
+// temperature/flash order-code suffixes (e.g. "6", "T6", "3CFM"), keeping
+// unrelated devices that merely share a vendor prefix from matching.
+func sdkOrderSuffixOK(suffix string) bool {
+	if suffix == "" || len(suffix) > 6 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
 }
 
 func sdkCandidateDirs() []string {
@@ -452,7 +535,7 @@ func LoadSDKPacks() []*SDKPack {
 	seen := map[string]bool{}
 	loaded := make([]*SDKPack, 0, len(sdkPacks))
 	addPack := func(p *SDKPack) {
-		if p == nil || seen[p.ID] {
+		if p == nil || seen[p.ID] || sdkPackIsAuxOnly(p) {
 			return
 		}
 		seen[p.ID] = true
@@ -619,6 +702,22 @@ func ResolveSDKPackForChip(chip *ChipSpec) (*SDKPack, string, SDKTarget, bool) {
 			if strings.HasPrefix(strings.ToUpper(chip.Name), strings.ToUpper(strings.TrimRight(k, "xX"))) {
 				return pack, k, target, true
 			}
+		}
+	}
+	// Catalog-only Cortex-M models whose vendor DFP is unavailable or
+	// incomplete still get a concrete ARM CMSIS standard project backed by the
+	// vendor catalogue pack (generated device.h + CMSIS core + startup/linker).
+	if strings.Contains(strings.ToLower(chip.Core), "cortex-m") {
+		vendor := strings.ToLower(strings.TrimSpace(chip.Vendor))
+		for _, pack := range packs {
+			if pack == nil || !strings.EqualFold(pack.HalFamily, "cmsis-catalog") {
+				continue
+			}
+			if vendor != "" && strings.ToLower(strings.TrimSpace(pack.Vendor)) != vendor {
+				continue
+			}
+			target := SDKTarget{Device: chip.Name, Header: "device.h", Core: chip.Core, FlashKB: chip.FlashKB, RAMKB: chip.RAMKB}
+			return pack, chip.Name, target, true
 		}
 	}
 	return nil, "", SDKTarget{}, false

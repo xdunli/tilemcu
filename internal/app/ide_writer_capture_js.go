@@ -2,6 +2,11 @@
 
 package app
 
+import (
+	"path"
+	"strings"
+)
+
 var activeIDEWriterCapture *ideWriterCapture
 
 func beginIDEWriterCapture() *ideWriterCapture {
@@ -101,7 +106,7 @@ func cubeIDEProjectFiles(p *Project, l platformLayout, linkerPath string) []Gene
 	return nil
 }
 
-func mounRiverProjectFiles(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string) []GeneratedFile {
+func mounRiverProjectFiles(p *Project, l platformLayout, linkerPath, march, abi string, includes, defines []string, usePrintfFloat ...bool) []GeneratedFile {
 	recordIDEWriterJob("mounriver", p, l, func(j *ideWriterJob) {
 		j.LinkerPath = linkerPath
 		j.March = march
@@ -122,6 +127,18 @@ func applyExtraIDEProject(p *Project, gen *GeneratedProject) {
 	}
 	proj := snapshotIDEProject(p)
 	layout := snapshotIDELayout(platformLayoutFor(p, gen.Files))
+	if target == "arduino" && projectIsESP8266ArduinoChip(p) {
+		activeIDEWriterCapture.ESP8266ComponentBSP = esp8266ArduinoComponentBSP(p)
+	}
+	if target == "arduino" && arduinoSTM32FamilyDefine(p) != "" {
+		for _, f := range gen.Files {
+			fp := strings.ReplaceAll(strings.TrimSpace(f.Path), "\\", "/")
+			if strings.EqualFold(path.Base(fp), "bsp_stm32.c") {
+				activeIDEWriterCapture.STM32ArduinoBSP = adaptSTM32ArduinoBSP(f.Content)
+				break
+			}
+		}
+	}
 	activeIDEWriterCapture.ExtraIDE = true
 	activeIDEWriterCapture.ExtraProject = &proj
 	activeIDEWriterCapture.ExtraLayout = &layout

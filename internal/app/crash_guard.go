@@ -28,6 +28,7 @@ func (a *App) recordRecoveredPanic(scope string, recovered any) {
 	if isBrowserRuntime() {
 		return
 	}
+	stack := string(debug.Stack())
 	dir := filepath.Join(tileMCUConfigDir(), "logs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
@@ -38,5 +39,6 @@ func (a *App) recordRecoveredPanic(scope string, recovered any) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "recovered panic (%s) at %s: %v\n%s\n",
-		scope, time.Now().Format(time.RFC3339), recovered, debug.Stack())
+		scope, time.Now().Format(time.RFC3339), recovered, stack)
+	a.reportCloudDiagnosticAsync("crash", fmt.Sprintf("recovered panic (%s): %v", scope, recovered), stack)
 }

@@ -215,9 +215,27 @@ func openBrowser(url string) {
 	}
 }
 
+func isLoopbackOrIPHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	return net.ParseIP(host) != nil
+}
+
 func newWebHandler(dir, entry string) http.Handler {
 	files := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 浏览器访问本地服务时 Host 必须是 localhost 或 IP 字面量，避免恶意域名
+		// 通过 DNS Rebinding 以同源身份读取本地页面或调用本地 AI 代理。
+		if !isLoopbackOrIPHost(r.Host) {
+			http.Error(w, "invalid host", http.StatusForbidden)
+			return
+		}
 		clean := path.Clean("/" + r.URL.Path)
 		if strings.Contains(clean, "..") {
 			http.Error(w, "bad path", http.StatusBadRequest)
@@ -279,6 +297,15 @@ func handleWebAIProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	rawAuth := strings.TrimSpace(r.Header.Get("Authorization"))
+	cloudToken := ""
+	if len(rawAuth) > 7 && strings.EqualFold(rawAuth[:7], "Bearer ") {
+		cloudToken = strings.TrimSpace(rawAuth[7:])
+	}
+	if cloudToken == "" {
+		writeWebAIError(w, http.StatusUnauthorized, "请先登录 TileMCU 账号后再使用内置 AI")
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1024*1024+1))
 	if err != nil || len(bytes.TrimSpace(body)) == 0 {
 		writeWebAIError(w, http.StatusBadRequest, "请求内容为空")
@@ -297,7 +324,7 @@ func handleWebAIProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	upstream := aiProxyEndpointLabel(aiProxyEndpoint)
 	started := time.Now()
-	status, respBody, err := aiChatHTTPPost(r.Context(), aiProxyEndpoint, "", body, true)
+	status, respBody, err := aiChatHTTPPostAuth(r.Context(), aiProxyEndpoint, "", body, true, cloudToken)
 	elapsed := time.Since(started)
 	if err != nil {
 		clientGone := r.Context().Err() != nil

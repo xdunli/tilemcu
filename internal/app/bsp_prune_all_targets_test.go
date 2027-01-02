@@ -88,6 +88,104 @@ func TestDFPCMSISBSPPrunedForProject(t *testing.T) {
 	}
 }
 
+func TestArchGCCBSPSoftPrunedForProject(t *testing.T) {
+	full := renameArchPortableSymbols(bspRiscvSoftSource)
+	if len(renameArchPortableSymbols(bspRiscvSoftSource)) < 4096 {
+		t.Fatal("missing bsp_riscv_soft.c template asset")
+	}
+	p := NewProject("arch-prune-dht", "CH32V203C8T6")
+	p.Settings.TargetPlatform = "mounriver"
+	addComponentInitBlock(p, "dht", "DHT11", "PA0")
+	gp := GenerateProjectForTarget(p)
+	bsp := generatedFileContent(gp, "Core/Src/bsp_soft.c")
+	if bsp == "" {
+		t.Fatal("arch GCC export missing Core/Src/bsp_soft.c")
+	}
+	if len(bsp) >= len(full)/2 {
+		t.Fatalf("bsp_soft.c was not pruned: before=%d after=%d", len(full), len(bsp))
+	}
+	if !cBracesOutsideLiteralsBalanced(bsp) {
+		t.Fatal("pruned bsp_soft.c has unbalanced braces")
+	}
+	for _, unwanted := range []string{"bsp_lvgl_init", "bsp_scope_capture", "bsp_wifimesh_init", "bsp_car_init"} {
+		if strings.Contains(bsp, unwanted) {
+			t.Fatalf("pruned bsp_soft.c still contains unused software layer %q", unwanted)
+		}
+	}
+	if !strings.Contains(bsp, "void bsp_wave_tick_hook(void)") {
+		t.Fatal("pruned bsp_soft.c dropped tick hook still called by bsp_arch.c")
+	}
+}
+
+func findGeneratedBySuffix(gp *GeneratedProject, suffix string) string {
+	if gp == nil {
+		return ""
+	}
+	for _, f := range gp.Files {
+		if strings.HasSuffix(strings.ReplaceAll(f.Path, "\\", "/"), suffix) {
+			return f.Content
+		}
+	}
+	return ""
+}
+
+func TestESP8266ArduinoBSPComponentsPruned(t *testing.T) {
+	p := NewProject("esp-prune-dht", "ESP8266EX")
+	p.Settings.TargetPlatform = "arduino"
+	addComponentInitBlock(p, "dht", "DHT11", "GPIO2")
+	gp := GenerateProjectForTarget(p)
+	bsp := findGeneratedBySuffix(gp, "/bsp_components.c")
+	if bsp == "" {
+		t.Fatal("ESP8266 Arduino export missing bsp_components.c")
+	}
+	if len(bsp) >= len(bspCMSISSource)/2 {
+		t.Fatalf("ESP8266 Arduino bsp_components.c was not pruned: before=%d after=%d", len(bspCMSISSource), len(bsp))
+	}
+	if !cBracesOutsideLiteralsBalanced(bsp) {
+		t.Fatal("pruned ESP8266 bsp_components.c has unbalanced braces")
+	}
+	for _, unwanted := range []string{"case BSP_COMP_ID_IMU:", "bsp_t7_active_chip_", "bsp_gap_catalog_models"} {
+		if strings.Contains(bsp, unwanted) {
+			t.Fatalf("pruned ESP8266 bsp_components.c still contains unused driver %q", unwanted)
+		}
+	}
+}
+
+func TestESPIDFBSPComponentsPruned(t *testing.T) {
+	p := NewProject("esp-idf-prune-dht", "ESP32-S3")
+	p.Settings.TargetPlatform = "makefile"
+	addComponentInitBlock(p, "dht", "DHT11", "GPIO4")
+	gp := GenerateProjectForTarget(p)
+	bsp := findGeneratedBySuffix(gp, "Core/Src/bsp_components.c")
+	if bsp == "" {
+		// ESP-IDF uses esp-idf target naming; keep a clear failure listing files.
+		var paths []string
+		for _, f := range gp.Files {
+			paths = append(paths, f.Path)
+		}
+		t.Fatalf("ESP-IDF export missing Core/Src/bsp_components.c; files=%v", paths)
+	}
+	if len(bsp) >= len(bspCMSISSource)/2 {
+		t.Fatalf("ESP-IDF bsp_components.c was not pruned: before=%d after=%d", len(bspCMSISSource), len(bsp))
+	}
+	if !cBracesOutsideLiteralsBalanced(bsp) {
+		t.Fatal("pruned ESP-IDF bsp_components.c has unbalanced braces")
+	}
+	for _, unwanted := range []string{"case BSP_COMP_ID_IMU:", "bsp_t7_active_chip_", "bsp_gap_catalog_models"} {
+		if strings.Contains(bsp, unwanted) {
+			t.Fatalf("pruned ESP-IDF bsp_components.c still contains unused driver %q", unwanted)
+		}
+	}
+	hooks := findGeneratedBySuffix(gp, "Core/Src/esp_idf_bsp_hooks.c")
+	if hooks == "" || !strings.Contains(hooks, "bsp_hw_gpio_present") || !strings.Contains(hooks, "bsp_hw_spi_transfer") {
+		t.Fatal("ESP-IDF export missing hardware hook implementations")
+	}
+	port := findGeneratedBySuffix(gp, "Core/Src/esp_idf_port.c")
+	if strings.Contains(port, "void bsp_platform_init(void)") && strings.Contains(bsp, "void bsp_platform_init(void)") {
+		t.Fatal("ESP-IDF bsp_components.c duplicates esp_idf_port.c platform init")
+	}
+}
+
 func TestTilePlatformPrunedForProject(t *testing.T) {
 	full := lazyChunkString(lazyAssetKindCodegenTemplates, "tilePlatformSource")
 	if full == "" {

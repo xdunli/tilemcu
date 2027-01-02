@@ -14,8 +14,8 @@ func (a *App) mobileContextDialog(c *ui.Context, p palette) {
 	if !a.mobileContextOpen {
 		return
 	}
-	selCount := len(a.selectedBlockSet())
-	edgeCount := len(a.selectedEdgeSet())
+	selCount := a.selectedBlockCount()
+	edgeCount := a.selectedEdgeCount()
 	hint := "当前没有选中代码块"
 	if selCount == 1 {
 		label := "代码块"
@@ -54,7 +54,7 @@ func (a *App) mobileContextDialog(c *ui.Context, p palette) {
 		actionCount++ // 全选
 	}
 
-	ui.DialogBase(c, &a.mobileContextOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.mobileContextOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.5))
 		modalCard(c, panel, p, 344, 118+float32(actionCount)*54)
 		panel.Children(func() {

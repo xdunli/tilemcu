@@ -179,17 +179,11 @@ func (a *App) installToHomeAction() {
 }
 
 func (a *App) mobileHeader(c *ui.Context, p palette) {
-	winW, _ := c.Size()
 	ui.Row(c).FillWidth().Height(48).Shrink(0).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(p.Surface).Children(func() {
-		if brandLogo != nil {
-			ui.Image(c, brandLogo).Width(26).Height(26).Shrink(0).Tooltip(T("TileMCU · 拖拽一下 开发如此简单"))
-		} else {
-			ui.Box(c).Width(26).Height(26).Radius(7).Shrink(0).Background(p.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				textT(c, "T").FontSize(14).Bold().TextColor(ui.Hex("#ffffff"))
-			})
-		}
-		if winW >= 370 {
-			textT(c, "TileMCU").FontSize(13.5).Bold().TextColor(p.Text).Shrink(0).SingleLine()
+		// 移动端统一隐藏 LOGO 与品牌标题，页眉直接进入导览台与工程操作。
+		homeBtn := iconOnlyButton(c, "dashboard-line", "返回工程导览台").Width(32).Height(32).Radius(8)
+		if homeBtn.Clicked() {
+			a.returnToHome()
 		}
 		projLabel := strings.TrimSpace(a.proj.Name)
 		if projLabel == "" {
@@ -299,8 +293,8 @@ func (a *App) mobileNavBar(c *ui.Context, p palette) {
 				Label("底部导航：" + tb.label).Tooltip("切换到「" + tb.label + "」")
 			if active {
 				btn = btn.Background(p.AccentSoft)
-			} else if btn.Hovered() {
-				btn = btn.Background(p.Hover)
+			} else {
+				hoverBg(btn, p.Hover, 10)
 			}
 			if btn.Clicked() {
 				switch tb.key {
@@ -367,7 +361,8 @@ func (a *App) mobileCanvasControls(c *ui.Context, p palette) {
 			b.Children(func() {
 				ui.Icon(c, remixIcon(iconName)).FontSize(17).TextColor(p.Text2)
 			})
-			_ = b
+			b = colorsOnly(b)
+			_ = pressState(b, b.Pressed(), 0.04)
 		}
 		btn("zoom-out-line", "缩小画布", "缩小画布", func() { zoomStep(0.85) })
 		ui.Box(c).Width(42).Height(34).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -399,7 +394,8 @@ func (a *App) mobileCodeTab(c *ui.Context, p palette, paths []string, byPath map
 				textT(c, a.genFile).Font(monoFont).FontSize(10.6).TextColor(p.Text).Grow(1).SingleLine()
 				textT(c, fmt.Sprintf("%d 个文件", len(paths))).FontSize(9.5).TextColor(p.Text3).Shrink(0).SingleLine()
 			})
-			_ = pick
+			pick = colorsOnly(pick)
+			_ = pressState(pick, pick.Pressed(), 0.03)
 			copyBtn := iconOnlyButton(c, "file-copy-line", "复制当前生成文件全文").Width(34).Height(34).Radius(8).Border(1, p.Border).Background(p.Surface2).Label(T("复制生成文件"))
 			if copyBtn.Clicked() {
 				mygo.Clipboard.WriteText(content)
@@ -438,7 +434,7 @@ func (a *App) mobileCodePickerDialog(c *ui.Context, p palette) {
 		}
 		sortGeneratedPaths(paths)
 	}
-	ui.DialogBase(c, &a.mobileFilePickerOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c, &a.mobileFilePickerOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.52))
 		modalCard(c, panel, p, 420, 620)
 		panel.Children(func() {

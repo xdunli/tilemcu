@@ -81,6 +81,7 @@ func (a *App) windowTitleBar(c *ui.Context, p palette) {
 					ui.Box(c).Width(logoH).Height(logoH).Radius(5).Background(p.Accent).Shrink(0)
 				}
 				textT(c, "TileMCU").FontSize(12).Bold().TextColor(p.Text2).SingleLine()
+				a.updateCapsule(c, p)
 			})
 		})
 		return
@@ -94,6 +95,7 @@ func (a *App) windowTitleBar(c *ui.Context, p palette) {
 			ui.Box(c).Width(18).Height(18).Radius(5).Background(p.Accent).Shrink(0)
 		}
 		textT(c, "TileMCU").FontSize(12).Bold().TextColor(p.Text2).SingleLine()
+		a.updateCapsule(c, p)
 		ui.Box(c).Grow(1).Height(1)
 		a.windowControlButtons(c, p)
 	})

@@ -10,6 +10,7 @@ import (
 // phone viewport, deletes the selected block, and closes itself afterwards.
 func TestMobileContextDialogDeleteBlock(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Frame()
 
@@ -52,6 +53,7 @@ func TestMobileContextDialogDeleteBlock(t *testing.T) {
 // sheet without modifying the project, and empty selection offers select-all.
 func TestMobileContextDialogCancelAndEmptySelection(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Frame()
 

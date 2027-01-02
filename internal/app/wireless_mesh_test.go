@@ -148,8 +148,8 @@ func TestLoRaGatewayCodegenAndHostCompile(t *testing.T) {
 func TestWiFiMeshCodegenAndHostCompile(t *testing.T) {
 	blocks := []*Block{
 		{Type: "wifimesh.init", Params: map[string]string{
-			"mesh_id": "C0FFEE", "channel": "1", "router_ssid": "Hi90",
-			"router_password": "10241024", "ap_password": "tilemcu123",
+			"mesh_id": "C0FFEE", "channel": "1", "router_ssid": "YOUR_WIFI_SSID",
+			"router_password": "YOUR_WIFI_PASSWORD", "ap_password": "CHANGE_ME_MESH",
 			"root_mode": "固定为根节点", "max_layer": "6", "timeout_ms": "15000", "variable": "mesh_ok",
 		}},
 		{Type: "wifimesh.send", Params: map[string]string{
@@ -165,7 +165,7 @@ func TestWiFiMeshCodegenAndHostCompile(t *testing.T) {
 	all := generatedAllText(gp)
 	for _, want := range []string{
 		"#define TILE_USES_WIFI_MESH 1",
-		"tile_wifimesh_init(\"C0FFEE\", 1, \"Hi90\", \"10241024\", \"tilemcu123\", 1, 6, 15000)",
+		"tile_wifimesh_init(\"C0FFEE\", 1, \"YOUR_WIFI_SSID\", \"YOUR_WIFI_PASSWORD\", \"CHANGE_ME_MESH\", 1, 6, 15000)",
 		"tile_wifimesh_send(mesh_tx_data, mesh_tx_len, 2, \"001122334455\")",
 		"tile_wifimesh_poll()",
 		"tile_wifimesh_copy_msg(mesh_msg,",

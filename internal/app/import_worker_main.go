@@ -51,6 +51,12 @@ func runImportWorkerRequest(req importWorkerRequest) (resp importWorkerResponse)
 			return importWorkerResponse{Error: err.Error()}
 		}
 		return importWorkerResponse{Project: proj, Report: report}
+	case "jlc":
+		proj, report, err := ImportJLCEDAProjectFromFiles(req.Name, req.Files)
+		if err != nil {
+			return importWorkerResponse{Error: err.Error()}
+		}
+		return importWorkerResponse{Project: proj, Report: report}
 	default:
 		return importWorkerResponse{Error: "未知的导入请求类型：" + req.Mode}
 	}

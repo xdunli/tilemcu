@@ -92,7 +92,7 @@ func runIDEWriterRequest(req ideWriterRequest) ideWriterResponse {
 				addOut(f)
 			}
 		case "mounriver":
-			for _, f := range mounRiverProjectFiles(p, l, job.LinkerPath, job.March, job.ABI, job.Includes, job.Defines) {
+			for _, f := range mounRiverProjectFiles(p, l, job.LinkerPath, job.March, job.ABI, job.Includes, job.Defines, generatedFilesNeedPrintfFloat(req.Files)) {
 				addOut(f)
 			}
 		default:
@@ -119,6 +119,8 @@ func runIDEWriterRequest(req ideWriterRequest) ideWriterResponse {
 		if req.ExtraLayout != nil {
 			workerExtraLayout = layoutFromIDESnapshot(*req.ExtraLayout)
 		}
+		workerESP8266ComponentBSP = req.ESP8266ComponentBSP
+		workerSTM32ArduinoBSP = req.STM32ArduinoBSP
 		p := projectFromIDESnapshot(*req.ExtraProject)
 		gen := &GeneratedProject{
 			Files:        append([]GeneratedFile{}, baseFiles...),

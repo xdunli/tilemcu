@@ -38,6 +38,7 @@ func TestHeadlessServerServesBrowserBundle(t *testing.T) {
 	h := newWebHandler(dir, filepath.Join(dir, webEntryFile))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "127.0.0.1:8080"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "tilemcu-web-test") {
@@ -47,7 +48,16 @@ func TestHeadlessServerServesBrowserBundle(t *testing.T) {
 		t.Fatalf("index content-type=%q", ct)
 	}
 
+	badHostReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	badHostReq.Host = "evil.example.com:8080"
+	badHostRec := httptest.NewRecorder()
+	h.ServeHTTP(badHostRec, badHostReq)
+	if badHostRec.Code != http.StatusForbidden {
+		t.Fatalf("rebinding host status=%d, want 403", badHostRec.Code)
+	}
+
 	req = httptest.NewRequest(http.MethodGet, "/"+webEntryFile, nil)
+	req.Host = "localhost:8080"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	body, _ := io.ReadAll(rec.Result().Body)
@@ -56,6 +66,7 @@ func TestHeadlessServerServesBrowserBundle(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/wasm_exec.js", nil)
+	req.Host = "127.0.0.1:8080"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "loader") {
@@ -122,6 +133,11 @@ func newGateTestProxy(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if got := r.Header.Get("Authorization"); got != "Bearer test-cloud-token" {
+			t.Errorf("built-in proxy must forward cloud account token, got %q", got)
+			http.Error(w, "missing cloud auth", http.StatusUnauthorized)
+			return
+		}
 		switch r.URL.Path {
 		case aiGateChallengePath:
 			if r.Method != http.MethodGet || r.Header.Get(aiGateClientHeader) != aiGateClientDesktop {
@@ -135,9 +151,6 @@ func newGateTestProxy(t *testing.T) *httptest.Server {
 				t.Errorf("chat request method=%s client=%q", r.Method, r.Header.Get(aiGateClientHeader))
 				http.Error(w, "bad chat request", http.StatusForbidden)
 				return
-			}
-			if got := r.Header.Get("Authorization"); got != "" {
-				t.Errorf("built-in proxy must not forward caller Authorization, got %q", got)
 			}
 			body, _ := io.ReadAll(r.Body)
 			token := r.Header.Get(aiGateHeaderName)
@@ -166,6 +179,7 @@ func TestWebAIProxyForwardsSuccessAndWritesLog(t *testing.T) {
 	withGateTestProxy(t, proxy.URL+"/api/ai/chat")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat", strings.NewReader(`{"model":"test-model","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer test-cloud-token")
 	rec := httptest.NewRecorder()
 	handleWebAIProxy(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"content":"OK"`) {
@@ -179,8 +193,15 @@ func TestWebAIProxyForwardsSuccessAndWritesLog(t *testing.T) {
 	if !strings.Contains(logText, "代理完成") || !strings.Contains(logText, "status=200") || !strings.Contains(logText, "test-model") {
 		t.Fatalf("unexpected AI proxy log: %s", logText)
 	}
-	if strings.Contains(logText, "test-key") {
-		t.Fatalf("AI proxy log leaked API key: %s", logText)
+	if strings.Contains(logText, "test-key") || strings.Contains(logText, "test-cloud-token") {
+		t.Fatalf("AI proxy log leaked credential: %s", logText)
+	}
+
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/ai/chat", strings.NewReader(`{"model":"test-model","messages":[]}`))
+	unauthRec := httptest.NewRecorder()
+	handleWebAIProxy(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("proxy without login status=%d body=%q", unauthRec.Code, unauthRec.Body.String())
 	}
 }
 
@@ -193,6 +214,7 @@ func TestWebAIProxyConnectionFailureIsLoggedWithReason(t *testing.T) {
 	withGateTestProxy(t, deadURL)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat", strings.NewReader(`{"model":"test-model","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer test-cloud-token")
 	rec := httptest.NewRecorder()
 	handleWebAIProxy(rec, req)
 	if rec.Code != http.StatusBadGateway {

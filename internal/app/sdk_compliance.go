@@ -53,6 +53,26 @@ func insertTileMCUModNotice(content, commentStyle, baseVendorFile string, pack *
 	return prefix + lineEnding + lineEnding + notice + lineEnding + lineEnding + suffix
 }
 
+// appendTileMCUModNotice appends the modification notice after the vendor
+// content. Use this for startup/linker scripts where the original vendor file
+// must remain byte-for-byte at the top (and where inserting a comment inside a
+// vector table/header would break prefix-based provenance checks).
+func appendTileMCUModNotice(content, commentStyle, baseVendorFile string, pack *SDKPack, changes []string) string {
+	if len(changes) == 0 || strings.TrimSpace(content) == "" {
+		return content
+	}
+	if strings.Contains(content, "[TileMCU Modification Notice]") {
+		return content
+	}
+	lineEnding := "\n"
+	if strings.Contains(content, "\r\n") {
+		lineEnding = "\r\n"
+	}
+	notice := formatTileMCUModNotice(commentStyle, baseVendorFile, pack, changes, lineEnding)
+	trimmed := strings.TrimRight(content, " \t\r\n")
+	return trimmed + lineEnding + lineEnding + notice + lineEnding
+}
+
 func formatTileMCUModNotice(commentStyle, baseVendorFile string, pack *SDKPack, changes []string, nl string) string {
 	upstream := ""
 	if pack != nil {
@@ -413,7 +433,7 @@ func buildThirdPartyNotices(pack *SDKPack, legalFiles, keptModules, prunedModule
 
 	if len(keptModules) > 0 || len(prunedModules) > 0 {
 		b.WriteString("## On-Demand Driver Pruning (Build & Export Size Control)\n\n")
-		b.WriteString("To reduce exported project size and build time without altering vendor source code, TileMCU includes only the vendor driver `.c` modules used by this project and enables linker section garbage collection (`-ffunction-sections -fdata-sections -Wl,--gc-sections` / Keil `--split_sections`).\n\n")
+		b.WriteString("To reduce exported project size and build time without altering vendor source code, TileMCU includes only the vendor driver `.c` modules used by this project and enables linker section garbage collection (`-ffunction-sections -fdata-sections -Wl,--gc-sections` / Keil `One ELF Section per Function`).\n\n")
 		if len(keptModules) > 0 {
 			sortedKept := append([]string(nil), keptModules...)
 			sort.Strings(sortedKept)

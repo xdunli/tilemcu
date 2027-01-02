@@ -19,15 +19,15 @@ func TestESP8266ReviewIntegrity(t *testing.T) {
 	for _, d := range defs {
 		byType[d.Type] = d
 	}
-	atTypes := []string{"at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.command", "at.on_urc"}
+	atTypes := []string{"at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.command", "at.on_urc", "at.http_request", "at.http_poll"}
 	atCount := 0
 	for typ := range byType {
 		if strings.HasPrefix(typ, "at.") {
 			atCount++
 		}
 	}
-	if atCount != 6 {
-		t.Fatalf("AT block count = %d, want 6", atCount)
+	if atCount != 8 {
+		t.Fatalf("AT block count = %d, want 8 (6 existing + at.http_request/at.http_poll)", atCount)
 	}
 	for _, typ := range atTypes {
 		d := byType[typ]

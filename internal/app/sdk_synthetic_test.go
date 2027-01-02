@@ -99,7 +99,7 @@ func TestCH32V203C8T6RiscvSupportAndProject(t *testing.T) {
 		}
 	}
 	linker := files["Core/Linker/generated_flash.ld"]
-	for _, want := range []string{"OUTPUT_ARCH(riscv)", "ENTRY(_start)", "ORIGIN = 0x00000000", "LENGTH = 224K", "LENGTH = 20K"} {
+	for _, want := range []string{"OUTPUT_ARCH(riscv)", "ENTRY(_start)", "ORIGIN = 0x00000000", "LENGTH = 64K", "LENGTH = 20K"} {
 		if !strings.Contains(linker, want) {
 			t.Errorf("linker script missing %q:\n%s", want, linker)
 		}

@@ -643,10 +643,52 @@ func pruneBSPForProject(src string, p *Project) string {
 	if cBracesOutsideLiteralsBalanced(out) == false {
 		return src
 	}
+	out = pruneBSPUnusedATHTTPRuntime(out, p)
 	if out != src {
 		out = quietPrunedBSPWarnings(out)
 	}
 	return out
+}
+
+// pruneBSPUnusedATHTTPRuntime strips the Ai-M61/ESP AT HTTP helper block from
+// bsp_arch.c unless the project actually uses at.http_request / at.http_poll.
+// The block is non-static (called from main.c), so normal static-function
+// reachability pruning would otherwise keep its 1KB state/buffers and code in
+// every CH32V/CMSIS export and eat scarce 64KB Flash headroom.
+func pruneBSPUnusedATHTTPRuntime(src string, p *Project) string {
+	if src == "" || p == nil {
+		return src
+	}
+	used := false
+	for _, r := range p.Routines {
+		for _, b := range r.Blocks {
+			if b.Disabled {
+				continue
+			}
+			typ := blockBaseType(b.Type)
+			if typ == "at.http_request" || typ == "at.http_poll" {
+				used = true
+				break
+			}
+		}
+		if used {
+			break
+		}
+	}
+	if used {
+		return src
+	}
+	startMarker := "/* ===== Ai-M61-32S / ESP AT HTTP 非阻塞收发 =====\n"
+	start := strings.Index(src, startMarker)
+	if start < 0 {
+		return src
+	}
+	endMarker := "/* ===== I2C / SPI / ADC / PWM / system config ===== */"
+	relEnd := strings.Index(src[start:], endMarker)
+	if relEnd < 0 {
+		return src
+	}
+	return src[:start] + src[start+relEnd:]
 }
 
 // pruneBSPDeadGapDispatch removes the unconditional gap dispatch calls used by

@@ -177,6 +177,12 @@ func (a *App) flushAutoSave() bool {
 // restores it into the app as an unsaved project. It returns true when a draft
 // was recovered.
 func (a *App) restoreRecoveredDraft() bool {
+	// 上一次是正常关闭（包括在导览台直接关闭窗口）时，即使清理竞态留下了
+	// 自动保存草稿，也不能把它当成崩溃恢复：正常关闭后必须进入导览台。
+	if rec, ok := loadLastSessionRecord(); ok && rec.NormalClose {
+		a.clearAutoSaveDraft()
+		return false
+	}
 	raw, err := readAutoSaveDraftRaw()
 	if err != nil {
 		return false
