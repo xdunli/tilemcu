@@ -2,11 +2,11 @@
 
 package app
 
-// buildESP32WeatherTemplate 复刻 esp32 + LVGL 心知天气桌面摆件工程：
-// WiFi STA → ip-api 定位 → 心知天气实时接口 → cJSON 解析 → LVGL 240x240 三标签天气卡片。
+// buildESP32WeatherTemplate 复刻 esp32 + LVGL 实时天气桌面摆件工程：
+// WiFi STA → ip-api 定位 → TileMCU 天气接口（服务端代理）→ cJSON 解析 → LVGL 240x240 三标签天气卡片。
 func buildESP32WeatherTemplate() *Project {
 	p := NewProject("esp32-lvgl-seniverse-weather", "ESP32-S3")
-	p.Description = "基于 ESP32-S3 + ESP-IDF + LVGL 8.3 的心知天气桌面显示摆件：ST7789 240×240 SPI 屏，WiFi STA 连接热点，先请求 ip-api 定位，再请求心知天气实时接口，用 cJSON 解析城市、温度与更新时间，LVGL 显示天气卡片、时间、温度与中文城市名。"
+	p.Description = "基于 ESP32-S3 + ESP-IDF + LVGL 8.3 的实时天气桌面显示摆件：ST7789 240×240 SPI 屏，WiFi STA 连接热点，先请求 ip-api 定位，再请求 TileMCU 天气接口，用 cJSON 解析城市、温度与更新时间，LVGL 显示天气卡片、时间、温度与中文城市名。"
 	p.Settings.TargetPlatform = "makefile"
 
 	main := p.Main()
@@ -44,12 +44,12 @@ func buildESP32WeatherTemplate() *Project {
 
 	p.AddVariable("wifi_ok", "int", "0", "WiFi STA 连接结果 1=成功 0=失败")
 	p.AddVariable("location_ok", "int", "0", "ip-api 定位请求结果 1=成功")
-	p.AddVariable("weather_ok", "int", "0", "心知天气接口请求结果 1=成功")
+	p.AddVariable("weather_ok", "int", "0", "TileMCU 天气接口请求结果 1=成功")
 	p.AddVariable("weather_ready", "int", "0", "天气数据已解析，等待 LVGL 主循环刷新")
 
 	// ---------------- 联网与天气数据获取 ----------------
 	wifi := addBlock("wifi.sta_connect", "连接 WiFi（ESP32-S3 STA）", 40, 40, map[string]string{
-		"ssid": "Hi90", "password": "10241024", "timeout_ms": "20000", "variable": "wifi_ok",
+		"ssid": "YOUR_WIFI_SSID", "password": "YOUR_WIFI_PASSWORD", "timeout_ms": "20000", "variable": "wifi_ok",
 	})
 	wifiIf := addBlock("flow.if", "WiFi 已连接？", 300, 40, map[string]string{
 		"condition": "wifi_ok == 1",
@@ -68,9 +68,9 @@ func buildESP32WeatherTemplate() *Project {
 		"json": "location_resp", "path": "city", "save_to": "ip_city",
 		"after": "", "until": "", "variable": "json_ok",
 	})
-	weatherHTTP := addBlock("http.request", "POST 心知天气实时天气", 820, 370, map[string]string{
+	weatherHTTP := addBlock("http.request", "POST TileMCU 天气实时接口", 820, 370, map[string]string{
 		"method": "POST",
-		"url":    "https://api.seniverse.com/v3/weather/now.json?key=YOUR_SENIVERSE_KEY&location=maoming&language=zh-Hans&unit=c",
+		"url":    "https://api.tilemcu.com/api/weather/now?location=maoming&language=zh-Hans&unit=c",
 		"body":   "", "timeout_ms": "10000", "save_to": "weather_resp", "variable": "weather_ok",
 	})
 	weatherIf := addBlock("flow.if", "天气请求成功？", 820, 480, map[string]string{
@@ -164,11 +164,11 @@ func buildESP32WeatherTemplate() *Project {
 func init() {
 	presetProjectTemplateMeta = append(presetProjectTemplateMeta, ProjectTemplate{
 		ID:          "pro-esp32-lvgl-seniverse-weather",
-		Name:        "ESP32 心知天气 LVGL 桌面天气屏（ESP-IDF + ST7789 + WiFi + HTTP + cJSON）",
+		Name:        "ESP32 实时天气 LVGL 桌面天气屏（ESP-IDF + ST7789 + WiFi + HTTP + cJSON）",
 		Category:    TemplateCategoryProjects,
 		Badge:       "LVGL天气屏",
 		Chip:        "ESP32-S3",
-		Description: "复刻 lvgl-seniverse-weather-screen-esp32 工程：ESP32-S3 + ESP-IDF 原生块，ST7789 240×240（SPI3：SCK GPIO12 / MOSI GPIO13 / CS GPIO46 / DC GPIO10 / RST GPIO42 / BL GPIO3，偏移 80,0，反色+XY交换+X镜像）；WiFi STA 连接后调用 ip-api 定位与心知天气接口，cJSON 解析城市/温度/更新时间，LVGL 8.3 显示天气卡片背景与时间、温度、城市三标签；导出为完整 ESP-IDF CMake 工程（含 LVGL 8.3.11、esp_lvgl_port 1.4.0、sdkconfig.defaults 与 idf.py 构建脚本）。",
+		Description: "复刻 lvgl-seniverse-weather-screen-esp32 工程：ESP32-S3 + ESP-IDF 原生块，ST7789 240×240（SPI3：SCK GPIO12 / MOSI GPIO13 / CS GPIO46 / DC GPIO10 / RST GPIO42 / BL GPIO3，偏移 80,0，反色+XY交换+X镜像）；WiFi STA 连接后调用 ip-api 定位与 TileMCU 天气接口，cJSON 解析城市/温度/更新时间，LVGL 8.3 显示天气卡片背景与时间、温度、城市三标签；导出为完整 ESP-IDF CMake 工程（含 LVGL 8.3.11、esp_lvgl_port 1.4.0、sdkconfig.defaults 与 idf.py 构建脚本）。",
 		Build:       presetJSONBuilder("pro-esp32-lvgl-seniverse-weather"),
 	})
 }

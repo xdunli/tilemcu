@@ -224,8 +224,8 @@ func BuildWiFiMeshTemplate() *Project {
 		b.p.AddVariable(v.Name, v.Type, v.Init, v.Comment)
 	}
 	init := b.add("wifimesh.init", "初始化 ESP-WIFI-MESH", map[string]string{
-		"mesh_id": "C0FFEE", "channel": "1", "router_ssid": "Hi90", "router_password": "10241024",
-		"ap_password": "tilemcu123", "root_mode": "自动选举根节点", "max_layer": "6",
+		"mesh_id": "C0FFEE", "channel": "1", "router_ssid": "YOUR_WIFI_SSID", "router_password": "YOUR_WIFI_PASSWORD",
+		"ap_password": "CHANGE_ME_MESH", "root_mode": "自动选举根节点", "max_layer": "6",
 		"timeout_ms": "15000", "variable": "mesh_ok",
 	})
 	readRoot := b.add("wifimesh.read", "读取是否根节点", map[string]string{"field": "是否根节点", "variable": "is_root"})

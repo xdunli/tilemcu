@@ -1,9 +1,48 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestSyncESP32WeatherTemplateGraph rewrites the saved weather template graph
+// from its native builder. Run with TILEMCU_SYNC_WEATHER_TEMPLATE=1 after
+// changing buildESP32WeatherTemplate.
+func TestSyncESP32WeatherTemplateGraph(t *testing.T) {
+	if os.Getenv("TILEMCU_SYNC_WEATHER_TEMPLATE") != "1" {
+		t.Skip("set TILEMCU_SYNC_WEATHER_TEMPLATE=1 to refresh the weather template graph")
+	}
+	path := filepath.Join("assets", "lazy", "project_templates.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	p := buildESP32WeatherTemplate()
+	p.AutoLayoutAll()
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal weather template: %v", err)
+	}
+	payload["pro-esp32-lvgl-seniverse-weather"] = string(data)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		t.Fatalf("encode payload: %v", err)
+	}
+	if err := os.WriteFile(path, bytes.TrimSpace(buf.Bytes()), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	t.Logf("updated %s with weather template graph", path)
+}
 
 func TestESP32WeatherTemplate(t *testing.T) {
 	var meta *ProjectTemplate
@@ -64,7 +103,7 @@ func TestESP32WeatherTemplate(t *testing.T) {
 			lvgl = b
 		}
 	}
-	if wifi == nil || wifi.Params["ssid"] != "Hi90" || wifi.Params["password"] != "10241024" {
+	if wifi == nil || wifi.Params["ssid"] != "YOUR_WIFI_SSID" || wifi.Params["password"] != "YOUR_WIFI_PASSWORD" {
 		t.Fatalf("unexpected wifi block: %+v", wifi)
 	}
 	if lvgl == nil {
@@ -120,10 +159,15 @@ func TestESP32WeatherTemplate(t *testing.T) {
 		"wifi_ok", "location_ok", "weather_ok", "weather_ready",
 		"location_resp", "weather_resp", "ip_city", "temperature", "time_text",
 		"weather_label", "city_label", "time_label",
-		`"Hi90"`, `"10241024"`, "ip-api.com", "api.seniverse.com", "YOUR_SENIVERSE_KEY",
+		`"YOUR_WIFI_SSID"`, `"YOUR_WIFI_PASSWORD"`, "ip-api.com", "api.tilemcu.com/api/weather/now",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("generated project missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"api.seniverse.com", "key="} {
+		if strings.Contains(all, forbidden) {
+			t.Errorf("generated project must not contain direct third-party weather credentials or %q", forbidden)
 		}
 	}
 	font := byPath["Core/Src/lvgl_weather_font.c"]
