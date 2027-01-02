@@ -11,6 +11,7 @@ TileMCU generator can emit a real vendor-SDK project for every covered part.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -59,9 +60,28 @@ VENDOR_MAP = {
     "Megawin": ("KungFu", "megawin"),
 }
 
-KEEP_EXT = {".h", ".c", ".s", ".S", ".inc", ".ld", ".sct", ".icf", ".a", ".lib", ".pdsc", ".txt", ".md"}
+KEEP_EXT = {".h", ".c", ".s", ".S", ".inc", ".ld", ".sct", ".icf", ".a", ".lib", ".pdsc", ".txt", ".md", ".rtf", ".pdf", ".html", ".htm", ".xml"}
+LEGAL_KEYWORDS = ("license", "licence", "notice", "copying", "copyright", "eula", "patents", "legal", "readme", "release_notes", "sla0")
 SKIP_PARTS = ("/examples/", "/example/", "/boards/", "/documentation/", "/utilities/", "/flash/", "/svd/", "/debug/", "/rte/")
 MAX_FILE = 12 * 1024 * 1024
+
+
+def is_legal_file(name):
+    base = os.path.basename(name).lower()
+    if base.endswith(".pdsc") or base == "package.xml":
+        return True
+    ext = os.path.splitext(base)[1]
+    if ext not in ("", ".txt", ".md", ".html", ".htm", ".rtf", ".pdf", ".xml"):
+        return False
+    return any(kw in base for kw in LEGAL_KEYWORDS)
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def pack_selected(vendor, name):
@@ -305,33 +325,36 @@ def harvest_pack(p, verbose=False):
     os.makedirs(dest, exist_ok=True)
 
     kept = []
+    license_files = []
     include_dirs = set()
     startups = []
     for n in names:
         if n.endswith("/"):
             continue
         low = "/" + n.lower()
-        if any(part in low for part in SKIP_PARTS):
+        legal = is_legal_file(n)
+        if not legal and any(part in low for part in SKIP_PARTS):
             continue
         ext = os.path.splitext(n)[1]
-        if ext not in KEEP_EXT and ext.lower() not in (".s", ".c", ".h"):
+        if not legal and ext not in KEEP_EXT and ext.lower() not in (".s", ".c", ".h"):
             continue
         info = z.getinfo(n)
         if info.file_size <= 0 or info.file_size > MAX_FILE:
             continue
-        # only keep source-like files or license/readme/pdsc; avoid random examples
-        if ext.lower() == ".c" and any(x in low for x in ("/test/", "/tests/", "/project/", "/sample", "/template")):
-            continue
-        if ext.lower() == ".txt" and not any(x in low for x in ("license", "readme", "copying")):
-            continue
-        if ext.lower() == ".md" and not any(x in low for x in ("license", "readme", "copying")):
-            continue
+        # only keep source-like files or license/notice/readme/pdsc; avoid random examples
+        if not legal:
+            if ext.lower() == ".c" and any(x in low for x in ("/test/", "/tests/", "/project/", "/sample", "/template")):
+                continue
+            if ext.lower() in (".txt", ".md", ".rtf", ".pdf", ".html", ".htm", ".xml"):
+                continue
         data = z.read(n)
         dst = os.path.join(dest, n)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "wb") as f:
             f.write(data)
         kept.append(n)
+        if legal:
+            license_files.append(n.replace("\\", "/"))
         if ext.lower() == ".h":
             include_dirs.add(os.path.dirname(n).replace("\\", "/"))
         if ext.lower() in (".s", ".S") and ("startup" in low or "/source/arm/" in low or "/arm/" in low or "/gcc/" in low or "/iar/" in low):
@@ -394,6 +417,10 @@ def harvest_pack(p, verbose=False):
         }
 
     inc_dirs = sorted(d for d in include_dirs if d)
+    upstream_url = (p.get("url") or "")
+    if upstream_url and not upstream_url.endswith("/"):
+        upstream_url += "/"
+    upstream_url = upstream_url + f"{vendor}.{name}.{version}.pack"
     manifest = {
         "id": pack_id,
         "name": f"{vendor} {name}",
@@ -401,7 +428,12 @@ def harvest_pack(p, verbose=False):
         "series": "",
         "description": f"{vendor} 官方 CMSIS-Pack 设备支持包（{name} {version}）",
         "license": "See vendor LICENSE in pack",
-        "source": (p.get("url") or "") + f"{vendor}.{name}.{version}.pack",
+        "source": upstream_url,
+        "upstream_url": upstream_url,
+        "upstream_version": version or "",
+        "upstream_sha256": file_sha256(path),
+        "license_files": sorted(set(license_files)),
+        "excluded_dirs": [s.strip("/") for s in SKIP_PARTS],
         "arch": "cmsis-dfp",
         "hal_family": "cmsis-dfp",
         "include_dirs": inc_dirs,

@@ -69,9 +69,18 @@ uint8_t tile_spi_transfer(const char *instance, uint8_t value) { (void)instance;
 // gcc -std=c11 -Wall -Wextra -c and returns the verbatim compiler output.
 func p1DriversGCCCompile(t *testing.T, dir, name, source string) string {
 	t.Helper()
-	gcc := `/f/Toolchains/mingw64/bin/gcc`
-	if _, err := os.Stat(gcc); err != nil {
-		gcc = `F:\Toolchains\mingw64\bin\gcc.exe`
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		for _, cand := range []string{`F:\Toolchains\mingw64\bin\gcc.exe`, `/f/Toolchains/mingw64/bin/gcc`} {
+			if _, serr := os.Stat(cand); serr == nil {
+				gcc = cand
+				err = nil
+				break
+			}
+		}
+	}
+	if err != nil {
+		t.Skip("gcc not available on PATH")
 	}
 	cPath := filepath.Join(dir, name+".c")
 	mainPath := filepath.Join(dir, name+"_stub.c")
@@ -172,7 +181,7 @@ func TestP1DriversSensorVectors(t *testing.T) {
 	sensorSrc := P1SensorDriverSource()
 	for _, tok := range []string{
 		"#define P1_IIS3DWB_ID        0x7B",
-		"static const float p1_iis3dwb_mg_per_lsb[4] = {0.061f, 0.122f, 0.244f, 0.488f};",
+		"static const float p1_iis3dwb_mg_per_lsb[4] = {0.061f, 0.488f, 0.122f, 0.244f};",
 		"#define P1_ADS1299_CMD_SDATAC 0x11",
 		"#define P1_ADS1299_CMD_RDATAC 0x10",
 		"#define P1_ADS1299_CMD_RREG   0x20",

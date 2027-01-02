@@ -24,10 +24,10 @@ func TestLoRaCADListenWindowCodegen(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"uint32_t cad_start = bsp_millis();",
+		"uint32_t cad_start = tile_millis();",
 		"cad_ok = TileMCU_Ra_01SC_LoRaCAD(100);",
 		"if (cad_ok) break;",
-		"} while ((uint32_t)(bsp_millis() - cad_start) < 2000U);",
+		"} while ((uint32_t)(tile_millis() - cad_start) < 2000U);",
 	} {
 		if !strings.Contains(mainC, want) {
 			t.Errorf("generated main.c missing CAD listen-window code %q:\n%s", want, mainC)
