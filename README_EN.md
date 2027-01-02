@@ -78,7 +78,7 @@ So opening the project in a different way still gives you the same project: the 
 - **Smart wiring**: connect selected blocks in a chain with one click, automatically wire the blocks before and after a block inserted into a connection, and reconnect the surrounding links when a middle block is deleted; broken execution chains are reported in the project checkup and can be fixed in one click.
 - **Subroutine canvases**: the main program and each subroutine have independent canvases; the left side provides "Blocks / Subroutines / Source" tabs; supports adding variables, reference counts, and project-wide renaming.
 - **OLED / pixel-art creation**: built-in OLED image and pixel-art editor, with font data, multi-line paging, and I2C / SPI / software I2C display blocks; a simulated screen preview is shown on the right.
-- **Dual-mode interface**: the default "Professional Mode" shows the full toolbar and three-column inspector; "Simple Mode" keeps only commonly used blocks (50+ by default, with the full block library expandable), shows a 10-second mode guide on first use, and can be switched at any time in settings.
+- **Dual-mode interface**: the default "Professional Mode" shows the full toolbar and three-column inspector; "Simple Mode" keeps only commonly used blocks (50+ by default, with the full block library expandable); on first use it opens an 8-step interactive onboarding (search for an MCU, configure the MCU, search for and drag in modules, wire them, edit parameters, view code, and generate a project), which can be skipped at any time from the top-right corner, and the interface mode can be switched in settings.
 - **Resizable sidebars**: both left and right sidebars can collapse, expand, and be dragged wider, with the divider button vertically centered; the right inspector supports a vertically resizable split.
 
 ## Bidirectional Code Conversion
@@ -173,7 +173,7 @@ Download the installer for your platform from the website or GitHub Releases:
 
 Windows users can run the installer directly; macOS packages are ad-hoc signed, so if the system blocks the first launch, right-click and choose "Open"; on Linux, install the `.deb` with `sudo apt install ./TileMCU_<version>_amd64.deb`, or extract the tar.gz and run `TileMCU/tilemcu` (you can also run `install-desktop.sh` inside the package to add an application menu entry). You can also run the `tilemcu.exe` built from the repository directly.
 
-1. The app starts in Professional Mode by default; on first launch it shows a mode guide where you can switch to Simple Mode with one click or continue in Professional Mode.
+1. The app starts in Professional Mode by default; on first launch it opens interactive onboarding, after which you can start building the project directly, or skip it in the top-right corner.
 2. Choose a template in the template library to create a project, or use "Open / Import" for an existing `.tilemcu` / Keil / C project.
 3. Confirm the target chip, toolchain, and build options in "Project Settings", then click "Build" to view diagnostics and firmware size.
 4. To flash, connect the development board and run flashing, or use the serial monitor to view logs; to continue development in an IDE, click "Export Project".
@@ -244,7 +244,7 @@ Common command groups:
 Requirements: **Go 1.27+**; local builds on Windows use PowerShell 7 (desktop release packages cover Windows 10 / 11, macOS 11+, and x64 / ARM64 Linux desktops). The build script syncs template and core catalog metadata, generates lazy-loading chunks, builds the WASM version and Workers, and finally builds the native `tilemcu.exe`.
 
 ```powershell
-Set-Location D:\tilemcu
+Set-Location <your TileMCU source directory>
 .\build.ps1
 ```
 
