@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"tilemcu/internal/catalog"
 )
 
@@ -21,22 +22,63 @@ func moduleSlug(name string) string {
 
 func ListModules() []ModuleSpec { return moduleDB }
 
-func ModuleByName(name string) *ModuleSpec {
-	key := strings.TrimSpace(name)
-	if key == "" {
-		return nil
+var (
+	moduleIndexMu  sync.RWMutex
+	moduleIndexLen int
+	moduleIndexMap map[string]int
+)
+
+func ensureModuleIndex() map[string]int {
+	n := len(moduleDB)
+	moduleIndexMu.RLock()
+	if moduleIndexMap != nil && moduleIndexLen == n {
+		m := moduleIndexMap
+		moduleIndexMu.RUnlock()
+		return m
 	}
+	moduleIndexMu.RUnlock()
+
+	moduleIndexMu.Lock()
+	defer moduleIndexMu.Unlock()
+	if moduleIndexMap != nil && moduleIndexLen == len(moduleDB) {
+		return moduleIndexMap
+	}
+	idx := make(map[string]int, len(moduleDB)*3)
+	// First pass: primary Name and Slug take precedence over Aliases.
 	for i := range moduleDB {
-		if strings.EqualFold(moduleDB[i].Name, key) || strings.EqualFold(moduleDB[i].Slug, key) {
-			return &moduleDB[i]
+		if k := strings.ToLower(strings.TrimSpace(moduleDB[i].Name)); k != "" {
+			if _, ok := idx[k]; !ok {
+				idx[k] = i
+			}
+		}
+		if k := strings.ToLower(strings.TrimSpace(moduleDB[i].Slug)); k != "" {
+			if _, ok := idx[k]; !ok {
+				idx[k] = i
+			}
 		}
 	}
 	for i := range moduleDB {
 		for _, a := range moduleDB[i].Aliases {
-			if strings.EqualFold(a, key) {
-				return &moduleDB[i]
+			if k := strings.ToLower(strings.TrimSpace(a)); k != "" {
+				if _, ok := idx[k]; !ok {
+					idx[k] = i
+				}
 			}
 		}
+	}
+	moduleIndexMap = idx
+	moduleIndexLen = len(moduleDB)
+	return idx
+}
+
+func ModuleByName(name string) *ModuleSpec {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return nil
+	}
+	idx := ensureModuleIndex()
+	if i, ok := idx[key]; ok && i < len(moduleDB) {
+		return &moduleDB[i]
 	}
 	return nil
 }
@@ -160,15 +202,38 @@ func moduleCategoryMatches(want, cat string) bool {
 	return false
 }
 
+var (
+	moduleSeriesMu    sync.RWMutex
+	moduleSeriesDBLen int
+	moduleSeriesCache map[string][]string
+)
+
 // ModuleSeriesNames returns every model of a category (comma-separated
 // categories such as "lora,lorawan" are supported).
 func ModuleSeriesNames(cat string) []string {
-	out := []string{}
+	n := len(moduleDB)
+	moduleSeriesMu.RLock()
+	if moduleSeriesCache != nil && moduleSeriesDBLen == n {
+		if cached, ok := moduleSeriesCache[cat]; ok {
+			moduleSeriesMu.RUnlock()
+			return cached
+		}
+	}
+	moduleSeriesMu.RUnlock()
+
+	out := make([]string, 0, 16)
 	for _, m := range moduleDB {
 		if moduleCategoryMatches(cat, m.Category) {
 			out = append(out, m.Name)
 		}
 	}
+	moduleSeriesMu.Lock()
+	if moduleSeriesCache == nil || moduleSeriesDBLen != n {
+		moduleSeriesCache = make(map[string][]string, 16)
+		moduleSeriesDBLen = n
+	}
+	moduleSeriesCache[cat] = out
+	moduleSeriesMu.Unlock()
 	return out
 }
 

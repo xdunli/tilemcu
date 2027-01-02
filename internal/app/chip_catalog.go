@@ -1220,6 +1220,40 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 	return items, total, pages, actualPage
 }
 
+var (
+	chipBriefTierMu     sync.RWMutex
+	chipBriefTierRev    uint64
+	chipBriefTierCache  []int8 // -1 = unknown, 0/1/2 = cached chipPickerTier
+)
+
+func chipBriefTierCached(idx int, name string) int {
+	rev := currentChipSDKSummaryRev()
+	n := len(chipBriefs)
+	chipBriefTierMu.RLock()
+	if len(chipBriefTierCache) == n && chipBriefTierRev == rev && idx >= 0 && idx < n {
+		if v := chipBriefTierCache[idx]; v >= 0 {
+			chipBriefTierMu.RUnlock()
+			return int(v)
+		}
+	}
+	chipBriefTierMu.RUnlock()
+
+	t := chipPickerTier(name)
+	chipBriefTierMu.Lock()
+	if len(chipBriefTierCache) != n || chipBriefTierRev != rev {
+		chipBriefTierCache = make([]int8, n)
+		for i := range chipBriefTierCache {
+			chipBriefTierCache[i] = -1
+		}
+		chipBriefTierRev = rev
+	}
+	if idx >= 0 && idx < len(chipBriefTierCache) {
+		chipBriefTierCache[idx] = int8(t)
+	}
+	chipBriefTierMu.Unlock()
+	return t
+}
+
 // chipPickerTier orders chips by immediate availability:
 //   - 0: usable now (synthesized support or device pack already cached)
 //   - 1: a matching pack exists but has to be downloaded first
@@ -1446,24 +1480,9 @@ func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items
 				score += 4
 			}
 		}
-		matched = append(matched, match{idx: i, score: score, tier: chipPickerTier(b.Name)})
+		matched = append(matched, match{idx: i, score: score})
 	}
 	total = len(matched)
-	sort.SliceStable(matched, func(i, j int) bool {
-		if len(tokens) > 0 && matched[i].score != matched[j].score {
-			return matched[i].score > matched[j].score
-		}
-		if matched[i].tier != matched[j].tier {
-			return matched[i].tier < matched[j].tier
-		}
-		// 2026-12-26: keep curated chips ahead of the imported catalogue within
-		// the same SDK-availability tier.
-		ci, cj := chipBriefs[matched[i].idx].Curated, chipBriefs[matched[j].idx].Curated
-		if ci != cj {
-			return ci
-		}
-		return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
-	})
 	actualPage = clampPage(total)
 	start := actualPage * pageSize
 	if start >= total {
@@ -1472,6 +1491,63 @@ func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items
 	end := start + pageSize
 	if end > total {
 		end = total
+	}
+	// Computing ChipSDKSummary for all 10k chips synchronously on the first
+	// keystroke (e.g. "s" or "stm") stalls the UI thread. When the match set
+	// is small we compute tiers for all matches; when it is huge we first
+	// rank by (score, Curated, Order) and only resolve SDK tiers for the
+	// leading candidate window covering the requested page.
+	const fullTierLimit = 250
+	if total <= fullTierLimit {
+		for i := range matched {
+			m := &matched[i]
+			m.tier = chipBriefTierCached(m.idx, chipBriefs[m.idx].Name)
+		}
+		sort.SliceStable(matched, func(i, j int) bool {
+			if len(tokens) > 0 && matched[i].score != matched[j].score {
+				return matched[i].score > matched[j].score
+			}
+			if matched[i].tier != matched[j].tier {
+				return matched[i].tier < matched[j].tier
+			}
+			ci, cj := chipBriefs[matched[i].idx].Curated, chipBriefs[matched[j].idx].Curated
+			if ci != cj {
+				return ci
+			}
+			return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
+		})
+	} else {
+		sort.SliceStable(matched, func(i, j int) bool {
+			if len(tokens) > 0 && matched[i].score != matched[j].score {
+				return matched[i].score > matched[j].score
+			}
+			ci, cj := chipBriefs[matched[i].idx].Curated, chipBriefs[matched[j].idx].Curated
+			if ci != cj {
+				return ci
+			}
+			return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
+		})
+		window := end + 160
+		if window > total {
+			window = total
+		}
+		for i := 0; i < window; i++ {
+			m := &matched[i]
+			m.tier = chipBriefTierCached(m.idx, chipBriefs[m.idx].Name)
+		}
+		sort.SliceStable(matched[:window], func(i, j int) bool {
+			if len(tokens) > 0 && matched[i].score != matched[j].score {
+				return matched[i].score > matched[j].score
+			}
+			if matched[i].tier != matched[j].tier {
+				return matched[i].tier < matched[j].tier
+			}
+			ci, cj := chipBriefs[matched[i].idx].Curated, chipBriefs[matched[j].idx].Curated
+			if ci != cj {
+				return ci
+			}
+			return chipBriefs[matched[i].idx].Order < chipBriefs[matched[j].idx].Order
+		})
 	}
 	items = make([]chipBrief, 0, end-start)
 	for _, m := range matched[start:end] {

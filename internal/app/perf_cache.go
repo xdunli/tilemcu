@@ -22,6 +22,15 @@ func (a *App) invalidateProjectCaches() {
 	a.pinUseCache = nil
 	a.sourceCacheProj = nil
 	a.sourceCachePaths = nil
+	a.sourceTreeCacheProj = nil
+	a.sourceTreeCacheRows = nil
+	a.genTreeCacheProj = nil
+	a.genTreeCacheRows = nil
+	a.varsNormProj = nil
+	a.varCandCacheProj = nil
+	a.varCandCache = nil
+	a.similarCacheProj = nil
+	a.issueShown = 0
 }
 
 // prefetchGeneratedSDKPack starts one background download for the active
@@ -132,6 +141,44 @@ func (a *App) pinUsesForUI() []PinUse {
 	a.pinUseCacheProj = a.proj
 	a.pinUseCacheRev = a.projectRev
 	return uses
+}
+
+// variableCandidatesForUI caches Project.VariableCandidates across frames so
+// selecting a block with variable parameters does not rescan every block in
+// every routine on every UI rebuild.
+func (a *App) variableCandidatesForUI() []string {
+	if a.proj == nil {
+		return nil
+	}
+	if a.varCandCache != nil && a.varCandCacheProj == a.proj && a.varCandCacheRev == a.projectRev {
+		return a.varCandCache
+	}
+	cands := a.proj.VariableCandidates()
+	if cands == nil {
+		cands = []string{}
+	}
+	a.varCandCache = cands
+	a.varCandCacheProj = a.proj
+	a.varCandCacheRev = a.projectRev
+	return cands
+}
+
+// similarBlockCountForUI caches the similar-block count shown in the inspector.
+func (a *App) similarBlockCountForUI(r *Routine, blockID string) int {
+	if a.proj == nil || r == nil || blockID == "" {
+		return 0
+	}
+	if a.similarCacheProj == a.proj && a.similarCacheRev == a.projectRev &&
+		a.similarCacheRoutine == r.ID && a.similarCacheBlock == blockID {
+		return a.similarCacheCount
+	}
+	n := len(SelectSimilarBlockIDs(r, blockID))
+	a.similarCacheProj = a.proj
+	a.similarCacheRev = a.projectRev
+	a.similarCacheRoutine = r.ID
+	a.similarCacheBlock = blockID
+	a.similarCacheCount = n
+	return n
 }
 
 // sourcePathsForUI caches the merged and sorted source path list shown in the

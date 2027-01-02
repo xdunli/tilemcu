@@ -939,6 +939,60 @@ type scoredModelBlock struct {
 	group int
 }
 
+type modelBlockSearchEntry struct {
+	def          *BlockDef
+	modelLow     string
+	nameLow      string
+	compactModel string
+	hay          string
+	groupKey     string
+}
+
+var (
+	modelBlockSearchReplacer = strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
+	modelBlockSearchMu       sync.RWMutex
+	modelBlockSearchBuiltLen int
+	modelBlockSearchIdx      []modelBlockSearchEntry
+)
+
+func ensureModelBlockSearchIndex() []modelBlockSearchEntry {
+	ensureModelBlocks()
+	n := len(modelBlockList)
+	modelBlockSearchMu.RLock()
+	if modelBlockSearchIdx != nil && modelBlockSearchBuiltLen == n {
+		idx := modelBlockSearchIdx
+		modelBlockSearchMu.RUnlock()
+		return idx
+	}
+	modelBlockSearchMu.RUnlock()
+
+	idx := make([]modelBlockSearchEntry, 0, n)
+	for _, d := range modelBlockList {
+		modelLow := strings.ToLower(d.ModelName)
+		nameLow := strings.ToLower(d.Name)
+		compactModel := modelBlockSearchReplacer.Replace(modelLow)
+		hay := strings.ToLower(d.ModelVendor + " " + d.FamilyName + " " + d.FamilyIface + " " + d.Description)
+		if d.ModelKind == "module" {
+			if m := ModuleByName(d.ModelName); m != nil {
+				hay += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
+			}
+		}
+		idx = append(idx, modelBlockSearchEntry{
+			def:          d,
+			modelLow:     modelLow,
+			nameLow:      nameLow,
+			compactModel: compactModel,
+			hay:          hay,
+			groupKey:     d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName,
+		})
+	}
+	modelBlockSearchMu.Lock()
+	modelBlockSearchIdx = idx
+	modelBlockSearchBuiltLen = n
+	modelBlockSearchMu.Unlock()
+	return idx
+}
+
 // SearchModelBlocks performs model-first search. Typing a model name (Ra-01,
 // MQ-2, DHT11, ESP-01S, E22-400T22S, HC-SR501...) puts that model's own init
 // and operation blocks at the top of the palette search results.
@@ -947,50 +1001,36 @@ func SearchModelBlocks(query string) []*BlockDef {
 	if q == "" {
 		return nil
 	}
-	ensureModelBlocks()
-	compactQ := strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "").Replace(q)
-	compactReplacer := strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
-	results := []scoredModelBlock{}
-	groupFirst := map[string]int{}
-	for _, d := range modelBlockList {
-		modelLow := strings.ToLower(d.ModelName)
-		nameLow := strings.ToLower(d.Name)
-		compactModel := compactReplacer.Replace(modelLow)
+	idx := ensureModelBlockSearchIndex()
+	compactQ := modelBlockSearchReplacer.Replace(q)
+	results := make([]scoredModelBlock, 0, 64)
+	groupFirst := make(map[string]int, 32)
+	for i := range idx {
+		e := &idx[i]
 		score := 0
 		switch {
-		case modelLow == q:
+		case e.modelLow == q:
 			score = 120
-		case strings.HasPrefix(modelLow, q):
+		case strings.HasPrefix(e.modelLow, q):
 			score = 100
-		case strings.Contains(modelLow, q):
+		case strings.Contains(e.modelLow, q):
 			score = 85
-		case strings.Contains(compactModel, compactQ):
+		case strings.Contains(e.compactModel, compactQ):
 			score = 78
-		case strings.Contains(nameLow, q):
+		case strings.Contains(e.nameLow, q):
 			score = 65
-		default:
-			hay := strings.ToLower(d.ModelVendor + " " + d.FamilyName + " " + d.FamilyIface + " " + d.Description)
-			if d.ModelKind == "module" {
-				if m := ModuleByName(d.ModelName); m != nil {
-					hay += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
-				}
-			}
-			if strings.Contains(hay, q) {
-				score = 35
-			}
+		case strings.Contains(e.hay, q):
+			score = 35
 		}
 		if score == 0 {
 			continue
 		}
-		// Keep duplicate catalog-style entries from drowning results, but each
-		// model still keeps all of its own init/config/send/recv/callback blocks.
-		groupKey := d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName
-		gid, ok := groupFirst[groupKey]
+		gid, ok := groupFirst[e.groupKey]
 		if !ok {
 			gid = len(groupFirst)
-			groupFirst[groupKey] = gid
+			groupFirst[e.groupKey] = gid
 		}
-		results = append(results, scoredModelBlock{def: d, score: score, order: len(results), group: gid})
+		results = append(results, scoredModelBlock{def: e.def, score: score, order: len(results), group: gid})
 		if len(results) > 220 {
 			break
 		}

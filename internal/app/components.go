@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ComponentSpec describes a sensor, actuator, display, storage or AT-command
@@ -265,12 +266,46 @@ func uartPinsForBus(bus string) (tx, rx string) {
 
 func ListComponents() []ComponentSpec { return componentDB }
 
+var (
+	componentIndexMu  sync.RWMutex
+	componentIndexLen int
+	componentIndexMap map[string]int
+)
+
+func ensureComponentIndex() map[string]int {
+	n := len(componentDB)
+	componentIndexMu.RLock()
+	if componentIndexMap != nil && componentIndexLen == n {
+		m := componentIndexMap
+		componentIndexMu.RUnlock()
+		return m
+	}
+	componentIndexMu.RUnlock()
+
+	componentIndexMu.Lock()
+	defer componentIndexMu.Unlock()
+	if componentIndexMap != nil && componentIndexLen == len(componentDB) {
+		return componentIndexMap
+	}
+	idx := make(map[string]int, len(componentDB))
+	for i := range componentDB {
+		if _, ok := idx[componentDB[i].ID]; !ok {
+			idx[componentDB[i].ID] = i
+		}
+	}
+	componentIndexMap = idx
+	componentIndexLen = len(componentDB)
+	return idx
+}
+
 func ComponentByID(id string) *ComponentSpec {
 	key := strings.ToLower(strings.TrimSpace(id))
-	for i := range componentDB {
-		if componentDB[i].ID == key {
-			return &componentDB[i]
-		}
+	if key == "" {
+		return nil
+	}
+	idx := ensureComponentIndex()
+	if i, ok := idx[key]; ok && i < len(componentDB) {
+		return &componentDB[i]
 	}
 	return nil
 }

@@ -88,8 +88,9 @@ func TestPaletteSearchCacheStable(t *testing.T) {
 
 func TestCodePreviewHighlightCache(t *testing.T) {
 	content := "int main(void) {\n\t// hello\n\treturn 0;\n}\n"
-	lines1, trunc1 := highlightedPreviewLines(content, "Core/Src/main.c", 1200)
-	lines2, trunc2 := highlightedPreviewLines(content, "Core/Src/main.c", 1200)
+	pal := palette{}
+	lines1, _, trunc1 := highlightedPreviewLines(content, "Core/Src/main.c", 1200, pal)
+	lines2, _, trunc2 := highlightedPreviewLines(content, "Core/Src/main.c", 1200, pal)
 	if trunc1 || trunc2 || len(lines1) != 5 || len(lines1) != len(lines2) {
 		t.Fatalf("unexpected preview lines: n=%d/%d trunc=%v/%v", len(lines1), len(lines2), trunc1, trunc2)
 	}
@@ -107,7 +108,7 @@ func TestCodePreviewHighlightCache(t *testing.T) {
 	if !foundNBSP {
 		t.Fatal("indented line should contain non-breaking spaces for preview alignment")
 	}
-	lines3, _ := highlightedPreviewLines(content+"\nint extra;\n", "Core/Src/main.c", 1200)
+	lines3, _, _ := highlightedPreviewLines(content+"\nint extra;\n", "Core/Src/main.c", 1200, pal)
 	if len(lines3) != 7 {
 		t.Fatalf("edited content should recompute preview, got %d lines", len(lines3))
 	}

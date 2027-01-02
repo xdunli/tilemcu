@@ -45,6 +45,10 @@ type Project struct {
 	// History stores traceable operation nodes, rollback pointer and forward
 	// branch snapshots for the in-project timeline.
 	History *ProjectTimeline `json:"history,omitempty"`
+
+	// nextBlockSeq caches the highest known numeric b<N> suffix so NextBlockID
+	// stays O(1) instead of O(N^2) during bulk AddBlock / import / AI generation.
+	nextBlockSeq int
 }
 
 // Routine is one function-level canvas: the main program or a subroutine.
@@ -63,6 +67,8 @@ type Routine struct {
 	// Order is the persisted manual position in the sidebar's routine list
 	// (1-based; 0 means the routine has not been manually ordered yet).
 	Order int `json:"order,omitempty"`
+
+	nextEdgeSeq int
 }
 
 // Block is one visual code block on a routine canvas.
@@ -238,32 +244,61 @@ func (p *Project) RemoveRoutine(id string) bool {
 	return true
 }
 
-func (p *Project) NextBlockID() string {
-	used := map[string]bool{}
-	for _, r := range p.Routines {
-		for _, b := range r.Blocks {
-			used[b.ID] = true
-		}
+func parsePrefixedIDNum(id string, prefix byte) (int, bool) {
+	if len(id) < 2 || id[0] != prefix {
+		return 0, false
 	}
-	for i := 1; ; i++ {
-		id := fmt.Sprintf("b%d", i)
-		if !used[id] {
-			return id
+	n := 0
+	for i := 1; i < len(id); i++ {
+		c := id[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+func (p *Project) NextBlockID() string {
+	if p.nextBlockSeq <= 0 {
+		maxN := 0
+		for _, r := range p.Routines {
+			for _, b := range r.Blocks {
+				if n, ok := parsePrefixedIDNum(b.ID, 'b'); ok && n > maxN {
+					maxN = n
+				}
+			}
+		}
+		p.nextBlockSeq = maxN
+	}
+	for {
+		p.nextBlockSeq++
+		cand := fmt.Sprintf("b%d", p.nextBlockSeq)
+		collision := false
+		for _, r := range p.Routines {
+			if n := len(r.Blocks); n > 0 && r.Blocks[n-1].ID == cand {
+				collision = true
+				break
+			}
+		}
+		if !collision {
+			return cand
 		}
 	}
 }
 
 func (p *Project) NextEdgeID(r *Routine) string {
-	used := map[string]bool{}
-	for _, e := range r.Edges {
-		used[e.ID] = true
-	}
-	for i := 1; ; i++ {
-		id := fmt.Sprintf("e%d", i)
-		if !used[id] {
-			return id
+	if r.nextEdgeSeq <= 0 {
+		maxN := 0
+		for _, e := range r.Edges {
+			if n, ok := parsePrefixedIDNum(e.ID, 'e'); ok && n > maxN {
+				maxN = n
+			}
 		}
+		r.nextEdgeSeq = maxN
 	}
+	r.nextEdgeSeq++
+	return fmt.Sprintf("e%d", r.nextEdgeSeq)
 }
 
 // AddBlock creates a block from a block definition and appends it to r.

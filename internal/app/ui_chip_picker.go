@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -111,8 +112,8 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 				Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
 			if active {
 				item = item.Border(1, p.Accent).Background(p.AccentSoft)
-			} else if item.Hovered() {
-				item = item.Background(p.Hover)
+			} else {
+				hoverBg(item, p.Hover, 7)
 			}
 			if item.Clicked() && onClick != nil {
 				onClick()
@@ -136,10 +137,16 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 			a.chipPickerPage = 0
 			a.chipPickerChoice = ""
 		}
-		commonCount := len(commonChipBriefs(loadChipUsageHistory()))
-		if commonCount == 0 {
-			commonCount = chipCommonLimit()
+		usageRev := atomic.LoadUint64(&chipUsageRevision)
+		if a.chipPickerCommonCount <= 0 || a.chipPickerCommonRev != usageRev {
+			commonCount := len(commonChipBriefs(loadChipUsageHistory()))
+			if commonCount == 0 {
+				commonCount = chipCommonLimit()
+			}
+			a.chipPickerCommonCount = commonCount
+			a.chipPickerCommonRev = usageRev
 		}
+		commonCount := a.chipPickerCommonCount
 		sideButton("history-line", "常用", commonCount, a.chipPickerKind == chipPickerKindCommon, func() {
 			selectKind(chipPickerKindCommon, "")
 		})
@@ -148,26 +155,50 @@ func (a *App) chipPickerSidebar(c *ui.Context, p palette) {
 		})
 		// Curated chips are merged into 常用 (shown until usage history grows).
 		ui.Box(c).Width(1).FillWidth().Height(1).Background(p.Border)
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 4, 0).Children(func() {
-				section := func(iconName, title string, groups []ChipPickerGroup, kind, itemIcon string) {
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Padding(2, 6, 2, 2).Margin(4, 0, 0, 0).Children(func() {
-						ui.Icon(c, remixIcon(iconName)).FontSize(12.5).TextColor(p.Text4).Shrink(0)
-						textT(c, fmt.Sprintf("%s · %d", title, len(groups))).FontSize(10).Bold().TextColor(p.Text4).SingleLine()
-					})
-					for _, g := range groups {
-						g := g
-						active := a.chipPickerKind == kind && a.chipPickerGroup == g.ID
-						sideButton(itemIcon, g.Label, g.Count, active, func() {
-							selectKind(kind, g.ID)
-						})
-					}
-				}
-				section("folder-3-line", "厂商分类", chipVendorGroups, chipPickerKindVendor, "folder-3-line")
-				section("cpu-line", "内核分类", chipCoreGroups, chipPickerKindCore, "cpu-line")
-				section("node-tree", "系列分类", chipFamilyGroups, chipPickerKindFamily, "node-tree")
+		type chipSideEntry struct {
+			isHeader bool
+			icon     string
+			label    string
+			count    int
+			kind     string
+			groupID  string
+		}
+		sideEntries := make([]chipSideEntry, 0, len(chipVendorGroups)+len(chipCoreGroups)+len(chipFamilyGroups)+3)
+		appendSection := func(iconName, title string, groups []ChipPickerGroup, kind, itemIcon string) {
+			sideEntries = append(sideEntries, chipSideEntry{
+				isHeader: true, icon: iconName, label: fmt.Sprintf("%s · %d", title, len(groups)), kind: kind,
 			})
-		})
+			for _, g := range groups {
+				sideEntries = append(sideEntries, chipSideEntry{
+					icon: itemIcon, label: g.Label, count: g.Count, kind: kind, groupID: g.ID,
+				})
+			}
+		}
+		appendSection("folder-3-line", "厂商分类", chipVendorGroups, chipPickerKindVendor, "folder-3-line")
+		appendSection("cpu-line", "内核分类", chipCoreGroups, chipPickerKindCore, "cpu-line")
+		appendSection("node-tree", "系列分类", chipFamilyGroups, chipPickerKindFamily, "node-tree")
+		a.chipPickerSideListState.Key = func(i int) any {
+			e := sideEntries[i]
+			if e.isHeader {
+				return "hdr:" + e.kind
+			}
+			return e.kind + ":" + e.groupID
+		}
+		a.chipPickerSideListState.Label = func(i int) string { return sideEntries[i].label }
+		ui.List(c.Key("chip-picker-sidebar"), &a.chipPickerSideListState, len(sideEntries), func(i int) {
+			e := sideEntries[i]
+			if e.isHeader {
+				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Padding(2, 6, 2, 2).Margin(4, 0, 0, 0).Children(func() {
+					ui.Icon(c, remixIcon(e.icon)).FontSize(12.5).TextColor(p.Text4).Shrink(0)
+					textT(c, e.label).FontSize(10).Bold().TextColor(p.Text4).SingleLine()
+				})
+				return
+			}
+			active := a.chipPickerKind == e.kind && a.chipPickerGroup == e.groupID
+			sideButton(e.icon, e.label, e.count, active, func() {
+				selectKind(e.kind, e.groupID)
+			})
+		}).Grow(1).FillWidth().Gap(3).Padding(0, 0, 4, 0)
 	})
 }
 
@@ -197,8 +228,8 @@ func (a *App) chipPickerRow(c *ui.Context, p palette, b chipBrief, currentName s
 		Border(1, p.Border).Background(p.Surface2).Cursor(ui.CursorPointer)
 	if selected {
 		row = row.Border(1, p.Accent).Background(p.AccentSoft)
-	} else if row.Hovered() {
-		row = row.Background(p.Hover)
+	} else {
+		hoverBg(row, p.Hover, 8)
 	}
 	if row.Clicked() {
 		a.chipPickerChoice = b.Name
@@ -469,7 +500,35 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 				// chip outside "常用" is reachable without switching category.
 				filterKind, filterGroup = chipPickerKindAll, ""
 			}
-			items, total, pages, page := filterChipPicker(a.chipPickerQuery, filterKind, filterGroup, a.chipPickerPage, chipPickerPageSize)
+			usageRev := atomic.LoadUint64(&chipUsageRevision)
+			catCount := CatalogChipCount()
+			var items []chipBrief
+			var total, pages, page int
+			if a.chipPickerCacheValid &&
+				a.chipPickerCacheQuery == a.chipPickerQuery &&
+				a.chipPickerCacheKind == filterKind &&
+				a.chipPickerCacheGroup == filterGroup &&
+				a.chipPickerCachePage == a.chipPickerPage &&
+				a.chipPickerCacheCatalogLen == catCount &&
+				a.chipPickerCacheUsageRev == usageRev {
+				items = a.chipPickerCacheItems
+				total = a.chipPickerCacheTotal
+				pages = a.chipPickerCachePages
+				page = a.chipPickerCacheOutPage
+			} else {
+				items, total, pages, page = filterChipPicker(a.chipPickerQuery, filterKind, filterGroup, a.chipPickerPage, chipPickerPageSize)
+				a.chipPickerCacheValid = true
+				a.chipPickerCacheQuery = a.chipPickerQuery
+				a.chipPickerCacheKind = filterKind
+				a.chipPickerCacheGroup = filterGroup
+				a.chipPickerCachePage = a.chipPickerPage
+				a.chipPickerCacheCatalogLen = catCount
+				a.chipPickerCacheUsageRev = usageRev
+				a.chipPickerCacheItems = items
+				a.chipPickerCacheTotal = total
+				a.chipPickerCachePages = pages
+				a.chipPickerCacheOutPage = page
+			}
 			a.chipPickerPage = page
 
 			if mobile {
@@ -484,31 +543,54 @@ func (a *App) chipPickerDialog(c *ui.Context, p palette) {
 			}
 
 			bodyStart := func() {
-				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-					ui.Column(c).FillWidth().Gap(4).Padding(0, 0, 4, 0).Children(func() {
-						if len(items) == 0 {
-							ui.Column(c).FillWidth().Padding(34, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, remixIcon("search-line")).FontSize(34).TextColor(alphaColor(p.Text3, 0.75)).Shrink(0)
-								textT(c, "没有找到匹配的芯片").FontSize(14).Bold().TextColor(p.Text2).SingleLine()
-							})
-							return
-						}
-						currentName := a.chipPickerCurrentName()
-						lastTier := -1
-						for _, b := range items {
-							tier := chipPickerTier(b.Name)
-							if tier != lastTier {
-								if tier == 1 {
-									a.chipPickerSectionHeader(c, p, "以下芯片需先下载支持包", "下载完成后即可直接使用")
-								} else if tier == 2 {
-									a.chipPickerSectionHeader(c, p, "以下芯片暂无支持包", "已移到可用列表之外")
-								}
-								lastTier = tier
-							}
-							a.chipPickerRow(c, p, b, currentName)
-						}
+				if len(items) == 0 {
+					ui.Column(c).Grow(1).FillWidth().Padding(34, 18).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, remixIcon("search-line")).FontSize(34).TextColor(alphaColor(p.Text3, 0.75)).Shrink(0)
+						textT(c, "没有找到匹配的芯片").FontSize(14).Bold().TextColor(p.Text2).SingleLine()
 					})
-				})
+					return
+				}
+				currentName := a.chipPickerCurrentName()
+				type chipPickerEntry struct {
+					isHeader bool
+					title    string
+					hint     string
+					brief    chipBrief
+				}
+				entries := make([]chipPickerEntry, 0, len(items)+2)
+				lastTier := -1
+				for _, b := range items {
+					tier := chipPickerTier(b.Name)
+					if tier != lastTier {
+						if tier == 1 {
+							entries = append(entries, chipPickerEntry{isHeader: true, title: "以下芯片需先下载支持包", hint: "下载完成后即可直接使用"})
+						} else if tier == 2 {
+							entries = append(entries, chipPickerEntry{isHeader: true, title: "以下芯片暂无支持包", hint: "已移到可用列表之外"})
+						}
+						lastTier = tier
+					}
+					entries = append(entries, chipPickerEntry{brief: b})
+				}
+				a.chipPickerListState.Key = func(i int) any {
+					if entries[i].isHeader {
+						return "hdr:" + entries[i].title
+					}
+					return entries[i].brief.Name
+				}
+				a.chipPickerListState.Label = func(i int) string {
+					if entries[i].isHeader {
+						return entries[i].title
+					}
+					return entries[i].brief.Name
+				}
+				ui.List(c.Key("chip-picker-list"), &a.chipPickerListState, len(entries), func(i int) {
+					e := entries[i]
+					if e.isHeader {
+						a.chipPickerSectionHeader(c, p, e.title, e.hint)
+						return
+					}
+					a.chipPickerRow(c, p, e.brief, currentName)
+				}).Grow(1).FillWidth().Gap(4).Padding(0, 0, 4, 0)
 			}
 			if mobile {
 				ui.Column(c).Grow(1).FillWidth().Padding(4, 12, 4, 12).Gap(4).Children(bodyStart)
