@@ -31,18 +31,18 @@ type onboardingState struct {
 	// to restore a project that never existed.
 	fromFirstRun bool
 
-	prevProj         *Project
-	prevPath         string
-	prevHome         bool
-	prevDirty        bool
-	prevSavedDigest  string
-	prevSelectedBlk  string
-	prevSelectedEdge string
-	prevRoutineID    string
-	prevCenterTab    int
-	prevLeftTab      int
+	prevProj           *Project
+	prevPath           string
+	prevHome           bool
+	prevDirty          bool
+	prevSavedDigest    string
+	prevSelectedBlk    string
+	prevSelectedEdge   string
+	prevRoutineID      string
+	prevCenterTab      int
+	prevLeftTab        int
 	prevRightCollapsed bool
-	prevRightWidth   float32
+	prevRightWidth     float32
 	prevUILeftCollapse bool
 
 	tutorialInitID   string
@@ -703,7 +703,7 @@ func (a *App) onboardingSpotlightRect(winW, winH float32) ui.Rect {
 
 type onboardingStepCopy struct {
 	icon, title, body, action string
-	hasAction                  bool
+	hasAction                 bool
 }
 
 func onboardingStepInfo(step int) onboardingStepCopy {
@@ -711,49 +711,49 @@ func onboardingStepInfo(step int) onboardingStepCopy {
 	case 0:
 		return onboardingStepCopy{
 			icon: "cpu-line", title: "打开芯片库",
-			body: "点击顶部高亮的芯片按钮，打开芯片选择器。项目一开始是 8051 芯片，我们把它换成更常用的 STM32。",
+			body:   "点击顶部高亮的芯片按钮，打开芯片选择器。项目一开始是 8051 芯片，我们把它换成更常用的 STM32。",
 			action: "帮我打开芯片库", hasAction: true,
 		}
 	case 1:
 		return onboardingStepCopy{
 			icon: "search-line", title: "搜索并配置 MCU",
-			body: "在搜索框输入「STM32F103C8T6」，选中它并点击确认。也可以直接点下面的按钮让引导帮你选好。",
+			body:   "在搜索框输入「STM32F103C8T6」，选中它并点击确认。也可以直接点下面的按钮让引导帮你选好。",
 			action: "选择 STM32F103C8T6", hasAction: true,
 		}
 	case 2:
 		return onboardingStepCopy{
 			icon: "apps-line", title: "搜索模块",
-			body: "在左侧积木搜索框输入「翻转」并按回车或点搜索按钮，找到「GPIO 翻转」积木。",
+			body:   "在左侧积木搜索框输入「翻转」并按回车或点搜索按钮，找到「GPIO 翻转」积木。",
 			action: "帮我搜索「翻转」", hasAction: true,
 		}
 	case 3:
 		return onboardingStepCopy{
 			icon: "drag-move-2-line", title: "拖动模块",
-			body: "把左侧搜索结果里的「GPIO 翻转」拖到右边画布空白处（点一下积木也可以直接添加）。",
+			body:   "把左侧搜索结果里的「GPIO 翻转」拖到右边画布空白处（点一下积木也可以直接添加）。",
 			action: "帮我添加「GPIO 翻转」", hasAction: true,
 		}
 	case 4:
 		return onboardingStepCopy{
 			icon: "git-commit-line", title: "连接积木",
-			body: "从「主循环」右侧的圆点拖出一条线，连到「翻转 LED」左侧的圆点，告诉程序循环里要做什么。",
+			body:   "从「主循环」右侧的圆点拖出一条线，连到「翻转 LED」左侧的圆点，告诉程序循环里要做什么。",
 			action: "帮我连好这条线", hasAction: true,
 		}
 	case 5:
 		return onboardingStepCopy{
 			icon: "settings-3-line", title: "修改参数",
-			body: "选中「翻转 LED」，在右侧属性面板把引脚从 PA5 改成 PA6，体验参数即时生效。",
+			body:   "选中「翻转 LED」，在右侧属性面板把引脚从 PA5 改成 PA6，体验参数即时生效。",
 			action: "帮我改成 PA6", hasAction: true,
 		}
 	case 6:
 		return onboardingStepCopy{
 			icon: "code-s-line", title: "查看代码",
-			body: "积木画布会自动生成 C 代码。打开「生成代码」看看刚才的 LED 初始化、循环和翻转变成了什么。",
+			body:   "积木画布会自动生成 C 代码。打开「生成代码」看看刚才的 LED 初始化、循环和翻转变成了什么。",
 			action: "查看生成代码", hasAction: true,
 		}
 	default:
 		return onboardingStepCopy{
 			icon: "export-line", title: "生成工程",
-			body: "最后一步：点击「导出」生成完整可编译的工程文件。完成后会给你放一场彩带庆祝！",
+			body:   "最后一步：点击「导出」生成完整可编译的工程文件。完成后会给你放一场彩带庆祝！",
 			action: "一键生成工程", hasAction: true,
 		}
 	}
@@ -1044,8 +1044,8 @@ func (a *App) initOnboardingConfetti(winW, winH float32, p palette) {
 		speed := speedLo + rng.Float32()*(speedHi-speedLo)
 		out = append(out, confettiParticle{
 			ox: o[0] + (rng.Float32()-0.5)*24, oy: o[1] + (rng.Float32()-0.5)*18,
-			vx: float32(math.Cos(float64(angle))) * speed,
-			vy: float32(math.Sin(float64(angle))) * speed,
+			vx:   float32(math.Cos(float64(angle))) * speed,
+			vy:   float32(math.Sin(float64(angle))) * speed,
 			rot0: rng.Float32() * float32(math.Pi*2), vrot: (rng.Float32() - 0.5) * 11,
 			w: 5 + rng.Float32()*6, h: 3 + rng.Float32()*5,
 			phase: rng.Float32() * float32(math.Pi*2), flutter: 7 + rng.Float32()*8,
