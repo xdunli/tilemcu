@@ -126,6 +126,7 @@ func targetMCUFamilies() []targetFamilySpec {
 }
 
 func BuildDeviceCoverageSummary() DeviceCoverageSummary {
+	ensureChipCatalogReady()
 	db := loadDeviceDB()
 	summary := DeviceCoverageSummary{
 		GeneratedAt:       time.Now().Format("2006-01-02"),

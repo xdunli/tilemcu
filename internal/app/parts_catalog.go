@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -65,8 +64,6 @@ func classifyGapPart(p *PartSpec) {
 	}
 }
 
-var gapPartsTSV = gapPartsCatalogTSV
-
 var (
 	partsOnce             sync.Once
 	partsDB               []PartSpec
@@ -76,8 +73,6 @@ var (
 	gapPartsV3CatalogData []PartSpec
 	gapPartsV4CatalogData []PartSpec
 )
-
-func init() { loadPartsCatalog() }
 
 // reindexParts rebuilds the name->index lookup after partsDB changes.
 func reindexParts() {
@@ -140,28 +135,73 @@ var gapPartsColumns = map[string]int{
 	"needsSdk": 18,
 }
 
+// parseGapPartsRecords streams TSV records without the per-field/per-row
+// allocations of encoding/csv for the common unquoted case. Fields are sliced
+// directly out of raw (embedded immutable string); only quoted lines fall back
+// to encoding/csv so tabs/quotes/newlines inside cells stay aligned.
+func parseGapPartsRecords(raw string, fn func(rec []string)) {
+	fields := make([]string, 0, 24)
+	for len(raw) > 0 {
+		lineEnd := strings.IndexByte(raw, '\n')
+		var line string
+		if lineEnd < 0 {
+			line, raw = raw, ""
+		} else {
+			line, raw = raw[:lineEnd], raw[lineEnd+1:]
+		}
+		// A quoted cell may legally contain embedded newlines. Join physical
+		// lines until the quote count is balanced again (rare fallback path).
+		for strings.Count(line, "\"")%2 != 0 && len(raw) > 0 {
+			nextEnd := strings.IndexByte(raw, '\n')
+			if nextEnd < 0 {
+				line += "\n" + raw
+				raw = ""
+			} else {
+				line += "\n" + raw[:nextEnd]
+				raw = raw[nextEnd+1:]
+			}
+		}
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		if line == "" {
+			continue
+		}
+		if strings.IndexByte(line, '"') < 0 {
+			fields = fields[:0]
+			rest := line
+			for {
+				if i := strings.IndexByte(rest, '\t'); i >= 0 {
+					fields = append(fields, rest[:i])
+					rest = rest[i+1:]
+					continue
+				}
+				fields = append(fields, rest)
+				break
+			}
+			fn(fields)
+			continue
+		}
+		r := csv.NewReader(strings.NewReader(line))
+		r.Comma = '\t'
+		r.FieldsPerRecord = -1
+		r.LazyQuotes = true
+		if rec, err := r.Read(); err == nil && len(rec) > 0 {
+			fn(rec)
+		}
+	}
+}
+
 func parseGapPartsTSV(raw string) []PartSpec {
-	out := []PartSpec{}
+	return parseGapPartsTSVInto(make([]PartSpec, 0, strings.Count(raw, "\n")+1), raw)
+}
+
+func parseGapPartsTSVInto(out []PartSpec, raw string) []PartSpec {
 	cols := gapPartsColumns
 	headerSeen := false
-	// The TSV is written with encoding/csv (quote-minimal), so keyParams or
-	// usageNote fields containing quotes, tabs or newlines are quoted. Parse
-	// with csv.Reader instead of a naive line/tab split so those rows keep all
-	// 19 columns aligned (and never shift usageNote into needsSdk).
-	r := csv.NewReader(strings.NewReader(raw))
-	r.Comma = '\t'
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	for {
-		f, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			break
-		}
+	parseGapPartsRecords(raw, func(f []string) {
 		if len(f) == 0 {
-			continue
+			return
 		}
 		if !headerSeen && f[0] == "name" && len(f) > 1 {
 			cols = map[string]int{}
@@ -169,10 +209,10 @@ func parseGapPartsTSV(raw string) []PartSpec {
 				cols[strings.TrimSpace(name)] = i
 			}
 			headerSeen = true
-			continue
+			return
 		}
 		if len(f) < 13 {
-			continue
+			return
 		}
 		get := func(name string) string {
 			if i, ok := cols[name]; ok && i >= 0 && i < len(f) {
@@ -199,7 +239,7 @@ func parseGapPartsTSV(raw string) []PartSpec {
 		}
 		classifyGapPart(&p)
 		out = append(out, p)
-	}
+	})
 	return out
 }
 

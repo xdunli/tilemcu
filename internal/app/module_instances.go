@@ -969,6 +969,21 @@ func (p *Project) assignBlockAutomationEx(b *Block, forceUnique bool) {
 			multi = p.totalModuleInitCount() >= 2
 		}
 	}
+	// Collect already-used result variables once for all result keys of this
+	// block instead of re-scanning the whole project for every key.
+	used := map[string]bool{}
+	for _, r := range p.Routines {
+		for _, ob := range r.Blocks {
+			if ob == b {
+				continue
+			}
+			for _, k2 := range blockResultVarKeys(blockBaseType(ob.Type)) {
+				if v := cVarName(ob.Params[k2]); v != "" && strings.TrimSpace(ob.Params[k2]) != "" {
+					used[v] = true
+				}
+			}
+		}
+	}
 	for _, key := range keys {
 		def := resultVarDefault(base, key)
 		if def == "" {
@@ -984,19 +999,6 @@ func (p *Project) assignBlockAutomationEx(b *Block, forceUnique bool) {
 			}
 		} else if cur == "" {
 			cur = def
-		}
-		used := map[string]bool{}
-		for _, r := range p.Routines {
-			for _, ob := range r.Blocks {
-				if ob == b {
-					continue
-				}
-				for _, k2 := range blockResultVarKeys(blockBaseType(ob.Type)) {
-					if v := cVarName(ob.Params[k2]); v != "" && strings.TrimSpace(ob.Params[k2]) != "" {
-						used[v] = true
-					}
-				}
-			}
 		}
 		baseName := cVarName(cur)
 		cand := baseName

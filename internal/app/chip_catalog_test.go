@@ -222,6 +222,7 @@ func TestCatalogPromptAndKeilDetection(t *testing.T) {
 
 func TestChipPickerConfirmFlow(t *testing.T) {
 	a := newApp()
+	a.dismissModeHint()
 	oldChip := a.proj.Chip
 	a.openChipPicker("header")
 	if !a.chipPickerOpen || a.chipPickerKind != chipPickerKindCommon || a.chipPickerChoice != oldChip {

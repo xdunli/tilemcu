@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"sync"
 )
 
 // BlockDefSchema renders one block definition as a JSON-Schema-like document.
@@ -148,23 +149,34 @@ func defaultMatchRules(d *BlockDef) []string {
 	return []string{"reverse pattern library (see cgraph.go)"}
 }
 
-// BlocksSchemaJSON returns the complete block library JSON schema.
+// BlocksSchemaJSON returns the complete block library JSON schema. The block
+// definitions are static, so marshal the multi-hundred-KB document once per
+// process instead of on every code-preview regeneration.
+var blocksSchemaJSONOnce struct {
+	once sync.Once
+	text string
+}
+
 func BlocksSchemaJSON() string {
-	blocks := make([]map[string]any, 0, len(blockDefs))
-	for _, d := range blockDefs {
-		blocks = append(blocks, BlockDefSchema(d))
-	}
-	doc := map[string]any{
-		"$schema":     "https://json-schema.org/draft/2020-12/schema",
-		"$id":         "tilemcu://blocks/schema",
-		"title":       "TileMCU Block Library",
-		"description": "TileMCU 原生图形化积木定义（5 大类：基础语法 / 外设驱动 / 工具逻辑 / 工程配置 / 原生 C 代码）",
-		"classes":     blockCategories,
-		"blocks":      blocks,
-	}
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return "{}"
-	}
-	return string(raw) + "\n"
+	blocksSchemaJSONOnce.once.Do(func() {
+		blocks := make([]map[string]any, 0, len(blockDefs))
+		for _, d := range blockDefs {
+			blocks = append(blocks, BlockDefSchema(d))
+		}
+		doc := map[string]any{
+			"$schema":     "https://json-schema.org/draft/2020-12/schema",
+			"$id":         "tilemcu://blocks/schema",
+			"title":       "TileMCU Block Library",
+			"description": "TileMCU 原生图形化积木定义（5 大类：基础语法 / 外设驱动 / 工具逻辑 / 工程配置 / 原生 C 代码）",
+			"classes":     blockCategories,
+			"blocks":      blocks,
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			blocksSchemaJSONOnce.text = "{}"
+			return
+		}
+		blocksSchemaJSONOnce.text = string(raw) + "\n"
+	})
+	return blocksSchemaJSONOnce.text
 }

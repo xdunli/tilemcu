@@ -1,11 +1,9 @@
 package app
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,26 +102,18 @@ var (
 // blockedReason/officialDocStatus columns (23-column older writer) are honored
 // when present. Quoted CSV cells are decoded by encoding/csv.
 func parseGapPartsV3TSV(raw string) []PartSpec {
-	out := []PartSpec{}
-	r := csv.NewReader(strings.NewReader(raw))
-	r.Comma = '\t'
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
+	return parseGapPartsV3TSVInto(make([]PartSpec, 0, strings.Count(raw, "\n")+1), raw)
+}
+
+func parseGapPartsV3TSVInto(out []PartSpec, raw string) []PartSpec {
 	cols := make(map[string]int, len(gapPartsV3Columns))
 	for i, name := range gapPartsV3Columns {
 		cols[name] = i
 	}
 	headerSeen := false
-	for {
-		rec, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			break
-		}
+	parseGapPartsRecords(raw, func(rec []string) {
 		if len(rec) == 0 {
-			continue
+			return
 		}
 		if !headerSeen && len(rec) > 1 && strings.TrimSpace(rec[0]) == "name" {
 			cols = make(map[string]int, len(rec))
@@ -131,10 +121,10 @@ func parseGapPartsV3TSV(raw string) []PartSpec {
 				cols[strings.TrimSpace(name)] = i
 			}
 			headerSeen = true
-			continue
+			return
 		}
 		if len(rec) < gapPartsV3BaseColumnCount {
-			continue
+			return
 		}
 		get := func(name string) string {
 			if i, ok := cols[name]; ok && i >= 0 && i < len(rec) {
@@ -160,7 +150,7 @@ func parseGapPartsV3TSV(raw string) []PartSpec {
 		// the 19-column snapshot has no explicit triage columns.
 		normalizeGapPartsV3Row(&p)
 		out = append(out, p)
-	}
+	})
 	return out
 }
 
@@ -484,26 +474,18 @@ var (
 // decoded by encoding/csv (the generator writes the TSV with a tab writer), so
 // tabs/quotes inside keyParams or usageNote never shift columns.
 func parseGapPartsV4TSV(raw string) []PartSpec {
-	out := []PartSpec{}
-	r := csv.NewReader(strings.NewReader(raw))
-	r.Comma = '\t'
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
+	return parseGapPartsV4TSVInto(make([]PartSpec, 0, strings.Count(raw, "\n")+1), raw)
+}
+
+func parseGapPartsV4TSVInto(out []PartSpec, raw string) []PartSpec {
 	cols := make(map[string]int, len(gapPartsV4Columns))
 	for i, name := range gapPartsV4Columns {
 		cols[name] = i
 	}
 	headerSeen := false
-	for {
-		rec, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			break
-		}
+	parseGapPartsRecords(raw, func(rec []string) {
 		if len(rec) == 0 {
-			continue
+			return
 		}
 		if !headerSeen && len(rec) > 1 && strings.TrimSpace(rec[0]) == "name" {
 			cols = make(map[string]int, len(rec))
@@ -511,10 +493,10 @@ func parseGapPartsV4TSV(raw string) []PartSpec {
 				cols[strings.TrimSpace(name)] = i
 			}
 			headerSeen = true
-			continue
+			return
 		}
 		if len(rec) < len(gapPartsV4Columns) {
-			continue
+			return
 		}
 		get := func(name string) string {
 			if i, ok := cols[name]; ok && i >= 0 && i < len(rec) {
@@ -540,7 +522,7 @@ func parseGapPartsV4TSV(raw string) []PartSpec {
 		// was produced by an older 19-column writer.
 		classifyGapPart(&p)
 		out = append(out, p)
-	}
+	})
 	return out
 }
 

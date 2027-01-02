@@ -19,7 +19,9 @@ const BoardComponentGroup = "芯片上板"
 var componentDB []ComponentSpec
 
 func init() {
-	componentDB = buildComponents()
+	if len(componentDB) == 0 {
+		componentDB = buildComponents()
+	}
 }
 
 // componentDefaultInterface picks coherent default bus/pins for the primary
@@ -409,7 +411,22 @@ func isBareChipLabel(raw string) bool {
 	return false
 }
 
+var (
+	componentOptionsMu    sync.Mutex
+	componentOptionsLen   int
+	componentOptionsCache []string
+)
+
 func ComponentOptions() []string {
+	n := len(componentDB)
+	componentOptionsMu.Lock()
+	if componentOptionsCache != nil && componentOptionsLen == n {
+		cached := componentOptionsCache
+		componentOptionsMu.Unlock()
+		return cached
+	}
+	componentOptionsMu.Unlock()
+
 	out := make([]string, 0, len(componentDB))
 	byGroup := map[string][]string{}
 	groupOrder := []string{}
@@ -422,7 +439,14 @@ func ComponentOptions() []string {
 	for _, g := range groupOrder {
 		out = append(out, byGroup[g]...)
 	}
-	return out
+	componentOptionsMu.Lock()
+	if componentOptionsCache == nil || componentOptionsLen != n {
+		componentOptionsCache = out
+		componentOptionsLen = n
+	}
+	cached := componentOptionsCache
+	componentOptionsMu.Unlock()
+	return cached
 }
 
 // ComponentHelpText is shown in the inspector under component parameters and

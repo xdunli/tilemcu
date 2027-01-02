@@ -216,6 +216,7 @@ func briefByName(name string) (chipBrief, bool) {
 // use time first, then curated chips in their hand-tuned order filling the
 // remaining slots. With empty history it is exactly the curated list.
 func commonChipBriefs(history []chipUsageEntry) []chipBrief {
+	ensureChipCatalogReady()
 	limit := chipCommonLimit()
 	out := make([]chipBrief, 0, limit)
 	seen := map[string]bool{}

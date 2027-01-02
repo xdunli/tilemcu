@@ -9,8 +9,13 @@ var chipDB []*ChipSpec
 
 func init() {
 	chipDB = buildChips()
-	initChipCatalog()
-	chipPromptAliases = buildChipPromptAliases()
+	// Only the curated chips are indexed during package init. The full 10k+
+	// TSV catalogue is loaded lazily by ensureChipCatalogReady when the chip
+	// picker, CLI or AI lookup actually needs it, so opening the desktop app
+	// does not parse/gunzip all catalogues before the first frame.
+	initCuratedChipIndex()
+	buildChipBriefs()
+	buildChipPickerGroups()
 }
 
 func ListChips() []*ChipSpec {
@@ -30,13 +35,59 @@ var chipPromptAliases []chipPromptAlias
 var chipPromptAliasMap = map[string]string{}
 
 func normalizeChipToken(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(s) {
-		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
+	// Fast path for pure ASCII part numbers, which is nearly every call while
+	// building the 11k-entry alias map. Return the original string unchanged
+	// when it is already uppercase alphanumeric to avoid allocating ~10k
+	// duplicate keys on first catalogue load.
+	allASCII := true
+	keep := 0
+	clean := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			allASCII = false
+			break
+		}
+		switch {
+		case c >= 'A' && c <= 'Z':
+			keep++
+		case c >= '0' && c <= '9':
+			keep++
+		case c >= 'a' && c <= 'z':
+			keep++
+			clean = false
+		default:
+			clean = false
 		}
 	}
-	return b.String()
+	if !allASCII {
+		var b strings.Builder
+		for _, r := range strings.ToUpper(s) {
+			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+	if keep == 0 {
+		return ""
+	}
+	if clean && keep == len(s) {
+		return s
+	}
+	out := make([]byte, keep)
+	j := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			out[j] = c
+			j++
+		}
+	}
+	return string(out)
 }
 
 func chipPromptTokens(s string) []string {
@@ -141,7 +192,11 @@ func buildChipPromptAliases() []chipPromptAlias {
 		"ASR6601":       "ASR6601",
 		"TL3238":        "TL3238E1",
 	} {
-		if lookupChip(name) != nil {
+		// Only check the in-memory catalogue here. lookupChip falls back to
+		// scanning installed DFP/vendor SDK manifests on disk when a name is
+		// unknown, which used to make opening the chip picker read and JSON-
+		// decode every SDK pack just to build prompt aliases.
+		if chipKnownWithoutSDK(name) {
 			add(key, name)
 		}
 	}
@@ -162,6 +217,7 @@ func buildChipPromptAliases() []chipPromptAlias {
 // DetectChipFromPrompt returns the MCU explicitly named in a natural-language
 // prompt (e.g. "做一个 ESP8266 的工程"), or nil if the prompt names no chip.
 func DetectChipFromPrompt(prompt string) *ChipSpec {
+	ensureChipCatalogReady()
 	// Natural Chinese references to the 8051 family map to a concrete classic
 	// part instead of silently falling back to the current STM32 project.
 	compactPrompt := strings.ToUpper(prompt)

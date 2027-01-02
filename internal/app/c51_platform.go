@@ -119,6 +119,15 @@ func adaptSnprintfForC51(s string) string {
 	return c51SnprintfRe.ReplaceAllString(s, "sprintf($1, ")
 }
 
+// Keil C51 predates C99 inline and rejects function definitions containing
+// `static inline`. Generated headers use inline helpers for host builds; on
+// C51 translating them to plain `static` keeps them file-local without pulling
+// in unsupported syntax.
+var (
+	c51StaticInlineRe = regexp.MustCompile(`\bstatic\s+inline\s+`)
+	c51InlineRe       = regexp.MustCompile(`\binline\s+`)
+)
+
 func stripC99HeadersForC51(s string) string {
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
@@ -129,7 +138,10 @@ func stripC99HeadersForC51(s string) string {
 		}
 		out = append(out, ln)
 	}
-	return strings.Join(out, "\n")
+	s = strings.Join(out, "\n")
+	s = c51StaticInlineRe.ReplaceAllString(s, "static ")
+	s = c51InlineRe.ReplaceAllString(s, "")
+	return s
 }
 
 // renameC51ReservedIdents renames identifiers that are valid C99 names but

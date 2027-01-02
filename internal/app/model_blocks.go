@@ -154,7 +154,8 @@ func expandModelBlock(b *Block) *Block {
 }
 
 func moduleOpSpecs(m ModuleSpec) []modelOpSpec {
-	ops := []modelOpSpec{}
+	// 大多数模块有 10~16 个操作，按典型规模预分配可避免每个模块多次扩容复制。
+	ops := make([]modelOpSpec, 0, 16)
 	add := func(key, opType, suffix, desc string, patch map[string]string) {
 		ops = append(ops, modelOpSpec{Key: key, OpType: opType, Suffix: suffix, Description: desc, ParamPatch: patch})
 	}
@@ -414,8 +415,10 @@ func moduleOpDef(m ModuleSpec, op modelOpSpec) *BlockDef {
 	return def
 }
 
+var componentModelSeparatorReplacer = strings.NewReplacer("、", " / ", "\n", " / ", "，", " / ", ",", " / ")
+
 func componentModelList(c ComponentSpec) []string {
-	raw := strings.NewReplacer("、", " / ", "\n", " / ", "，", " / ", ",", " / ").Replace(c.Models)
+	raw := componentModelSeparatorReplacer.Replace(c.Models)
 	seen := map[string]bool{}
 	out := []string{}
 	for _, part := range strings.Split(raw, "/") {
@@ -567,11 +570,19 @@ func componentWriteOps(c ComponentSpec) []compOpSpec {
 	case "relay", "led":
 		return []compOpSpec{{"write_switch", "component.write", "控制开关", "on_off", "1"}}
 	case "buzzer":
-		return []compOpSpec{{"write_switch", "component.write", "开关蜂鸣器", "on_off", "1"}, {"write_beep", "component.write", "鸣叫指定毫秒", "beep", "200"}}
+		return []compOpSpec{
+			{"write_switch", "component.write", "开关蜂鸣器", "on_off", "1"},
+			{"write_beep", "component.write", "鸣叫指定毫秒", "beep", "200"},
+			{"write_tone", "component.write", "按频率鸣叫（频率:毫秒）", "tone", "2000:200"},
+		}
 	case "servo":
 		return []compOpSpec{{"write_angle", "component.write", "设置角度", "angle", "90"}, {"write_pulse", "component.write", "设置脉宽 us", "pulse_us", "1500"}, {"write_release", "component.write", "释放舵机力矩", "release", "1"}}
 	case "stepper":
-		return []compOpSpec{{"write_steps", "component.write", "设置步数", "steps", "200"}, {"write_release", "component.write", "释放线圈", "release", "1"}}
+		return []compOpSpec{
+			{"write_steps", "component.write", "设置步数（负值反转）", "steps", "200"},
+			{"write_speed", "component.write", "设置速度（步/秒）", "speed", "500"},
+			{"write_release", "component.write", "释放线圈 / 停止", "release", "1"},
+		}
 	case "motor":
 		return []compOpSpec{{"write_speed", "component.write", "设置速度", "speed", "50"}, {"write_forward", "component.write", "正转", "forward", "50"}, {"write_reverse", "component.write", "反转", "reverse", "50"}, {"write_brake", "component.write", "刹车", "brake", "1"}, {"write_stop", "component.write", "停止", "stop", "1"}}
 	case "oled":
@@ -637,12 +648,16 @@ func componentWriteOps(c ComponentSpec) []compOpSpec {
 	return nil
 }
 
+var componentPowerOpSpecs = []compOpSpec{
+	{"power_sleep", "component.sleep", "低功耗睡眠", "", ""},
+	{"power_deep_sleep", "component.deep_sleep", "深度睡眠", "", ""},
+	{"power_wake", "component.wake", "唤醒", "", ""},
+}
+
 func componentPowerOps() []compOpSpec {
-	return []compOpSpec{
-		{"power_sleep", "component.sleep", "低功耗睡眠", "", ""},
-		{"power_deep_sleep", "component.deep_sleep", "深度睡眠", "", ""},
-		{"power_wake", "component.wake", "唤醒", "", ""},
-	}
+	// Callers only read/append these elements into their own slice, never mutate
+	// this shared definition slice.
+	return componentPowerOpSpecs
 }
 
 func componentSupportsIRQ(id string) bool {
@@ -838,8 +853,27 @@ func buildFamilyBlocksLocked(c ComponentSpec) {
 	}
 	familyBlocksBuilt[c.ID] = true
 	models := componentModelList(c)
+	// 操作列表与具体型号无关，提前一次性算好，避免在数百个型号的循环里
+	// 反复分配读写/低功耗操作切片。
+	specs := componentReadOps(c)
+	specs = append(specs, componentWriteOps(c)...)
+	if componentSupportsIRQ(c.ID) {
+		specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
+	}
+	if c.Group != BoardComponentGroup {
+		specs = append(specs, componentPowerOps()...)
+	}
+	if len(specs) == 0 {
+		specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
+	}
+	perModel := 1
+	for _, op := range specs {
+		if op.OpType != "component.init" {
+			perModel++
+		}
+	}
 	slugSeen := map[string]int{}
-	familyBlocksByID[c.ID] = make([]*BlockDef, 0, len(models)*8)
+	familyBlocksByID[c.ID] = make([]*BlockDef, 0, len(models)*perModel)
 	if familyModelBlockIndex[c.ID] == nil {
 		familyModelBlockIndex[c.ID] = make(map[string][]*BlockDef, len(models))
 	}
@@ -849,25 +883,11 @@ func buildFamilyBlocksLocked(c ComponentSpec) {
 		if n := slugSeen[slug]; n > 1 {
 			slug = fmt.Sprintf("%s_%d", slug, n)
 		}
-		specs := componentReadOps(c)
-		specs = append(specs, componentWriteOps(c)...)
-		if componentSupportsIRQ(c.ID) {
-			specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
-		}
-		if c.Group != BoardComponentGroup {
-			specs = append(specs, componentPowerOps()...)
-		}
-		if len(specs) == 0 {
-			specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
-		}
 		// init block
 		initSpec := compOpSpec{Key: "init", OpType: "component.init", Suffix: "初始化"}
 		initDef := componentOpDef(c, model, slug, initSpec)
 		addModelBlockDef(initDef)
 		familyBlocksByID[c.ID] = append(familyBlocksByID[c.ID], initDef)
-		if familyModelBlockIndex[c.ID] == nil {
-			familyModelBlockIndex[c.ID] = map[string][]*BlockDef{}
-		}
 		familyModelBlockIndex[c.ID][model] = append(familyModelBlockIndex[c.ID][model], initDef)
 		for _, op := range specs {
 			if op.OpType == "component.init" {
@@ -899,6 +919,36 @@ func buildModelBlocks() {
 		}
 		buildFamilyBlocksLocked(c)
 	}
+	modelBlockList = canonicalModelBlockListLocked()
+}
+
+func registeredModelBlocks(defs []*BlockDef) []*BlockDef {
+	out := make([]*BlockDef, 0, len(defs))
+	for _, d := range defs {
+		if d == nil || d.Hidden {
+			continue
+		}
+		if modelBlockIndex[d.Type] == d {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// canonicalModelBlockListLocked restores catalog order after lazily
+// materialized search hits may have already appended a few families early.
+func canonicalModelBlockListLocked() []*BlockDef {
+	out := make([]*BlockDef, 0, len(modelBlockIndex))
+	for _, m := range moduleDB {
+		out = append(out, registeredModelBlocks(moduleBlocksByName[m.Name])...)
+	}
+	for _, c := range componentDB {
+		if c.Group == "通信模组" {
+			continue
+		}
+		out = append(out, registeredModelBlocks(familyBlocksByID[c.ID])...)
+	}
+	return out
 }
 
 // ModelBlocksForModule returns the init + every operation block for a module.
@@ -959,118 +1009,252 @@ type scoredModelBlock struct {
 	group int
 }
 
-type modelBlockSearchEntry struct {
-	def          *BlockDef
+var modelBlockSearchReplacer = strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
+
+// The model-block catalog is huge (~77k generated definitions), so building
+// every definition up front just to search is wasteful: it costs hundreds of
+// MB and a few hundred ms while an idle app needs none of it. The search
+// templates below only keep lightweight metadata (model names and static
+// operation/keyword text). A query materializes just the modules/families it
+// actually touches, which keeps palette search both fast and memory-light.
+type lazyModelSearchModel struct {
 	modelLow     string
-	nameLow      string
 	compactModel string
-	hay          string
-	groupKey     string
 }
 
-type modelBlockSearchBase struct {
+type lazyModuleSearchTemplate struct {
+	spec         ModuleSpec
 	modelLow     string
 	compactModel string
 	hayLow       string
-	groupKey     string
+	prefilter    string
+}
+
+type lazyComponentSearchTemplate struct {
+	spec      ComponentSpec
+	hayLow    string
+	prefilter string
+	models    []lazyModelSearchModel
+	suffixes  []string
 }
 
 var (
-	modelBlockSearchReplacer = strings.NewReplacer("-", "", "_", "", " ", "", "+", "p", "/", "", "／", "")
-	modelBlockSearchMu       sync.RWMutex
-	modelBlockSearchBuildMu  sync.Mutex
-	modelBlockSearchBuiltLen int
-	modelBlockSearchIdx      []modelBlockSearchEntry
+	modelSearchTemplatesOnce     sync.Once
+	lazyModuleSearchTemplates    []lazyModuleSearchTemplate
+	lazyComponentSearchTemplates []lazyComponentSearchTemplate
+)
 
-	// Search result cache. Model block search scans tens of thousands of
-	// entries; palette search is submitted repeatedly for the same queries
-	// (toggling, backspace, reopening), and re-scanning every time froze the
-	// UI for tens of milliseconds. Results are immutable *BlockDef pointers;
-	// callers receive a copied slice.
+func ensureModelSearchTemplates() {
+	modelSearchTemplatesOnce.Do(func() {
+		capLow := make(map[string]string, 24)
+		for i := range moduleDB {
+			m := moduleDB[i]
+			if !moduleModelBlocksAvailable(m) {
+				continue
+			}
+			modelLow := strings.ToLower(m.Name)
+			compact := modelBlockSearchReplacer.Replace(modelLow)
+			hayLow := strings.ToLower(m.Vendor + " " + m.CategoryName + " " + m.Interface)
+			hayLow += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
+			capSummary := ModuleCapabilitySummary(m.Category)
+			capLower, ok := capLow[m.Category]
+			if !ok {
+				capLower = strings.ToLower(capSummary)
+				capLow[m.Category] = capLower
+			}
+			summaryLow := strings.ToLower(m.Summary)
+			ops := moduleOpSpecs(m)
+			var b strings.Builder
+			b.Grow(len(hayLow) + len(modelLow)*2 + len(summaryLow) + len(capLower) + len(ops)*96 + 128)
+			b.WriteString(hayLow)
+			b.WriteString(" ")
+			b.WriteString(modelLow)
+			b.WriteString(" 初始化 型号专属初始化 型号专属积木 ")
+			b.WriteString(summaryLow)
+			b.WriteString(" ")
+			b.WriteString(capLower)
+			b.WriteString(" ")
+			b.WriteString(modelLow + " 型号专属初始化")
+			for _, op := range ops {
+				// 每个操作保留「型号 + 操作名 / 描述」的组合，供带空格的完整
+				// 检索词命中；但不再在每条操作里重复追加整段 summary，
+				// summary 在上方已写入一次，避免模板膨胀数倍。
+				b.WriteString(" ")
+				b.WriteString(strings.ToLower(op.Suffix))
+				b.WriteString(" ")
+				b.WriteString(modelLow + " " + strings.ToLower(op.Suffix))
+				b.WriteString(" ")
+				b.WriteString(modelLow + " " + strings.ToLower(op.Description))
+			}
+			lazyModuleSearchTemplates = append(lazyModuleSearchTemplates, lazyModuleSearchTemplate{
+				spec:         m,
+				modelLow:     modelLow,
+				compactModel: compact,
+				hayLow:       hayLow,
+				prefilter:    b.String(),
+			})
+		}
+		for i := range componentDB {
+			c := componentDB[i]
+			if c.Group == "通信模组" {
+				continue
+			}
+			models := componentModelList(c)
+			if len(models) == 0 {
+				continue
+			}
+			baseHay := strings.ToLower("" + " " + c.Name + " " + c.Interface)
+			specs := componentReadOps(c)
+			specs = append(specs, componentWriteOps(c)...)
+			if componentSupportsIRQ(c.ID) {
+				specs = append(specs, compOpSpec{Key: "on_irq", OpType: "component.on_irq", Suffix: "事件中断回调", Value: "数据就绪"})
+			}
+			if c.Group != BoardComponentGroup {
+				specs = append(specs, componentPowerOps()...)
+			}
+			if len(specs) == 0 {
+				specs = append(specs, compOpSpec{Key: "init_only", OpType: "component.init", Suffix: "初始化"})
+			}
+			var b strings.Builder
+			b.Grow(len(baseHay) + len(c.Name) + len(c.Summary) + len(specs)*32 + 128)
+			b.WriteString(baseHay)
+			b.WriteString(" ")
+			b.WriteString(strings.ToLower(c.Name + " " + c.Interface + " " + c.Summary + " 初始化 型号专属积木"))
+			if c.ID == "oled" {
+				// 只有 OLED 才需要「显示快捷入口」检索词；此前把这句话加到所有
+				// 元器件族模板里，导致搜索 oled 时命中全部族并物化上万个积木。
+				b.WriteString(" 显示快捷入口 拖入后生成 OLED 显示块并自动选择型号")
+			}
+			suffixes := make([]string, 0, len(specs)+1)
+			suffixes = append(suffixes, "初始化")
+			for _, op := range specs {
+				lower := strings.ToLower(op.Suffix)
+				suffixes = append(suffixes, lower)
+				b.WriteString(" ")
+				b.WriteString(lower)
+			}
+			modelBases := make([]lazyModelSearchModel, 0, len(models))
+			for _, model := range models {
+				low := strings.ToLower(model)
+				modelBases = append(modelBases, lazyModelSearchModel{
+					modelLow:     low,
+					compactModel: modelBlockSearchReplacer.Replace(low),
+				})
+			}
+			lazyComponentSearchTemplates = append(lazyComponentSearchTemplates, lazyComponentSearchTemplate{
+				spec:      c,
+				hayLow:    baseHay,
+				prefilter: b.String(),
+				models:    modelBases,
+				suffixes:  suffixes,
+			})
+		}
+	})
+}
+
+// Search result cache. Results are immutable *BlockDef pointers; callers
+// receive a copied slice.
+var (
 	modelSearchCacheMu    sync.Mutex
-	modelSearchCacheLen   int
 	modelSearchCacheMap   map[string][]*BlockDef
 	modelSearchCacheOrder []string
 )
 
-func ensureModelBlockSearchIndex() []modelBlockSearchEntry {
-	ensureModelBlocks()
-	n := len(modelBlockList)
-	modelBlockSearchMu.RLock()
-	if modelBlockSearchIdx != nil && modelBlockSearchBuiltLen == n {
-		idx := modelBlockSearchIdx
-		modelBlockSearchMu.RUnlock()
-		return idx
+func cachedModelSearchResult(q string) ([]*BlockDef, bool) {
+	modelSearchCacheMu.Lock()
+	defer modelSearchCacheMu.Unlock()
+	if modelSearchCacheMap == nil {
+		return nil, false
 	}
-	modelBlockSearchMu.RUnlock()
-
-	// Serialize index construction so two early searches (for example a
-	// keystroke racing the background warm-up) cannot build duplicates or
-	// publish slices at the same time.
-	modelBlockSearchBuildMu.Lock()
-	defer modelBlockSearchBuildMu.Unlock()
-	modelBlockSearchMu.RLock()
-	if modelBlockSearchIdx != nil && modelBlockSearchBuiltLen == n {
-		idx := modelBlockSearchIdx
-		modelBlockSearchMu.RUnlock()
-		return idx
+	cached, ok := modelSearchCacheMap[q]
+	if !ok {
+		return nil, false
 	}
-	modelBlockSearchMu.RUnlock()
-
-	// Model blocks run to tens of thousands of entries (many operations per
-	// model). Lowercasing vendor/family/module metadata and looking the module
-	// up once per model instead of once per block removes most of the one-off
-	// index build cost and lets entries share the strings.
-	idx := make([]modelBlockSearchEntry, 0, n)
-	bases := make(map[string]*modelBlockSearchBase, 16384)
-	for _, d := range modelBlockList {
-		bkey := d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName
-		base := bases[bkey]
-		if base == nil {
-			modelLow := strings.ToLower(d.ModelName)
-			hayLow := strings.ToLower(d.ModelVendor + " " + d.FamilyName + " " + d.FamilyIface)
-			if d.ModelKind == "module" {
-				if m := ModuleByName(d.ModelName); m != nil {
-					hayLow += " " + strings.ToLower(m.Category+" "+m.CategoryName+" "+m.Chip+" "+m.VendorEN+" "+strings.Join(m.Aliases, " "))
-				}
-			}
-			base = &modelBlockSearchBase{
-				modelLow:     modelLow,
-				compactModel: modelBlockSearchReplacer.Replace(modelLow),
-				hayLow:       hayLow,
-				groupKey:     bkey,
-			}
-			bases[bkey] = base
-		}
-		descLow := strings.ToLower(d.Description)
-		hay := base.hayLow
-		if descLow != "" {
-			hay += " " + descLow
-		}
-		idx = append(idx, modelBlockSearchEntry{
-			def:          d,
-			modelLow:     base.modelLow,
-			nameLow:      strings.ToLower(d.Name),
-			compactModel: base.compactModel,
-			hay:          hay,
-			groupKey:     base.groupKey,
-		})
-	}
-	modelBlockSearchMu.Lock()
-	modelBlockSearchIdx = idx
-	modelBlockSearchBuiltLen = n
-	modelBlockSearchMu.Unlock()
-	return idx
+	out := make([]*BlockDef, len(cached))
+	copy(out, cached)
+	return out, true
 }
 
-// WarmModelBlockSearchIndex builds the model-block search index and caches a
-// few common queries off the UI thread. Call it from app start-up so the first
-// palette search does not pay the one-off index build on the main thread.
-func WarmModelBlockSearchIndex() {
-	ensureModelBlockSearchIndex()
-	for _, q := range []string{"stm32", "esp", "ch32", "oled", "dht", "lora"} {
-		SearchModelBlocks(q)
+func storeModelSearchResult(q string, out []*BlockDef) {
+	modelSearchCacheMu.Lock()
+	defer modelSearchCacheMu.Unlock()
+	if modelSearchCacheMap == nil {
+		modelSearchCacheMap = make(map[string][]*BlockDef, 64)
 	}
+	if _, exists := modelSearchCacheMap[q]; exists {
+		return
+	}
+	if len(modelSearchCacheOrder) >= 64 {
+		oldest := modelSearchCacheOrder[0]
+		modelSearchCacheOrder = modelSearchCacheOrder[1:]
+		delete(modelSearchCacheMap, oldest)
+	}
+	cached := make([]*BlockDef, len(out))
+	copy(cached, out)
+	modelSearchCacheMap[q] = cached
+	modelSearchCacheOrder = append(modelSearchCacheOrder, q)
+}
+
+func materializeModuleBlocksForSearch(m ModuleSpec) []*BlockDef {
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	buildModuleBlocksLocked(m)
+	return registeredModelBlocks(moduleBlocksByName[m.Name])
+}
+
+func materializeFamilyBlocksForSearch(c ComponentSpec) []*BlockDef {
+	modelBlockMu.Lock()
+	defer modelBlockMu.Unlock()
+	buildFamilyBlocksLocked(c)
+	return registeredModelBlocks(familyBlocksByID[c.ID])
+}
+
+func scoreLazyModelDefPinyin(d *BlockDef, tokens []string) int {
+	if d == nil {
+		return 0
+	}
+	if searchTokensMatchText(d.Name, tokens) || searchTokensMatchText(d.ModelName, tokens) {
+		return 65
+	}
+	if searchTokensMatchText(d.Description, tokens) {
+		return 35
+	}
+	// The module/family metadata already matched (for example a pinyin query
+	// for a category or vendor), so keep the family's init/operation blocks
+	// discoverable instead of dropping them all.
+	return 30
+}
+
+func scoreLazyModelDef(d *BlockDef, modelLow, compactModel, baseHay, q, compactQ string, spaceQuery bool) int {
+	switch {
+	case modelLow == q:
+		return 120
+	case strings.HasPrefix(modelLow, q):
+		return 100
+	case strings.Contains(modelLow, q):
+		return 85
+	case strings.Contains(compactModel, compactQ):
+		return 78
+	}
+	if strings.Contains(strings.ToLower(d.Name), q) {
+		return 65
+	}
+	descLow := strings.ToLower(d.Description)
+	if strings.Contains(baseHay, q) || strings.Contains(descLow, q) {
+		return 35
+	}
+	if spaceQuery && strings.Contains(baseHay+" "+descLow, q) {
+		return 35
+	}
+	return 0
+}
+
+// WarmModelBlockSearchIndex prepares only the lightweight search templates
+// off the UI thread. Actual model block definitions are materialized on
+// demand by the first matching search, avoiding the former ~300MB startup
+// allocation while still keeping the first search instant.
+func WarmModelBlockSearchIndex() {
+	ensureModelSearchTemplates()
 }
 
 // SearchModelBlocks performs model-first search. Typing a model name (Ra-01,
@@ -1081,61 +1265,137 @@ func SearchModelBlocks(query string) []*BlockDef {
 	if q == "" {
 		return nil
 	}
-	idx := ensureModelBlockSearchIndex()
-	n := len(idx)
-	modelSearchCacheMu.Lock()
-	if modelSearchCacheLen == n && modelSearchCacheMap != nil {
-		if cached, ok := modelSearchCacheMap[q]; ok {
-			modelSearchCacheMu.Unlock()
-			out := make([]*BlockDef, len(cached))
-			copy(out, cached)
-			return out
-		}
+	if cached, ok := cachedModelSearchResult(q); ok {
+		return cached
 	}
-	modelSearchCacheMu.Unlock()
+	ensureModelSearchTemplates()
+	tokens := searchQueryTokens(q)
 	compactQ := modelBlockSearchReplacer.Replace(q)
+	spaceQuery := strings.ContainsAny(q, " \t")
 	results := make([]scoredModelBlock, 0, 64)
 	groupFirst := make(map[string]int, 32)
-	for i := range idx {
-		e := &idx[i]
-		score := 0
-		switch {
-		case e.modelLow == q:
-			score = 120
-		case strings.HasPrefix(e.modelLow, q):
-			score = 100
-		case strings.Contains(e.modelLow, q):
-			score = 85
-		case strings.Contains(e.compactModel, compactQ):
-			score = 78
-		case strings.Contains(e.nameLow, q):
-			score = 65
-		case strings.Contains(e.hay, q):
-			score = 35
+	add := func(d *BlockDef, score int) {
+		if d == nil || score == 0 {
+			return
 		}
-		if score == 0 {
-			continue
-		}
-		gid, ok := groupFirst[e.groupKey]
+		groupKey := d.ModelKind + "|" + d.FamilyID + "|" + d.ModelName
+		gid, ok := groupFirst[groupKey]
 		if !ok {
 			gid = len(groupFirst)
-			groupFirst[e.groupKey] = gid
+			groupFirst[groupKey] = gid
 		}
-		results = append(results, scoredModelBlock{def: e.def, score: score, order: len(results), group: gid})
-		if len(results) > 220 {
+		results = append(results, scoredModelBlock{def: d, score: score, order: len(results), group: gid})
+	}
+	stopped := false
+	// Modules are first in the canonical model-block order.
+	for i := range lazyModuleSearchTemplates {
+		if stopped {
 			break
+		}
+		t := &lazyModuleSearchTemplates[i]
+		literalHit := strings.Contains(t.prefilter, q) ||
+			strings.Contains(t.modelLow, q) ||
+			strings.Contains(t.compactModel, compactQ)
+		pinyinHit := false
+		if !literalHit {
+			// Keep pinyin prefilter narrow (names/vendor/aliases) so broad
+			// pinyin queries do not materialize hundreds of unrelated families;
+			// summaries remain searchable through the lightweight palette index.
+			meta := strings.ToLower(t.spec.Name + " " + t.modelLow + " " + t.spec.Vendor + " " +
+				strings.Join(t.spec.Aliases, " "))
+			if !searchTokensMatchText(meta, tokens) {
+				continue
+			}
+			pinyinHit = true
+		}
+		for _, d := range materializeModuleBlocksForSearch(t.spec) {
+			if d == nil || d.Hidden {
+				continue
+			}
+			score := 0
+			if pinyinHit {
+				score = scoreLazyModelDefPinyin(d, tokens)
+			} else {
+				score = scoreLazyModelDef(d, t.modelLow, t.compactModel, t.hayLow, q, compactQ, spaceQuery)
+			}
+			if score == 0 {
+				continue
+			}
+			add(d, score)
+			if len(results) > 220 {
+				stopped = true
+				break
+			}
+		}
+	}
+	// Components follow modules. A family is materialized only when the query
+	// matches its static metadata or one of its model names.
+	if !stopped {
+		for i := range lazyComponentSearchTemplates {
+			if stopped {
+				break
+			}
+			t := &lazyComponentSearchTemplates[i]
+			matches := strings.Contains(t.prefilter, q) || strings.Contains(t.spec.Name, q)
+			pinyinHit := false
+			if !matches {
+				for j := range t.models {
+					mb := &t.models[j]
+					if strings.Contains(mb.modelLow, q) || strings.Contains(mb.compactModel, compactQ) {
+						matches = true
+						break
+					}
+					if spaceQuery {
+						for _, suffix := range t.suffixes {
+							if strings.Contains(mb.modelLow+" "+suffix, q) {
+								matches = true
+								break
+							}
+						}
+						if matches {
+							break
+						}
+					}
+				}
+			}
+			if !matches {
+				meta := strings.ToLower(t.spec.Name + " " + t.spec.Models)
+				if searchTokensMatchText(meta, tokens) {
+					pinyinHit = true
+				} else {
+					continue
+				}
+			}
+			for _, d := range materializeFamilyBlocksForSearch(t.spec) {
+				if d == nil || d.Hidden {
+					continue
+				}
+				score := 0
+				if pinyinHit {
+					score = scoreLazyModelDefPinyin(d, tokens)
+				} else {
+					modelLow := strings.ToLower(d.ModelName)
+					compactModel := modelBlockSearchReplacer.Replace(modelLow)
+					score = scoreLazyModelDef(d, modelLow, compactModel, t.hayLow, q, compactQ, spaceQuery)
+				}
+				if score == 0 {
+					continue
+				}
+				add(d, score)
+				if len(results) > 220 {
+					stopped = true
+					break
+				}
+			}
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool {
 		if results[i].score != results[j].score {
 			return results[i].score > results[j].score
 		}
-		// Keep one model's init + config + send/recv + callbacks together so
-		// partial queries like "Ra-0" never show only a wall of init blocks.
 		if results[i].group != results[j].group {
 			return results[i].group < results[j].group
 		}
-		// init first inside the same model
 		oi := opRank(results[i].def)
 		oj := opRank(results[j].def)
 		if oi != oj {
@@ -1150,24 +1410,7 @@ func SearchModelBlocks(query string) []*BlockDef {
 	for _, r := range results {
 		out = append(out, r.def)
 	}
-	modelSearchCacheMu.Lock()
-	if modelSearchCacheLen != n || modelSearchCacheMap == nil {
-		modelSearchCacheLen = n
-		modelSearchCacheMap = make(map[string][]*BlockDef, 64)
-		modelSearchCacheOrder = modelSearchCacheOrder[:0]
-	}
-	if _, exists := modelSearchCacheMap[q]; !exists {
-		if len(modelSearchCacheOrder) >= 64 {
-			oldest := modelSearchCacheOrder[0]
-			modelSearchCacheOrder = modelSearchCacheOrder[1:]
-			delete(modelSearchCacheMap, oldest)
-		}
-		cached := make([]*BlockDef, len(out))
-		copy(cached, out)
-		modelSearchCacheMap[q] = cached
-		modelSearchCacheOrder = append(modelSearchCacheOrder, q)
-	}
-	modelSearchCacheMu.Unlock()
+	storeModelSearchResult(q, out)
 	return out
 }
 

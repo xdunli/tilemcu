@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Device support status grades shared by desktop and browser/WASM builds.
@@ -255,7 +256,34 @@ var chipVendorLabels = map[string]string{
 }
 
 func initChipCatalog() {
-	reloadChipCatalogData()
+	ensureChipCatalogReady()
+}
+
+var (
+	chipCatalogReadyOnce sync.Once
+	chipCatalogLoaded    atomic.Bool
+)
+
+// ensureChipCatalogReady decodes the embedded vendor/STM32 TSV catalogues on
+// first use and builds the searchable index. It is safe to call repeatedly;
+// native cold start no longer runs this during package initialization.
+func ensureChipCatalogReady() {
+	chipCatalogReadyOnce.Do(func() {
+		ensureChipCatalogResources()
+		reloadChipCatalogData()
+	})
+}
+
+// initCuratedChipIndex builds just the curated chip lookup map. It runs during
+// package init (cheap, ~60 chips) so ChipByName for a curated project does not
+// force the full catalogue to load before the first frame.
+func initCuratedChipIndex() {
+	chipByName = make(map[string]*ChipSpec, len(chipDB)+len(catalogEntries))
+	for _, c := range chipDB {
+		chipByName[strings.ToLower(strings.TrimSpace(c.Name))] = c
+	}
+	catalogByName = make(map[string]int)
+	catalogSpecCache = map[int]*ChipSpec{}
 }
 
 // reloadChipCatalogData rebuilds the full chip index from the curated chips
@@ -263,18 +291,18 @@ func initChipCatalog() {
 // startup with only curated chips and again when the lazy chip_catalog chunk
 // arrives, so the picker can update live after the UI is already visible.
 func reloadChipCatalogData() {
-	chipByName = make(map[string]*ChipSpec, len(chipDB))
-	for _, c := range chipDB {
-		chipByName[strings.ToLower(strings.TrimSpace(c.Name))] = c
-	}
-	catalogEntries = nil
-	catalogByName = map[string]int{}
+	initCuratedChipIndex()
+	catalogEntries = make([]chipCatalogEntry, 0, 12000)
+	catalogByName = make(map[string]int, 12000)
 	catalogSpecCache = map[int]*ChipSpec{}
 	parseCatalogTSV(vendorChipCatalogTSV, false)
 	parseCatalogTSV(stm32ChipCatalogTSV, true)
 	buildChipBriefs()
 	buildChipPickerGroups()
 	chipPickerIndexed = true
+	// Mark loaded before building prompt aliases: buildChipPromptAliases calls
+	// lookupChip, which must not re-enter ensureChipCatalogReady.
+	chipCatalogLoaded.Store(true)
 	chipPromptAliases = buildChipPromptAliases()
 	chipPickerFilterCacheMu.Lock()
 	chipPickerFilterCache = chipPickerFilterCache[:0]
@@ -282,12 +310,31 @@ func reloadChipCatalogData() {
 }
 
 func parseCatalogTSV(data string, stm32 bool) {
-	for _, line := range strings.Split(data, "\n") {
+	cols := make([]string, 0, 16)
+	for len(data) > 0 {
+		line := data
+		if i := strings.IndexByte(data, '\n'); i >= 0 {
+			line, data = data[:i], data[i+1:]
+		} else {
+			data = ""
+		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		cols := strings.Split(line, "|")
+		// Split on '|' into a reusable buffer; fields point into the embedded
+		// catalog string (zero-copy) instead of allocating a []string per row.
+		cols = cols[:0]
+		rest := line
+		for {
+			if i := strings.IndexByte(rest, '|'); i >= 0 {
+				cols = append(cols, rest[:i])
+				rest = rest[i+1:]
+				continue
+			}
+			cols = append(cols, rest)
+			break
+		}
 		var e chipCatalogEntry
 		if stm32 {
 			if len(cols) < 14 {
@@ -374,11 +421,13 @@ func parseCatalogTSV(data string, stm32 bool) {
 }
 
 func (e *chipCatalogEntry) setPinCode(code string) {
-	parts := strings.SplitN(code, ":", 2)
-	e.PinKind = strings.TrimSpace(parts[0])
-	if len(parts) > 1 {
-		e.PinArg = strings.TrimSpace(parts[1])
+	code = strings.TrimSpace(code)
+	if i := strings.IndexByte(code, ':'); i >= 0 {
+		e.PinKind = strings.TrimSpace(code[:i])
+		e.PinArg = strings.TrimSpace(code[i+1:])
+		return
 	}
+	e.PinKind = code
 }
 
 func splitCSV(s string) []string {
@@ -386,14 +435,24 @@ func splitCSV(s string) []string {
 	if s == "" {
 		return nil
 	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+	// Single pass without the intermediate []string from strings.Split; most
+	// peripheral lists hold one or two items, so trim each field in place and
+	// keep substrings of the embedded catalogue (zero-copy).
+	var out []string
+	for {
+		part := s
+		if i := strings.IndexByte(s, ','); i >= 0 {
+			part, s = s[:i], s[i+1:]
+		} else {
+			s = ""
+		}
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+		if s == "" {
+			return out
 		}
 	}
-	return out
 }
 
 func normalizeChipID(name string) string {
@@ -456,22 +515,47 @@ func chipVendorLabel(vendor string) string {
 
 func buildChipSearchText(name, vendor, core, coreGroup, family, familyLabel string) string {
 	vendor = strings.TrimSpace(vendor)
-	return strings.ToLower(strings.Join([]string{
-		name,
-		normalizeChipID(name),
-		vendor,
-		chipVendorAlias(vendor),
-		chipVendorLabel(vendor),
-		core,
-		coreGroup,
-		family,
-		familyLabel,
-	}, " "))
+	var b strings.Builder
+	b.Grow(len(name)*2 + len(vendor)*3 + len(core) + len(coreGroup) + len(family) + len(familyLabel) + 16)
+	writeField := func(i int, s string) {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		for j := 0; j < len(s); j++ {
+			c := s[j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			b.WriteByte(c)
+		}
+	}
+	writeField(0, name)
+	writeField(1, normalizeChipID(name))
+	writeField(2, vendor)
+	writeField(3, chipVendorAlias(vendor))
+	writeField(4, chipVendorLabel(vendor))
+	writeField(5, core)
+	writeField(6, coreGroup)
+	writeField(7, family)
+	writeField(8, familyLabel)
+	return b.String()
 }
 
+var chipCoreGroupCache sync.Map
+
 // chipCoreGroup normalises vendor core spellings into stable picker buckets,
-// mirroring the original chip-picker.ts behaviour.
+// mirroring the original chip-picker.ts behaviour. Results are cached because
+// thousands of catalog rows share a few dozen distinct core spellings.
 func chipCoreGroup(core string) string {
+	if v, ok := chipCoreGroupCache.Load(core); ok {
+		return v.(string)
+	}
+	group := chipCoreGroupUncached(core)
+	chipCoreGroupCache.Store(core, group)
+	return group
+}
+
+func chipCoreGroupUncached(core string) string {
 	raw := strings.TrimSpace(core)
 	low := strings.ToLower(raw)
 	matches := cortexCoreRe.FindAllString(raw, -1)
@@ -664,9 +748,34 @@ func stm32BasePinNames(capacity int) []string {
 	return out
 }
 
+func stm32BasePinCount(capacity int) int {
+	switch {
+	case capacity <= 8:
+		return 8
+	case capacity <= 14:
+		return 12
+	case capacity <= 20:
+		return 17
+	case capacity <= 28:
+		return 21
+	case capacity <= 48:
+		return 35
+	case capacity <= 64:
+		return 49
+	case capacity <= 100:
+		return 80
+	case capacity <= 144:
+		return 96
+	case capacity <= 176:
+		return 112
+	default:
+		return 128
+	}
+}
+
 func catalogPinCount(kind, arg string) int {
 	if kind == "stm" {
-		return len(stm32BasePinNames(stm32Capacity(arg)))
+		return stm32BasePinCount(stm32Capacity(arg))
 	}
 	n, _ := strconv.Atoi(arg)
 	return n
@@ -885,9 +994,10 @@ func buildChipBriefs() {
 	}
 }
 
+var clockMHzRe = regexp.MustCompile(`(\d+)\s*MHz`)
+
 func parseClockMHz(s string) int {
-	re := regexp.MustCompile(`(\d+)\s*MHz`)
-	if m := re.FindStringSubmatch(s); len(m) == 2 {
+	if m := clockMHzRe.FindStringSubmatch(s); len(m) == 2 {
 		n, _ := strconv.Atoi(m[1])
 		return n
 	}
@@ -945,6 +1055,7 @@ func CuratedChipCount() int {
 
 // CatalogStats returns short numbers for the picker header/tooltips.
 func CatalogStats() (curated, catalog, vendors int) {
+	ensureChipCatalogReady()
 	return len(chipDB), len(catalogEntries), len(chipVendorGroups)
 }
 
@@ -1109,6 +1220,34 @@ func chipSiliconAlias(name string) string {
 	return ""
 }
 
+// chipKnownWithoutSDK checks curated chips and the already-loaded TSV
+// catalogue without consulting installed DFP/arch SDK packs (which touch the
+// filesystem). Prompt-alias initialization uses this to stay in-memory.
+func chipKnownWithoutSDK(name string) bool {
+	orig := strings.ToUpper(strings.TrimSpace(name))
+	key := strings.ToLower(orig)
+	if key == "" {
+		return false
+	}
+	if _, ok := chipByName[key]; ok {
+		return true
+	}
+	if base := chipSiliconAlias(orig); base != "" {
+		if _, ok := chipByName[strings.ToLower(base)]; ok {
+			return true
+		}
+	}
+	if _, ok := catalogByName[key]; ok {
+		return true
+	}
+	for _, cand := range chipOrderableCandidates(orig) {
+		if _, ok := catalogByName[strings.ToLower(cand)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func lookupChip(name string) *ChipSpec {
 	orig := strings.ToUpper(strings.TrimSpace(name))
 	key := strings.ToLower(orig)
@@ -1122,6 +1261,9 @@ func lookupChip(name string) *ChipSpec {
 		if c, ok := chipByName[strings.ToLower(base)]; ok {
 			return chipCloneWithName(c, orig)
 		}
+	}
+	if !chipCatalogLoaded.Load() {
+		ensureChipCatalogReady()
 	}
 	catalogMu.Lock()
 	if c := chipLookupLocked(key); c != nil {
@@ -1164,6 +1306,7 @@ func lookupChip(name string) *ChipSpec {
 }
 
 func chipCatalogNames() []string {
+	ensureChipCatalogReady()
 	out := make([]string, 0, len(chipBriefs))
 	for _, b := range chipBriefs {
 		out = append(out, b.Name)
@@ -1174,6 +1317,7 @@ func chipCatalogNames() []string {
 // chipCatalogPrefix finds the shortest catalog part whose name starts with
 // prefix. Curated chips are searched by callers first.
 func chipCatalogPrefix(prefix string) *ChipSpec {
+	ensureChipCatalogReady()
 	prefix = strings.ToLower(strings.TrimSpace(prefix))
 	if prefix == "" {
 		return nil
@@ -1197,6 +1341,7 @@ func chipCatalogPrefix(prefix string) *ChipSpec {
 // filterChipPicker searches the lightweight index. kind is one of all,
 // curated, vendor, core, family; id narrows vendor/core/family buckets.
 func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipBrief, total, pages, actualPage int) {
+	ensureChipCatalogReady()
 	key := chipPickerFilterCacheKey{query: strings.ToLower(strings.TrimSpace(query)), kind: kind, id: id, page: page, pageSize: pageSize, usageRev: chipUsageCacheRev(), sdkRev: currentChipSDKSummaryRev()}
 	chipPickerFilterCacheMu.Lock()
 	for i := range chipPickerFilterCache {
@@ -1221,9 +1366,9 @@ func filterChipPicker(query, kind, id string, page, pageSize int) (items []chipB
 }
 
 var (
-	chipBriefTierMu     sync.RWMutex
-	chipBriefTierRev    uint64
-	chipBriefTierCache  []int8 // -1 = unknown, 0/1/2 = cached chipPickerTier
+	chipBriefTierMu    sync.RWMutex
+	chipBriefTierRev   uint64
+	chipBriefTierCache []int8 // -1 = unknown, 0/1/2 = cached chipPickerTier
 )
 
 func chipBriefTierCached(idx int, name string) int {
@@ -1270,6 +1415,16 @@ func chipPickerTier(name string) int {
 	}
 }
 
+// chipPickerTierForBrief returns the cached SDK tier for a picker row without
+// allocating an uppercase cache key or resolving SDK packs again.
+func chipPickerTierForBrief(name string) int {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if idx, ok := chipBriefByLower[key]; ok && idx >= 0 && idx < len(chipBriefs) {
+		return chipBriefTierCached(idx, chipBriefs[idx].Name)
+	}
+	return chipPickerTier(name)
+}
+
 func sortChipBriefsByTier(items []chipBrief) {
 	if len(items) < 2 {
 		return
@@ -1277,7 +1432,7 @@ func sortChipBriefsByTier(items []chipBrief) {
 	tiers := make([]int, len(items))
 	ready := true
 	for i := range items {
-		tiers[i] = chipPickerTier(items[i].Name)
+		tiers[i] = chipPickerTierForBrief(items[i].Name)
 		if tiers[i] != 0 {
 			ready = false
 		}
@@ -1315,7 +1470,7 @@ func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items
 		pageSize = 80
 	}
 	queryRaw := strings.ToLower(strings.TrimSpace(query))
-	tokens := strings.Fields(queryRaw)
+	tokens := searchQueryTokens(queryRaw)
 	clampPage := func(total int) int {
 		pages = (total + pageSize - 1) / pageSize
 		if pages == 0 {
@@ -1437,7 +1592,7 @@ func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items
 		if len(tokens) > 0 {
 			ok := true
 			for _, tok := range tokens {
-				if !strings.Contains(b.SearchText, tok) {
+				if !searchTokenMatchesText(b.SearchText, tok) {
 					ok = false
 					break
 				}
@@ -1558,6 +1713,7 @@ func filterChipPickerUncached(query, kind, id string, page, pageSize int) (items
 
 // chipPickDefault returns the brief for the current chip if present.
 func chipPickDefault(name string) string {
+	ensureChipCatalogReady()
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
 		return ""

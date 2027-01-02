@@ -218,7 +218,7 @@ func buildComponents() []ComponentSpec {
 		cSpec("oled", "执行器与显示", "OLED 显示屏（I2C / SPI）", "I2C / SPI",
 			"SSD1306 / SSD1306I2C / SSD1309 / SSD1315 / SSD1316 / SH1106 / SH1107 / SH1108 / SSD1322 / SSD1325 / SSD1327 / SSD1331 / SSD1351 / SSD1362 / CH1115 / CH1116 / UG-2864 / 0.96 寸 OLED / 1.3 寸 OLED / 0.91 寸 OLED / 0.49 寸 OLED / 1.54 寸 OLED / 2.08 寸 OLED / 2.42 寸 OLED / 2.7 寸 OLED / OLED12864 / OLED12832 / OLED64x32 / GME12864",
 			"清屏、像素/点阵、文本、进度条、反显/亮度/对比度与局部刷新", false, true),
-		cSpec("lcd_char", "执行器与显示", "LCD1602 / LCD2004 字符屏（HD44780 / PCF8574）", "GPIO / I2C",
+		cSpec("lcd_char", "执行器与显示", "LCD1602 / LCD2004 字符屏（HD44780 / PCF8574）", "I2C / GPIO",
 			"LCD1602 / LCD1602A / LCD1602B / LCD1602-I2C / LCD1602-PCF8574 / LCD2004 / LCD2004A / LCD2004-I2C / LCD0802 / LCD0801 / LCD1601 / LCD1604 / LCD2040 / HD44780 / HD44780U / ST7066U / ST7066 / AIP31066 / SPLC780D / KS0066 / KS0070 / PCF8574 / PCF8574T / PCF8574AT / PCF8574A / PCF8574P / 1602 液晶屏 / 2004 液晶屏 / 1602LCD / 2004LCD / I2C 转接板 / 1602 转接板",
 			"8 位并口 4/8 线或 PCF8574 I2C 驱动：初始化、定位光标、写字符串、清屏、开关背光", false, true),
 		cSpec("tft", "执行器与显示", "TFT 彩屏（SPI：ST7789 / ILI9341 等）", "SPI",

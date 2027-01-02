@@ -13,7 +13,9 @@ import (
 var moduleDB []ModuleSpec
 
 func init() {
-	moduleDB = buildModules()
+	if len(moduleDB) == 0 {
+		moduleDB = buildModules()
+	}
 }
 
 // PAN3120-based Ai-SG01-P carries a GC1131 RF front end controlled by two

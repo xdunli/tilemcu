@@ -81,6 +81,7 @@ func collectPinUses(p *Project) []PinUse {
 					rx := strings.TrimSpace(b.Params["rx"])
 					scl := strings.TrimSpace(b.Params["scl"])
 					sda := strings.TrimSpace(b.Params["sda"])
+					bus := strings.ToUpper(strings.TrimSpace(b.Params["bus"]))
 					switch {
 					case (tx != "" && tx != "-") || (rx != "" && rx != "-"):
 						add(r, b, "tx", role+" TX", "uart")
@@ -88,10 +89,20 @@ func collectPinUses(p *Project) []PinUse {
 					case (scl != "" && scl != "-") || (sda != "" && sda != "-"):
 						add(r, b, "scl", role+" SCL", "i2c")
 						add(r, b, "sda", role+" SDA", "i2c")
+					case strings.HasPrefix(bus, "SPI") ||
+						strings.TrimSpace(b.Params["sck"]) != "" || strings.TrimSpace(b.Params["mosi"]) != "" ||
+						strings.TrimSpace(b.Params["miso"]) != "" || strings.TrimSpace(b.Params["cs"]) != "":
+						// SPI 器件的 pin 是片选，sck/mosi/miso 与 spi.init 属于同一总线
+						// 共享信号；使用 spi 分类避免把正常复用误报为引脚冲突。
+						add(r, b, "sck", role+" SPI SCK", "spi")
+						add(r, b, "mosi", role+" SPI MOSI", "spi")
+						add(r, b, "miso", role+" SPI MISO", "spi")
+						add(r, b, "pin", role+" SPI CS", "spi")
 					default:
 						add(r, b, "pin", role, "component")
 						add(r, b, "pin2", role+" 引脚2", "component")
 						add(r, b, "pin3", role+" 引脚3", "component")
+						add(r, b, "pin4", role+" 引脚4", "component")
 					}
 				} else {
 					add(r, b, "pin", "元器件引脚", "component")

@@ -99,22 +99,69 @@ func ModuleNamesMatching(query string) []string {
 	return out
 }
 
+var (
+	moduleNamesMu    sync.RWMutex
+	moduleNamesDBLen int
+	moduleNamesByCat map[string][]string
+	moduleNamesAll   []string
+)
+
+// ModuleNamesForCategory returns the model names in a category. The catalog is
+// static after init, so cache the derived name lists instead of scanning and
+// allocating ~1.5k strings on every inspector frame.
 func ModuleNamesForCategory(cat string) []string {
-	out := []string{}
+	n := len(moduleDB)
+	moduleNamesMu.RLock()
+	if moduleNamesByCat != nil && moduleNamesDBLen == n {
+		if cached, ok := moduleNamesByCat[cat]; ok {
+			moduleNamesMu.RUnlock()
+			return cached
+		}
+	}
+	moduleNamesMu.RUnlock()
+
+	out := make([]string, 0, 16)
 	for _, m := range moduleDB {
 		if moduleCategoryMatches(cat, m.Category) {
 			out = append(out, m.Name)
 		}
 	}
+	moduleNamesMu.Lock()
+	if moduleNamesByCat == nil || moduleNamesDBLen != n {
+		moduleNamesByCat = make(map[string][]string, 16)
+		moduleNamesDBLen = n
+		moduleNamesAll = nil
+	}
+	if prev, ok := moduleNamesByCat[cat]; ok {
+		moduleNamesMu.Unlock()
+		return prev
+	}
+	moduleNamesByCat[cat] = out
+	moduleNamesMu.Unlock()
 	return out
 }
 
 func AllModuleNames() []string {
+	n := len(moduleDB)
+	moduleNamesMu.RLock()
+	if moduleNamesAll != nil && moduleNamesDBLen == n {
+		cached := moduleNamesAll
+		moduleNamesMu.RUnlock()
+		return cached
+	}
+	moduleNamesMu.RUnlock()
+
 	out := make([]string, 0, len(moduleDB))
 	for _, m := range moduleDB {
 		out = append(out, m.Name)
 	}
-	return out
+	moduleNamesMu.Lock()
+	if moduleNamesDBLen != n || moduleNamesAll == nil {
+		moduleNamesAll = out
+	}
+	cached := moduleNamesAll
+	moduleNamesMu.Unlock()
+	return cached
 }
 
 func ModuleCategoryLabel(cat string) string {
@@ -193,6 +240,9 @@ func moduleCategoryMatches(want, cat string) bool {
 	want = strings.TrimSpace(want)
 	if want == "" || want == "all" {
 		return true
+	}
+	if !strings.Contains(want, ",") {
+		return want == cat
 	}
 	for _, token := range strings.Split(want, ",") {
 		if strings.TrimSpace(token) == cat {

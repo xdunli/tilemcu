@@ -3,7 +3,10 @@
 package app
 
 import (
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -602,6 +605,101 @@ func collectBSPPruneUsage(p *Project) (bspPruneUsage, bool) {
 	return u, true
 }
 
+// BSP pruning output depends only on the template and the project's component
+// usage set, not on numeric parameters or routine logic. Cache recent results
+// so code-preview regeneration after ordinary edits (changing a delay, pin,
+// text, etc.) reuses the previously pruned multi-hundred-KB BSP.
+type bspPruneCacheEntry struct {
+	key uint64
+	sig string
+	out string
+}
+
+var bspPruneCache struct {
+	mu      sync.Mutex
+	entries []bspPruneCacheEntry
+}
+
+const bspPruneCacheLimit = 12
+
+func bspPruneHash(src string, sig string) uint64 {
+	const offset = 14695981039346656037
+	const prime = 1099511628211
+	h := uint64(offset)
+	for i := 0; i < len(src); i++ {
+		h ^= uint64(src[i])
+		h *= prime
+	}
+	h ^= 0xff
+	h *= prime
+	for i := 0; i < len(sig); i++ {
+		h ^= uint64(sig[i])
+		h *= prime
+	}
+	return h
+}
+
+func bspPruneUsageSignature(u bspPruneUsage, p *Project) string {
+	if p == nil {
+		return ""
+	}
+	var b strings.Builder
+	appendInts := func(prefix string, m map[int]bool) {
+		if len(m) == 0 {
+			return
+		}
+		ids := make([]int, 0, len(m))
+		for id := range m {
+			ids = append(ids, id)
+		}
+		sort.Ints(ids)
+		b.WriteString(prefix)
+		for _, id := range ids {
+			b.WriteString(strconv.Itoa(id))
+			b.WriteByte(',')
+		}
+		b.WriteByte(';')
+	}
+	appendInts("u=", u.used)
+	appendInts("m=", u.missingModelDrivers)
+	if len(u.tokens) > 0 {
+		toks := make([]string, 0, len(u.tokens))
+		for tok := range u.tokens {
+			toks = append(toks, tok)
+		}
+		sort.Strings(toks)
+		b.WriteString("t=")
+		for _, tok := range toks {
+			b.WriteString(tok)
+			b.WriteByte(',')
+		}
+		b.WriteByte(';')
+	}
+	atHTTP := false
+	for _, r := range p.Routines {
+		if r == nil {
+			continue
+		}
+		for _, blk := range r.Blocks {
+			if blk == nil || blk.Disabled {
+				continue
+			}
+			typ := blockBaseType(blk.Type)
+			if typ == "at.http_request" || typ == "at.http_poll" {
+				atHTTP = true
+				break
+			}
+		}
+		if atHTTP {
+			break
+		}
+	}
+	if atHTTP {
+		b.WriteString("at=1")
+	}
+	return b.String()
+}
+
 func pruneBSPForProject(src string, p *Project) string {
 	if src == "" {
 		return src
@@ -609,6 +707,26 @@ func pruneBSPForProject(src string, p *Project) string {
 	usage, ok := collectBSPPruneUsage(p)
 	if !ok {
 		return src
+	}
+	sig := bspPruneUsageSignature(usage, p)
+	cacheKey := bspPruneHash(src, sig)
+	bspPruneCache.mu.Lock()
+	for i := range bspPruneCache.entries {
+		if e := bspPruneCache.entries[i]; e.key == cacheKey && e.sig == sig {
+			out := e.out
+			bspPruneCache.mu.Unlock()
+			return out
+		}
+	}
+	bspPruneCache.mu.Unlock()
+	remember := func(out string) string {
+		bspPruneCache.mu.Lock()
+		if len(bspPruneCache.entries) >= bspPruneCacheLimit {
+			bspPruneCache.entries = bspPruneCache.entries[1:]
+		}
+		bspPruneCache.entries = append(bspPruneCache.entries, bspPruneCacheEntry{key: cacheKey, sig: sig, out: out})
+		bspPruneCache.mu.Unlock()
+		return out
 	}
 	gapIDs := bspGapDriverIDs(src)
 	preserveRefine := false
@@ -647,7 +765,7 @@ func pruneBSPForProject(src string, p *Project) string {
 	if out != src {
 		out = quietPrunedBSPWarnings(out)
 	}
-	return out
+	return remember(out)
 }
 
 // pruneBSPUnusedATHTTPRuntime strips the Ai-M61/ESP AT HTTP helper block from
@@ -1186,6 +1304,15 @@ func filterBSPGapCatalog(src string, tokens map[string]bool) string {
 	}
 	body := src[braceAbs+1 : end]
 	lines := strings.SplitAfter(body, "\n")
+	// Normalize each project token once instead of re-normalizing both sides
+	// for every catalog entry (the catalog has thousands of model literals and
+	// this loop used to dominate BSP pruning).
+	normTokens := make([]string, 0, len(tokens))
+	for tok := range tokens {
+		if nt := bspNormalizeToken(tok); nt != "" {
+			normTokens = append(normTokens, nt)
+		}
+	}
 	var kept strings.Builder
 	entries := 0
 	for _, line := range lines {
@@ -1201,14 +1328,17 @@ func filterBSPGapCatalog(src string, tokens map[string]bool) string {
 			continue
 		}
 		lit := lits[0]
-		if len(tokens) == 0 {
+		if len(normTokens) == 0 {
 			continue
 		}
+		nl := bspNormalizeToken(lit)
 		match := false
-		for tok := range tokens {
-			if bspTokensMatch(lit, tok) {
-				match = true
-				break
+		if nl != "" {
+			for _, nt := range normTokens {
+				if strings.Contains(nl, nt) || strings.Contains(nt, nl) {
+					match = true
+					break
+				}
 			}
 		}
 		if match {
@@ -1278,10 +1408,10 @@ func pruneBSPUnreachableStaticFunctions(src string) string {
 	// only rooted by actual references from kept function bodies, never by
 	// their forward declarations.
 	scanRefs := func(text string, allowOptIn bool) {
-		for _, id := range cIdentifiers(text) {
+		forEachCIdentifier(text, func(id string) {
 			defs := byName[id]
 			if len(defs) == 0 || reachable[id] {
-				continue
+				return
 			}
 			isStatic := false
 			for _, f := range defs {
@@ -1293,7 +1423,7 @@ func pruneBSPUnreachableStaticFunctions(src string) string {
 			if isStatic || (allowOptIn && optIn[id]) {
 				add(id)
 			}
-		}
+		})
 	}
 	// Find identifiers outside function bodies for roots. Static function
 	// prototypes are declarations, not references: scanning them would root
@@ -1318,8 +1448,13 @@ func pruneBSPUnreachableStaticFunctions(src string) string {
 			scanRefs(src[f.bodyStart:f.bodyEnd], true)
 		}
 	}
-	// Splice from the end.
-	for i := len(funcs) - 1; i >= 0; i-- {
+	// Rebuild once rather than repeatedly splicing from the end: the template is
+	// large (11k+ lines) and removing many helpers with concat allocations made
+	// this step quadratic in the number of dropped functions.
+	var out strings.Builder
+	out.Grow(len(src))
+	last = 0
+	for i := range funcs {
 		f := funcs[i]
 		if reachable[f.name] {
 			continue
@@ -1327,20 +1462,36 @@ func pruneBSPUnreachableStaticFunctions(src string) string {
 		if !f.isStatic && !optIn[f.name] {
 			continue
 		}
-		src = src[:f.start] + src[f.end:]
+		if f.start > last {
+			out.WriteString(src[last:f.start])
+		}
+		if f.end > last {
+			last = f.end
+		}
 	}
-	return src
+	if last < len(src) {
+		out.WriteString(src[last:])
+	}
+	return out.String()
 }
 
 func cIdentifiers(s string) []string {
 	var out []string
+	forEachCIdentifier(s, func(id string) { out = append(out, id) })
+	return out
+}
+
+// forEachCIdentifier invokes fn for every identifier in C source text while
+// skipping comments, string/char literals and numbers. It avoids allocating a
+// slice for callers that only test identifiers against a lookup table.
+func forEachCIdentifier(s string, fn func(string)) {
 	for i := 0; i < len(s); {
 		c := s[i]
 		if c == '/' && i+1 < len(s) {
 			if s[i+1] == '/' {
 				nl := strings.IndexByte(s[i:], '\n')
 				if nl < 0 {
-					break
+					return
 				}
 				i += nl + 1
 				continue
@@ -1348,7 +1499,7 @@ func cIdentifiers(s string) []string {
 			if s[i+1] == '*' {
 				end := strings.Index(s[i+2:], "*/")
 				if end < 0 {
-					break
+					return
 				}
 				i += 2 + end + 2
 				continue
@@ -1381,12 +1532,11 @@ func cIdentifiers(s string) []string {
 				}
 				break
 			}
-			out = append(out, s[start:i])
+			fn(s[start:i])
 			continue
 		}
 		i++
 	}
-	return out
 }
 
 func parseBSPTopFunctions(src string) []bspTopFunc {
