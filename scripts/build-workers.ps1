@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [string]$ChunksDir = ""
 )
@@ -85,7 +85,7 @@ $codegenWorkerFiles = @(
     "module_catalog.go", "modules.go",
     "browser_reverse_stubs_js.go", "components_gap_catalog_js.go", "gap_parts_data_js.go", "layout.go", "module_instances.go", "oled.go",
     "blocks_esp8266.go", "esp8266_arduino_runtime.go",
-    "export_targets.go", "sdk.go", "sdk_files.go", "sdk_fallback.go", "symbols.go",
+    "export_targets.go", "sdk.go", "sdk_files.go", "sdk_compliance.go", "sdk_external_packs.go", "sdk_fallback.go", "symbols.go",
     "fuzzy_control.go", "bldc_codegen.go", "bldc_runtime_native.go", "block_disable_core.go", "c51_platform.go",
     "wireless_mesh_runtime.go",
     "extra_ide_targets.go", "mounriver_common.go", "mounriver_readme.go",
