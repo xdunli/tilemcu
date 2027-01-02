@@ -65,16 +65,17 @@ Write-Host "构建按需加载的 IDE 工程导出模块（独立 WASM Worker）
 $ideWorkerFiles = @(
     "ide_writer_worker_main.go", "ide_writer_worker_model.go", "protocol_compat.go",
     "mounriver_project.go", "mounriver_common.go", "keil_project.go", "iar_project.go",
-    "cubeide_project.go", "extra_ide_targets.go", "extra_ide_projects.go", "c_main_return_rewrite.go",
+    "format_float_integer.go", "cubeide_project.go", "extra_ide_targets.go", "extra_ide_projects.go", "c_main_return_rewrite.go",
     "export_targets.go", "codegen_util_compat.go", "c51_platform.go",
-    "esp8266_arduino_runtime.go", "esp8266_arduino_business.go"
+    "esp8266_arduino_runtime.go", "esp8266_arduino_business.go",
+    "stm32_arduino_glue.go", "extra_ide_export_bsp_worker.go"
 )
 Build-WorkerWasm -Name "ide_writer" -OutPath (Join-Path $ChunksDir "ide_writer.wasm") -Files $ideWorkerFiles -Tags "ide_writer_worker"
 Write-Host "构建按需加载的代码生成与导出附加模块（独立 WASM Worker）..."
 $codegenWorkerFiles = @(
     "codegen_worker_main.go", "codegen_worker_protocol.go", "codegen_worker_support_js.go",
     "model.go", "project_model.go", "codegen_compat.go", "codegen_context_types.go",
-    "codegen_helpers.go", "export_extras_types.go", "export_path_helpers.go",
+    "format_float_integer.go", "at_http_runtime.go", "codegen_helpers.go", "export_extras_types.go", "export_path_helpers.go",
     "codegen_util_compat.go", "codegen_path_compat.go", "bsp_prune.go", "resources_compat.go", "catalog_compat.go",
     "drivers_compat.go", "protocol_compat.go",
     "ide_writer_capture_js.go", "embed_assets_js.go",
@@ -89,25 +90,26 @@ $codegenWorkerFiles = @(
     "fuzzy_control.go", "bldc_codegen.go", "bldc_runtime_native.go", "block_disable_core.go", "c51_platform.go",
     "wireless_mesh_runtime.go",
     "extra_ide_targets.go", "mounriver_common.go", "mounriver_readme.go",
-    "c_source_parse.go", "signal_filter.go", "codegen.go", "codegen_real.go",
+    "c_source_parse.go", "signal_filter.go", "uart_format_buffer.go", "codegen.go", "codegen_real.go",
     "codegen_wireless_mesh.go", "platform.go", "codegen_dfp.go", "arch_support.go", "codegen_ch32v_compat.go",
     "arch_vendor.go", "esp_idf_export.go", "c_main_return_rewrite.go", "export_report.go", "export_dts.go",
     "export_websim.go", "export_rtthread.go", "pdf_report.go", "pdf_vector_js.go",
-    "export_extras.go", "oled_system_font_js.go", "codegen_worker_keil_stub.go", "gap_parts_apply_worker_js.go"
+    "export_extras.go", "oled_system_font_js.go", "codegen_worker_keil_stub.go", "gap_parts_apply_worker_js.go",
+    "esp_bsp.go", "stm32_arduino_bsp.go"
 )
 Build-WorkerWasm -Name "codegen_worker" -OutPath (Join-Path $ChunksDir "codegen_worker.wasm") -Files $codegenWorkerFiles -Tags "codegen_worker"
 Write-Host "构建按需加载的工程导入模块（独立 WASM Worker）..."
 $importWorkerFiles = @(
     (@($codegenWorkerFiles | Where-Object { $_ -ne "codegen_worker_main.go" -and $_ -ne "codegen_worker_keil_stub.go" -and $_ -ne "browser_reverse_stubs_js.go" }) + @(
         "import_worker_main.go", "import_worker_protocol.go",
-        "import.go", "import_pipeline.go", "import_ino.go", "reverse.go", "reverse_http_client.go", "reverse_arduino.go", "keil_config.go",
+        "import.go", "import_pipeline.go", "import_ino.go", "jlc_import.go", "reverse.go", "reverse_http_client.go", "reverse_arduino.go", "keil_config.go",
         "project_file.go", "project_meta_embed.go", "source_context.go"
     )) | Select-Object -Unique
 )
 Build-WorkerWasm -Name "import_worker" -OutPath (Join-Path $ChunksDir "import_worker.wasm") -Files $importWorkerFiles -Tags "codegen_worker import_worker"
 Write-Host "构建按需加载的 AI 对话与布局模块（独立 WASM Worker）..."
 $aiWorkerFiles = @(
-    "ai_worker_main.go", "ai_worker_support_js.go", "ai_worker_assets_js.go", "ai_worker_protocol.go",
+    "ai_worker_main.go", "ai_worker_support_js.go", "ai_worker_assets_js.go", "ai_worker_protocol.go", "ai_cloud_token.go",
     "ai_chat_shared.go", "ai.go", "ai_call_worker.go", "ai_reply_view.go",
     "ai_chat.go", "ai_chat_llm.go", "ai_chat_recover.go", "ai_chat_rebuild.go", "ai_chat_fallback.go",
     "ai_debug.go", "ai_gate.go", "ai_http_js.go", "ai_pin_edit.go",

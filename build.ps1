@@ -4,7 +4,7 @@ param(
     [int]$Port = 8080,
     [switch]$SkipWeb,
     [switch]$WithWebSDK,
-    [string]$Version = "0.0.5"
+    [string]$Version = "0.0.6"
 )
 
 $ErrorActionPreference = "Stop"
@@ -182,7 +182,6 @@ if (-not $SkipWeb) {
         if (Test-Path $extraSrc) { Copy-Item -Force $extraSrc (Join-Path $webDir $extra) }
     }
     Copy-Item -Force (Join-Path $PSScriptRoot "assets\sw.js") (Join-Path $webDir "sw.js")
-    Copy-Item -Force (Join-Path $PSScriptRoot "assets\ai-proxy.php") (Join-Path $webDir "ai-proxy.php")
     $showcaseSrc = Join-Path $PSScriptRoot "assets\showcase"
     if (Test-Path $showcaseSrc) {
         $showcaseDst = Join-Path $webDir "showcase"

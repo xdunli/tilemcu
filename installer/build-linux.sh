@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build Linux release packages (tar.gz + .deb) for amd64 and arm64.
-# Usage: VERSION=0.0.5 bash installer/build-linux.sh [out_dir]
+# Usage: VERSION=0.0.6 bash installer/build-linux.sh [out_dir]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-0.0.5}"
+VERSION="${VERSION:-0.0.6}"
 OUT_DIR="${1:-${OUT_DIR:-$ROOT/dist}}"
 VERSION="${VERSION#v}"
 

@@ -4,10 +4,10 @@
 
 ; Optional defines supplied by build-installer.ps1
 !ifndef APP_VERSION
-  !define APP_VERSION "0.0.5"
+  !define APP_VERSION "0.0.6"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "0.0.5.0"
+  !define VI_VERSION "0.0.6.0"
 !endif
 !ifndef EST_SIZE_KB
   !define EST_SIZE_KB 64000
@@ -51,8 +51,8 @@ VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "运行 ${APP_NAME}"
-!define MUI_FINISHPAGE_LINK "访问官网 tilemcu.com"
-!define MUI_FINISHPAGE_LINK_LOCATION "https://tilemcu.com"
+!define MUI_FINISHPAGE_LINK "首次使用？来教程文档站快速上手: docs.tilemcu.com"
+!define MUI_FINISHPAGE_LINK_LOCATION "https://docs.tilemcu.com"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY

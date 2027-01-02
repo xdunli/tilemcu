@@ -1,20 +1,35 @@
+# Build outputs
 *.exe
 *.test
 *.out
 *.log
 *.o
-.DS_Store
-Thumbs.db*~
-ai.local.json
-
-
+*.syso
+!rsrc_windows_amd64.syso
+# 厂商 SDK 由开发者本地安装，体积大且各自受原厂许可约束，不入开源仓库
+sdks/
+dist/
 web/
+web.zip
+/tilemcu-*.zip
 web-url.txt
 resources/
-dist/legacy/
-
-# Tencent Cloud EdgeOne
-.env
-.edgeone/*
-.tef_dist/*
+.edgeone/
+.tef_dist/
 worker_stage/
+
+# Local secrets / environment
+.env
+.env.*
+ai.local.json
+
+# Internal working notes and evidence
+notes/
+docs/evidence/
+tools/*.log
+
+# OS / editor files
+.DS_Store
+Thumbs.db*
+.idea/
+.vscode/
