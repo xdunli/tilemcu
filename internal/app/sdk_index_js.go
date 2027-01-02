@@ -38,7 +38,7 @@ func sdkCacheDir() string { return "" }
 
 func sdkCachePackDir(id string) string { return "" }
 
-func loadDesktopRemoteSDKIndexPacks() []*SDKPack { return nil }
+func loadDesktopRemoteSDKIndexPacks(seen map[string]bool) []*SDKPack { return nil }
 
 func ensureDesktopSDKPack(pack *SDKPack) error { return nil }
 

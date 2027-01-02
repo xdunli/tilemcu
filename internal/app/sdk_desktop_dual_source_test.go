@@ -65,7 +65,7 @@ func makeTestTarGzBytes(t *testing.T, files map[string]string) []byte {
 
 func TestDesktopSDKDualSourceOfficialWithSHA256AndGitHubStrip(t *testing.T) {
 	tarBytes := makeTestTarGzBytes(t, map[string]string{
-		"STM32CubeF1-1.8.6/LICENSE.md":                            "ST BSD-3-Clause\n",
+		"STM32CubeF1-1.8.6/LICENSE.md":                           "ST BSD-3-Clause\n",
 		"STM32CubeF1-1.8.6/Drivers/STM32F1xx_HAL_Driver/Src/a.c": "int a = 1;\n",
 	})
 	sum := sha256.Sum256(tarBytes)

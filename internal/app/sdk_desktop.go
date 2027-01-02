@@ -93,7 +93,7 @@ func sdkCachePackDir(id string) string {
 	return dir
 }
 
-func loadDesktopRemoteSDKIndexPacks() []*SDKPack {
+func loadDesktopRemoteSDKIndexPacks(seen map[string]bool) []*SDKPack {
 	data, err := os.ReadFile(desktopSDKIndexCachePath())
 	if err != nil {
 		return nil
@@ -105,11 +105,52 @@ func loadDesktopRemoteSDKIndexPacks() []*SDKPack {
 	}
 	out := make([]*SDKPack, 0, len(raws))
 	for _, raw := range raws {
+		// Installed local manifests already win de-duplication by pack ID.
+		// Check the first-level id without decoding the multi-KB targets map
+		// so cached remote index entries for local packs cost almost nothing.
+		if id := jsonRawStringField(raw, "id"); id != "" && seen[id] {
+			continue
+		}
 		if p := parseSDKPackManifest(raw); p != nil {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+func jsonRawStringField(raw []byte, key string) string {
+	needle := []byte(`"` + key + `"`)
+	i := bytes.Index(raw, needle)
+	if i < 0 {
+		return ""
+	}
+	j := i + len(needle)
+	for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\n' || raw[j] == '\r') {
+		j++
+	}
+	if j >= len(raw) || raw[j] != ':' {
+		return ""
+	}
+	j++
+	for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\n' || raw[j] == '\r') {
+		j++
+	}
+	if j >= len(raw) || raw[j] != '"' {
+		return ""
+	}
+	j++
+	start := j
+	for j < len(raw) {
+		if raw[j] == '\\' {
+			j += 2
+			continue
+		}
+		if raw[j] == '"' {
+			return string(raw[start:j])
+		}
+		j++
+	}
+	return ""
 }
 
 var (
@@ -367,7 +408,10 @@ func startDesktopSDKIndexRefresh(app *App) {
 			if err != nil && !desktopSDKIndexCacheExists() && app.status == "" {
 				app.status = "芯片支持包目录获取失败：" + err.Error()
 			}
-			app.prefetchGeneratedSDKPack()
+			// Do not resolve/download the active chip's SDK pack here: resolving
+			// scans and parses every installed manifest on the UI thread, which
+			// made the editor freeze briefly right after launch. Prefetch starts
+			// later from concrete actions such as opening the code tab or export.
 			app.redraw()
 		})
 	}()

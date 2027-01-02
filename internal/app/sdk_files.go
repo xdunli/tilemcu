@@ -8,7 +8,18 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unsafe"
 )
+
+// bytesToStringNoCopy converts freshly read or cache-owned immutable SDK file
+// bytes to a string without the extra full-file copy that string(data) makes.
+// Callers must never mutate data afterwards.
+func bytesToStringNoCopy(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(data), len(data))
+}
 
 const cmsisCorePackID = "cmsis-core"
 

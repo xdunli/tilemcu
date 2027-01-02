@@ -43,6 +43,16 @@ func primaryButtonT(c *ui.Context, label string) ui.Element {
 	return tactileButton(i18n.PrimaryButtonT(c, label), 0.035)
 }
 
+// baseButtonT / basePrimaryButtonT expose the platform button look without
+// the tactile wrapper. Custom controls that apply their own pressState use
+// these so the press spring is never stacked twice on one element.
+func baseButtonT(c *ui.Context, label string) ui.Element {
+	return i18n.ButtonT(c, label)
+}
+func basePrimaryButtonT(c *ui.Context, label string) ui.Element {
+	return i18n.PrimaryButtonT(c, label)
+}
+
 // tactileButton gives platform-styled buttons the same color easing and
 // press-spring feedback as the hand-built controls, so dialogs and forms do
 // not feel static next to the editor chrome.

@@ -1,14 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // SDKTarget describes one concrete MCU density/device target inside an SDK pack.
@@ -95,12 +98,14 @@ var (
 	// resolving chip support packages, so plain sync.Once resets are unsafe:
 	// a concurrent reset could tear a map/slice header mid-lookup and freeze
 	// or crash the UI thread.
-	sdkCacheMu     sync.RWMutex
-	sdkPacksLoaded bool
-	sdkPacks       []*SDKPack
-	sdkDFPIndex    map[string]*sdkDFPHit
-	sdkDFFPatterns []*sdkDFPHit
-	sdkArchIndex   map[string]*sdkDFPHit
+	sdkCacheMu          sync.RWMutex
+	sdkPacksLoaded      bool
+	sdkPacks            []*SDKPack
+	sdkDFPIndex         map[string][]*sdkDFPHit
+	sdkDFFPatterns      []*sdkDFPHit
+	sdkDFFPatternsByLen map[int][]*sdkDFPHit
+	sdkDFFWildPrefix    map[string][]*sdkDFPHit
+	sdkArchIndex        map[string]*sdkDFPHit
 )
 
 type sdkDFPHit struct {
@@ -110,11 +115,69 @@ type sdkDFPHit struct {
 	// norm is sdkNormIdent(key) for wildcard DFP patterns; precomputed so
 	// picker summaries do not re-normalize thousands of patterns per chip.
 	norm string
-	// diskOK reports whether a concrete desktop pack on disk actually contains
-	// the referenced device header. Meta packs such as the Silicon Labs
-	// GeckoPlatform manifests share target names with real device packs but ship
-	// no Device/ files; the real pack must win when both declare the same name.
-	diskOK bool
+	// seq is the deterministic pattern order (pack ID, then key) used to pick a
+	// stable match when several vendor wildcard templates overlap.
+	seq int
+	// diskState caches whether the concrete pack on disk actually contains the
+	// referenced device header/startup files: 0 unknown, 1 ok, 2 missing.
+	// Checking this eagerly for every catalogue target used to issue tens of
+	// thousands of os.Stat calls while loading SDK packs; now it is resolved
+	// only for candidates that actually match a chip.
+	diskState atomic.Int32
+}
+
+// filesOK reports whether the pack on disk contains the files referenced by
+// this target. Meta packs such as the Silicon Labs GeckoPlatform manifests
+// share target names with real device packs but ship no Device/ files; the
+// real pack must win when both declare the same name.
+func (h *sdkDFPHit) filesOK() bool {
+	if h == nil {
+		return false
+	}
+	switch h.diskState.Load() {
+	case 1:
+		return true
+	case 2:
+		return false
+	}
+	ok := sdkDFPTargetFilesOK(h.pack, h.value)
+	if ok {
+		h.diskState.Store(1)
+	} else {
+		h.diskState.Store(2)
+	}
+	return ok
+}
+
+// sdkDFPCandidateUsable mirrors the old lookup rule: a concrete target is
+// usable when its files exist on disk, or when it belongs to the synthesized
+// CMSIS catalogue pack (which generates headers/startup files on demand).
+func sdkDFPCandidateUsable(h *sdkDFPHit) bool {
+	if h == nil {
+		return false
+	}
+	if h.filesOK() {
+		return true
+	}
+	return h.pack != nil && strings.EqualFold(h.pack.HalFamily, "cmsis-catalog")
+}
+
+func sdkDFPLookupConcrete(up string) (*sdkDFPHit, bool) {
+	for _, h := range sdkDFPIndex[up] {
+		if sdkDFPCandidateUsable(h) {
+			return h, true
+		}
+	}
+	return nil, false
+}
+
+func sdkDFPConcreteHasFields(up string) bool {
+	for _, h := range sdkDFPIndex[up] {
+		if h != nil && h.value.Header != "" && h.value.ARMStartup != "" && h.value.GCCStartup != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func sdkDFPTargetFilesOK(pack *SDKPack, t SDKTarget) bool {
@@ -182,8 +245,10 @@ func sdkPatternNormMatch(pattern, name string) bool {
 }
 
 func buildDFPIndexLocked() {
-	sdkDFPIndex = map[string]*sdkDFPHit{}
+	sdkDFPIndex = map[string][]*sdkDFPHit{}
 	sdkDFFPatterns = nil
+	sdkDFFPatternsByLen = map[int][]*sdkDFPHit{}
+	sdkDFFWildPrefix = map[string][]*sdkDFPHit{}
 	sdkArchIndex = map[string]*sdkDFPHit{}
 	for _, p := range sdkPacks {
 		if strings.TrimSpace(p.Arch) != "" && !strings.EqualFold(p.Arch, "cmsis-dfp") {
@@ -206,14 +271,35 @@ func buildDFPIndexLocked() {
 			if up == "" {
 				continue
 			}
-			hit := &sdkDFPHit{pack: p, key: k, value: t, diskOK: sdkDFPTargetFilesOK(p, t)}
-			if old, exists := sdkDFPIndex[up]; !exists || (!old.diskOK && hit.diskOK) {
-				sdkDFPIndex[up] = hit
-			}
+			hit := &sdkDFPHit{pack: p, key: k, value: t}
+			sdkDFPIndex[up] = append(sdkDFPIndex[up], hit)
 			if strings.ContainsAny(up, "X") {
 				hit.norm = sdkNormIdent(k)
 				sdkDFFPatterns = append(sdkDFFPatterns, hit)
 			}
+		}
+	}
+	sort.Slice(sdkDFFPatterns, func(i, j int) bool {
+		a, b := sdkDFFPatterns[i], sdkDFFPatterns[j]
+		aid, bid := "", ""
+		if a.pack != nil {
+			aid = a.pack.ID
+		}
+		if b.pack != nil {
+			bid = b.pack.ID
+		}
+		if aid != bid {
+			return aid < bid
+		}
+		return strings.ToUpper(a.key) < strings.ToUpper(b.key)
+	})
+	for i, pat := range sdkDFFPatterns {
+		pat.seq = i
+		sdkDFFPatternsByLen[len(pat.norm)] = append(sdkDFFPatternsByLen[len(pat.norm)], pat)
+		key := strings.ToUpper(strings.TrimSpace(pat.key))
+		if firstX := strings.IndexByte(key, 'X'); firstX >= 8 && firstX < len(key) {
+			prefix := key[:firstX]
+			sdkDFFWildPrefix[prefix] = append(sdkDFFWildPrefix[prefix], pat)
 		}
 	}
 }
@@ -301,7 +387,7 @@ func chipVendorDFPTargetAlias(chipName string) string {
 		if len(trimmed) >= 10 && (trimmed[len(trimmed)-2] == 'T' || trimmed[len(trimmed)-2] == 'U') &&
 			trimmed[len(trimmed)-1] >= '0' && trimmed[len(trimmed)-1] <= '9' {
 			base := trimmed[:len(trimmed)-2]
-			if h, ok := sdkDFPIndex[base]; ok && h != nil && h.value.Header != "" && h.value.ARMStartup != "" && h.value.GCCStartup != "" {
+			if sdkDFPConcreteHasFields(base) {
 				return base
 			}
 		}
@@ -335,12 +421,12 @@ func lookupDFPTarget(chipName string) (*sdkDFPHit, bool) {
 	defer sdkCacheMu.RUnlock()
 	cands := chipOrderableCandidates(up)
 	for _, cand := range cands {
-		if h, ok := sdkDFPIndex[cand]; ok && (h.diskOK || (h.pack != nil && strings.EqualFold(h.pack.HalFamily, "cmsis-catalog"))) {
+		if h, ok := sdkDFPLookupConcrete(cand); ok {
 			return h, true
 		}
 	}
 	if tk := chipVendorDFPTargetAlias(up); tk != "" {
-		if h, ok := sdkDFPIndex[strings.ToUpper(tk)]; ok && (h.diskOK || (h.pack != nil && strings.EqualFold(h.pack.HalFamily, "cmsis-catalog"))) {
+		if h, ok := sdkDFPLookupConcrete(strings.ToUpper(tk)); ok {
 			return h, true
 		}
 	}
@@ -351,64 +437,73 @@ func lookupDFPTarget(chipName string) (*sdkDFPHit, bool) {
 	for _, cand := range cands {
 		normCands = append(normCands, sdkNormIdent(cand))
 	}
-	for pass := 0; pass < 2; pass++ {
-		for _, pat := range sdkDFFPatterns {
-			if pass == 0 && !pat.diskOK {
+	// Keep the original priority: a matching pattern whose vendor files exist
+	// on disk wins first; otherwise fall back to the first matching pattern.
+	// filesOK is resolved lazily only for patterns that actually match, so a
+	// no-match query never stats thousands of wildcard targets.
+	var fallbackPat, diskPat *sdkDFPHit
+	for _, c := range normCands {
+		for _, pat := range sdkDFFPatternsByLen[len(c)] {
+			if !sdkPatternNormMatch(pat.norm, c) {
 				continue
 			}
-			for _, c := range normCands {
-				if sdkPatternNormMatch(pat.norm, c) {
-					return pat, true
-				}
+			if fallbackPat == nil || pat.seq < fallbackPat.seq {
+				fallbackPat = pat
+			}
+			if diskPat != nil && diskPat.seq <= pat.seq {
+				continue
+			}
+			if pat.filesOK() {
+				diskPat = pat
 			}
 		}
+	}
+	if diskPat != nil {
+		return diskPat, true
+	}
+	if fallbackPat != nil {
+		return fallbackPat, true
 	}
 	// Vendor DFPs often use a base family device name (R7FA4M1AB,
 	// MM32F103C8T, K32L3A60xxx) while the catalog/order code appends the
 	// package/temperature/flash suffix (R7FA4M1AB3CFM, MM32F103C8T6,
 	// K32L3A60VPJ1A). Prefer the longest concrete prefix that still has real
-	// vendor files on disk, and accept variable-tail wildcard device templates
-	// such as K32L3A60xxx only as a family prefix.
-	var bestPrefix *sdkDFPHit
-	bestPrefixLen := 0
-	for key, h := range sdkDFPIndex {
+	// vendor files on disk. Order-code suffixes are at most 6 characters, so
+	// probe the few possible prefix lengths directly instead of scanning the
+	// whole 10k+ target index.
+	baseLimit := len(up) - 1
+	minLen := len(up) - 6
+	if minLen < 8 {
+		minLen = 8
+	}
+	for n := baseLimit; n >= minLen; n-- {
+		key := up[:n]
 		if strings.ContainsAny(key, "X") {
 			continue
 		}
-		if len(key) < 8 || !strings.HasPrefix(up, key) || len(up) == len(key) {
+		if !sdkOrderSuffixOK(up[n:]) {
 			continue
 		}
-		if !sdkOrderSuffixOK(up[len(key):]) {
-			continue
+		if h, ok := sdkDFPLookupConcrete(key); ok {
+			return h, true
 		}
-		// A DFP target whose header/startup is missing on disk cannot build a
-		// real project (for example the metadata-only Renesas RA pack); let the
-		// caller fall back to the generic CMSIS catalog support instead.
-		if !h.diskOK {
-			continue
-		}
-		if len(key) > bestPrefixLen {
-			bestPrefix = h
-			bestPrefixLen = len(key)
-		}
-	}
-	if bestPrefix != nil {
-		return bestPrefix, true
 	}
 	var bestWild *sdkDFPHit
-	bestWildLen := 0
-	for _, pat := range sdkDFFPatterns {
-		if pat == nil || pat.pack == nil {
-			continue
-		}
-		key := strings.ToUpper(strings.TrimSpace(pat.key))
-		firstX := strings.IndexByte(key, 'X')
-		if firstX < 8 || firstX >= len(key) || !strings.HasPrefix(up, key[:firstX]) {
-			continue
-		}
-		if bestWild == nil || firstX > bestWildLen || (firstX == bestWildLen && pat.diskOK && !bestWild.diskOK) {
-			bestWild = pat
-			bestWildLen = firstX
+	for n := len(up); n >= 8 && bestWild == nil; n-- {
+		for _, pat := range sdkDFFWildPrefix[up[:n]] {
+			if pat == nil || pat.pack == nil {
+				continue
+			}
+			if bestWild == nil {
+				bestWild = pat
+			}
+			if bestWild.filesOK() {
+				break
+			}
+			if pat.filesOK() {
+				bestWild = pat
+				break
+			}
 		}
 	}
 	if bestWild != nil {
@@ -480,7 +575,9 @@ func normalizeSDKPack(p *SDKPack) *SDKPack {
 }
 
 func parseSDKPackManifest(data []byte) *SDKPack {
-	data = []byte(strings.TrimPrefix(string(data), "\ufeff"))
+	// Strip a UTF-8 BOM without copying the whole manifest twice through
+	// string -> []byte conversions (manifests are multi-MB JSON files).
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var p SDKPack
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil
@@ -545,6 +642,8 @@ func LoadSDKPacks() []*SDKPack {
 		addPack(p)
 	}
 	if !isBrowserRuntime() {
+		var manifestDirs, manifestPaths []string
+		seenManifest := map[string]bool{}
 		for _, root := range sdkCandidateDirs() {
 			entries, err := os.ReadDir(root)
 			if err != nil {
@@ -555,10 +654,55 @@ func LoadSDKPacks() []*SDKPack {
 					continue
 				}
 				dir := filepath.Join(root, e.Name())
-				addPack(loadSDKPack(dir, filepath.Join(dir, "manifest.json")))
+				mp := filepath.Join(dir, "manifest.json")
+				if seenManifest[mp] {
+					continue
+				}
+				seenManifest[mp] = true
+				if st, err := os.Stat(mp); err != nil || st.IsDir() {
+					continue
+				}
+				manifestDirs = append(manifestDirs, dir)
+				manifestPaths = append(manifestPaths, mp)
 			}
 		}
-		for _, p := range loadDesktopRemoteSDKIndexPacks() {
+		// Manifest JSON (several MB across hundreds of vendor packs) is
+		// independent per pack; parse it in parallel while preserving the
+		// deterministic directory order used for ID de-duplication.
+		parsed := make([]*SDKPack, len(manifestPaths))
+		workers := runtime.GOMAXPROCS(0)
+		if workers > 8 {
+			workers = 8
+		}
+		if workers < 1 {
+			workers = 1
+		}
+		if len(manifestPaths) < 32 || workers == 1 {
+			for i := range manifestPaths {
+				parsed[i] = loadSDKPack(manifestDirs[i], manifestPaths[i])
+			}
+		} else {
+			jobs := make(chan int)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := range jobs {
+						parsed[i] = loadSDKPack(manifestDirs[i], manifestPaths[i])
+					}
+				}()
+			}
+			for i := range manifestPaths {
+				jobs <- i
+			}
+			close(jobs)
+			wg.Wait()
+		}
+		for _, p := range parsed {
+			addPack(p)
+		}
+		for _, p := range loadDesktopRemoteSDKIndexPacks(seen) {
 			addPack(p)
 		}
 	}
@@ -588,6 +732,8 @@ func ResetSDKPackCache() {
 	sdkPacks = nil
 	sdkDFPIndex = nil
 	sdkDFFPatterns = nil
+	sdkDFFPatternsByLen = nil
+	sdkDFFWildPrefix = nil
 	sdkArchIndex = nil
 	sdkCacheMu.Unlock()
 }
@@ -663,10 +809,97 @@ func sdkPickF4Target(chipName string, flashKB int) string {
 	return series + "xx"
 }
 
+func sdkPacksLoadedNow() bool {
+	sdkCacheMu.RLock()
+	defer sdkCacheMu.RUnlock()
+	return sdkPacksLoaded
+}
+
+// resolveLocalSDKPackDir resolves an already-installed pack directory by ID
+// without scanning or JSON-decoding every manifest under the SDK roots.
+func resolveLocalSDKPackDir(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return ""
+	}
+	if isBrowserRuntime() {
+		return ""
+	}
+	if d := sdkCachePackDir(id); d != "" {
+		return d
+	}
+	for _, root := range sdkCandidateDirs() {
+		dir := filepath.Join(root, id)
+		if st, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil && !st.IsDir() {
+			if abs, err := filepath.Abs(dir); err == nil {
+				return abs
+			}
+			return dir
+		}
+	}
+	return ""
+}
+
+// resolveFallbackSTM32F1Chip resolves the common STM32F1 family from the
+// built-in HAL/CMSIS manifest, avoiding a full scan and JSON decode of every
+// installed SDK manifest during first-frame UI and code generation. The
+// returned pack points at a real local/cache directory when present.
+func resolveFallbackSTM32F1Chip(chip *ChipSpec) (*SDKPack, string, SDKTarget, bool) {
+	if chip == nil {
+		return nil, "", SDKTarget{}, false
+	}
+	base := fallbackSTM32F1SDKPack()
+	if base == nil {
+		return nil, "", SDKTarget{}, false
+	}
+	name := strings.ToUpper(strings.TrimSpace(chip.Name))
+	series := strings.ToUpper(strings.TrimSpace(base.Series))
+	if series == "" || !strings.HasPrefix(name, series) {
+		return nil, "", SDKTarget{}, false
+	}
+	key := ""
+	if flash := firstChipNumber(chip.FlashKB); flash > 0 {
+		key = sdkPickF1Target(chip.Name, chip.FlashKB)
+	} else {
+		key = sdkPickF1Target(chip.Name, 64)
+	}
+	var target SDKTarget
+	var ok bool
+	if key != "" {
+		target, ok = base.Targets[key]
+	}
+	if !ok {
+		key = ""
+		for k, t := range base.Targets {
+			if strings.HasPrefix(name, strings.ToUpper(strings.TrimRight(k, "xX"))) {
+				key, target, ok = k, t, true
+				break
+			}
+		}
+	}
+	if !ok {
+		return nil, "", SDKTarget{}, false
+	}
+	pack := base
+	if strings.TrimSpace(base.Dir) == "" {
+		if d := resolveLocalSDKPackDir(base.ID); d != "" {
+			clone := *base
+			clone.Dir = d
+			pack = &clone
+		}
+	}
+	return pack, key, target, true
+}
+
 // ResolveSDKPackForChip finds a matching external SDK plugin and concrete target.
 func ResolveSDKPackForChip(chip *ChipSpec) (*SDKPack, string, SDKTarget, bool) {
 	if chip == nil {
 		return nil, "", SDKTarget{}, false
+	}
+	if !sdkPacksLoadedNow() {
+		if pack, key, target, ok := resolveFallbackSTM32F1Chip(chip); ok {
+			return pack, key, target, true
+		}
 	}
 	name := strings.ToUpper(strings.TrimSpace(chip.Name))
 	if h, ok := lookupDFPTarget(chip.Name); ok {
@@ -780,19 +1013,17 @@ type chipSDKSummary struct {
 
 var chipSDKSummaryMu sync.Mutex
 var chipSDKSummaryCache = map[string]chipSDKSummary{}
-var chipSDKSummaryRev uint64
+var chipSDKSummaryRev atomic.Uint64
 
 func clearChipSDKSummaryCache() {
 	chipSDKSummaryMu.Lock()
 	chipSDKSummaryCache = map[string]chipSDKSummary{}
-	chipSDKSummaryRev++
 	chipSDKSummaryMu.Unlock()
+	chipSDKSummaryRev.Add(1)
 }
 
 func currentChipSDKSummaryRev() uint64 {
-	chipSDKSummaryMu.Lock()
-	defer chipSDKSummaryMu.Unlock()
-	return chipSDKSummaryRev
+	return chipSDKSummaryRev.Load()
 }
 
 func sdkPackShortLabel(pack *SDKPack) string {
@@ -821,6 +1052,49 @@ func sdkPackShortLabel(pack *SDKPack) string {
 	}
 }
 
+func chipSDKSummaryFromPack(pack *SDKPack, targetKey string) chipSDKSummary {
+	if pack == nil {
+		return chipSDKSummary{}
+	}
+	ready := sdkPackUsesSynthesizedSupport(pack) || !sdkPackIsVirtual(pack)
+	return chipSDKSummary{
+		OK:            true,
+		PackName:      pack.Name,
+		PackID:        pack.ID,
+		Target:        targetKey,
+		Label:         sdkPackShortLabel(pack),
+		Ready:         ready,
+		NeedsDownload: !ready,
+	}
+}
+
+// chipSDKSummaryFastForChip is the lightweight variant used by passive UI
+// (the inspector info card). Before the full SDK catalogue is loaded it can
+// only answer from the in-memory cache or the built-in STM32F1 fallback, so
+// opening a project never blocks the first frame on scanning all SDK packs.
+func chipSDKSummaryFastForChip(chip *ChipSpec) chipSDKSummary {
+	if chip == nil {
+		return chipSDKSummary{}
+	}
+	key := strings.ToUpper(strings.TrimSpace(chip.Name))
+	if key == "" {
+		return chipSDKSummary{}
+	}
+	chipSDKSummaryMu.Lock()
+	if s, ok := chipSDKSummaryCache[key]; ok {
+		chipSDKSummaryMu.Unlock()
+		return s
+	}
+	chipSDKSummaryMu.Unlock()
+	if sdkPacksLoadedNow() {
+		return ChipSDKSummary(chip.Name)
+	}
+	if pack, targetKey, _, ok := resolveFallbackSTM32F1Chip(chip); ok && pack != nil {
+		return chipSDKSummaryFromPack(pack, targetKey)
+	}
+	return chipSDKSummary{}
+}
+
 // ChipSDKSummary reports the device support package matched for a chip. The
 // result is cached per model so large picker pages do not repeatedly scan the
 // SDK catalogue on every frame.
@@ -839,16 +1113,7 @@ func ChipSDKSummary(name string) chipSDKSummary {
 	var summary chipSDKSummary
 	if chip := ChipByName(name); chip != nil {
 		if pack, targetKey, _, ok := ResolveSDKPackForChip(chip); ok && pack != nil {
-			ready := sdkPackUsesSynthesizedSupport(pack) || !sdkPackIsVirtual(pack)
-			summary = chipSDKSummary{
-				OK:            true,
-				PackName:      pack.Name,
-				PackID:        pack.ID,
-				Target:        targetKey,
-				Label:         sdkPackShortLabel(pack),
-				Ready:         ready,
-				NeedsDownload: !ready,
-			}
+			summary = chipSDKSummaryFromPack(pack, targetKey)
 		}
 	}
 	chipSDKSummaryMu.Lock()

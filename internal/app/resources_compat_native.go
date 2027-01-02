@@ -2,7 +2,11 @@
 
 package app
 
-import "tilemcu/internal/resources"
+import (
+	"sync"
+
+	"tilemcu/internal/resources"
+)
 
 // Compatibility layer for the external resource loader. On desktop the real
 // implementation and its file discovery live in internal/resources; browser
@@ -11,15 +15,39 @@ import "tilemcu/internal/resources"
 type desktopTemplateFS = resources.DesktopTemplateFS
 
 var (
-	vendorChipCatalogTSV  = resources.VendorChipCatalogTSV
-	stm32ChipCatalogTSV   = resources.STM32ChipCatalogTSV
-	gapPartsCatalogTSV    = resources.GapPartsCatalogTSV
-	gapPartsV2TSV         = resources.GapPartsV2TSV
-	oledHZK16Data         = resources.OLEDHZK16Data
-	bspSTM32Source        = resources.BSPSTM32Source
-	bspCMSISSource        = resources.BSPCMSISSource
-	bspRiscvSoftSource    = resources.BSPRiscvSoftSource
+	// Large catalogue texts stay empty until the matching ensure*Resources
+	// helper runs on first use, keeping native cold start the same as the
+	// browser build (where these chunks are fetched after the first frame).
+	vendorChipCatalogTSV string
+	stm32ChipCatalogTSV  string
+	gapPartsCatalogTSV   string
+	gapPartsV2TSV        string
+	oledHZK16Data        = resources.OLEDHZK16Data
+	bspSTM32Source       = resources.BSPSTM32Source
+	bspCMSISSource       = resources.BSPCMSISSource
+	bspRiscvSoftSource   = resources.BSPRiscvSoftSource
 )
+
+var (
+	chipCatalogResourcesOnce sync.Once
+	gapPartsResourcesOnce    sync.Once
+)
+
+func ensureChipCatalogResources() {
+	chipCatalogResourcesOnce.Do(func() {
+		vendorChipCatalogTSV = resources.VendorChipCatalogTSV()
+		stm32ChipCatalogTSV = resources.STM32ChipCatalogTSV()
+	})
+}
+
+func ensureGapPartsResources() {
+	gapPartsResourcesOnce.Do(func() {
+		gapPartsCatalogTSV = resources.GapPartsCatalogTSV()
+		gapPartsV2TSV = resources.GapPartsV2TSV()
+		gapPartsV3TSV = resources.GapPartsV3TSV()
+		gapPartsV4TSV = resources.GapPartsV4TSV()
+	})
+}
 
 func readDesktopResourceBytes(name string) ([]byte, error) {
 	return resources.ReadDesktopResourceBytes(name)

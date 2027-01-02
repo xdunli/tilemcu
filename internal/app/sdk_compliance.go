@@ -294,21 +294,21 @@ func collectNeededHALModules(p *Project, generated []GeneratedFile) map[string]b
 		if src == "" {
 			return
 		}
-		for _, m := range reHALCall.FindAllStringSubmatch(src, -1) {
-			addMod(m[1])
-		}
-		for _, m := range reLLCall.FindAllStringSubmatch(src, -1) {
-			addMod("ll_" + m[1])
-			addMod(m[1])
-		}
-		for _, m := range reHALHandle.FindAllStringSubmatch(src, -1) {
-			addMod(m[1])
-		}
-		for _, m := range reHALInc.FindAllStringSubmatch(strings.ToLower(src), -1) {
-			if m[1] == "ll" {
-				addMod("ll_" + m[2])
-			} else {
-				addMod(m[2])
+		// Hot path during code generation: scan identifiers directly instead of
+		// running four regexes with per-match allocations over every generated
+		// C/H file. The matching rules are equivalent to reHALCall/reLLCall/
+		// reHALHandle/reHALInc.
+		forEachHALPrefixedModule(src, "HAL_", func(mod string) { addMod(mod) })
+		forEachHALPrefixedModule(src, "LL_", func(mod string) { addMod("ll_" + mod); addMod(mod) })
+		forEachHALHandleModule(src, func(mod string) { addMod(mod) })
+		if containsASCIIFold(src, "stm32") {
+			low := strings.ToLower(src)
+			for _, m := range reHALInc.FindAllStringSubmatch(low, -1) {
+				if m[1] == "ll" {
+					addMod("ll_" + m[2])
+				} else {
+					addMod(m[2])
+				}
 			}
 		}
 	}
@@ -335,6 +335,118 @@ func collectNeededHALModules(p *Project, generated []GeneratedFile) map[string]b
 		}
 	}
 	return needed
+}
+
+func isASCIIIdentByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func asciiLowerByte(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+func containsASCIIFold(s, sub string) bool {
+	if len(sub) == 0 {
+		return true
+	}
+	if len(s) < len(sub) {
+		return false
+	}
+	first := asciiLowerByte(sub[0])
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if asciiLowerByte(s[i]) != first {
+			continue
+		}
+		ok := true
+		for j := 1; j < len(sub); j++ {
+			if asciiLowerByte(s[i+j]) != asciiLowerByte(sub[j]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// forEachHALPrefixedModule implements non-overlapping matches of
+// `\bHAL_([A-Z][A-Z0-9]+)_` (or the same with prefix "LL_") without regexp
+// allocations.
+func forEachHALPrefixedModule(src, prefix string, fn func(string)) {
+	pos := 0
+	for pos < len(src) {
+		rel := strings.Index(src[pos:], prefix)
+		if rel < 0 {
+			return
+		}
+		start := pos + rel
+		j := start + len(prefix)
+		if (start > 0 && isASCIIIdentByte(src[start-1])) || j+2 > len(src) ||
+			src[j] < 'A' || src[j] > 'Z' {
+			pos = j
+			continue
+		}
+		k := j + 1
+		for k < len(src) {
+			c := src[k]
+			if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+				k++
+				continue
+			}
+			break
+		}
+		if k-j >= 2 && k < len(src) && src[k] == '_' {
+			mod := make([]byte, k-j)
+			for n := 0; n < len(mod); n++ {
+				mod[n] = asciiLowerByte(src[j+n])
+			}
+			fn(string(mod))
+			pos = k + 1
+			continue
+		}
+		pos = j
+	}
+}
+
+// forEachHALHandleModule implements non-overlapping matches of
+// `\b([A-Z][A-Z0-9]+)_HandleTypeDef\b` without regexp allocations.
+func forEachHALHandleModule(src string, fn func(string)) {
+	const suffix = "_HandleTypeDef"
+	pos := 0
+	for pos < len(src) {
+		rel := strings.Index(src[pos:], suffix)
+		if rel < 0 {
+			return
+		}
+		idx := pos + rel
+		end := idx + len(suffix)
+		if end < len(src) && isASCIIIdentByte(src[end]) {
+			pos = end
+			continue
+		}
+		j := idx
+		for j > 0 {
+			c := src[j-1]
+			if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+				j--
+				continue
+			}
+			break
+		}
+		if idx-j >= 2 && src[j] >= 'A' && src[j] <= 'Z' && (j == 0 || !isASCIIIdentByte(src[j-1])) {
+			mod := make([]byte, idx-j)
+			for n := 0; n < len(mod); n++ {
+				mod[n] = asciiLowerByte(src[j+n])
+			}
+			fn(string(mod))
+		}
+		pos = end
+	}
 }
 
 // halSourceModuleName extracts the normalized HAL/LL module key from a vendor

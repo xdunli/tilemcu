@@ -17,15 +17,18 @@ import (
 // already running, so tilemcu.wasm no longer embeds the chip TSV catalogues,
 // BSP/FreeRTOS/STM32F1 StdPeriph support files or the HZK16 font.
 var (
-	vendorChipCatalogTSV  string
-	stm32ChipCatalogTSV   string
-	oledHZK16Data         []byte
-	bspSTM32Source        string
-	bspCMSISSource        string
-	bspRiscvSoftSource    string
-	gapPartsCatalogTSV    string
-	gapPartsV2TSV         string
+	vendorChipCatalogTSV string
+	stm32ChipCatalogTSV  string
+	oledHZK16Data        []byte
+	bspSTM32Source       string
+	bspCMSISSource       string
+	bspRiscvSoftSource   string
+	gapPartsCatalogTSV   string
+	gapPartsV2TSV        string
 )
+
+// Browser builds populate the catalog variables from lazy chunks at runtime.
+func ensureChipCatalogResources() {}
 
 type lazyTemplateFS struct {
 	files map[string]string
