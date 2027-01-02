@@ -634,7 +634,7 @@ func pruneBSPForProject(src string, p *Project) string {
 	if !strings.Contains(out, "int bsp_t7_active_chip_init(") {
 		out = removeBSPCommentLines(out, "wired to bsp_t7_active_chip_")
 	}
-	if out == "" || len(out) < len(src)/10 ||
+	if out == "" || len(out) < 2048 ||
 		!strings.Contains(out, "void bsp_component_init_model(") ||
 		!strings.Contains(out, "int bsp_component_read_model(") ||
 		!strings.Contains(out, "void bsp_component_write_model(") {

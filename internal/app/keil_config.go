@@ -440,19 +440,19 @@ func KeilDeviceToChip(device string) *ChipSpec {
 	if d == "" {
 		return nil
 	}
-	if c := ChipByName(d); c != nil {
-		return c
-	}
 	normDevice := strings.ToLower(normalizeChipToken(device))
-	if normDevice == "" {
-		return nil
-	}
 	// STC AI8051U is sold under the STC8051U catalog name; some Keil device
 	// databases use "STC8051U-8Bit Series" with trailing series/package text.
-	if strings.Contains(normDevice, "ai8051u") {
+	if strings.Contains(normDevice, "ai8051u") || strings.Contains(normDevice, "stc8051u") {
 		if c := lookupChip("STC8051U"); c != nil {
 			return c
 		}
+	}
+	if c := ChipByName(d); c != nil {
+		return c
+	}
+	if normDevice == "" {
+		return nil
 	}
 	bestName := ""
 	bestLen := -1

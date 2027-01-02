@@ -186,7 +186,8 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 		ramBytes = 0x5000
 	}
 	cpu := fmt.Sprintf("IRAM(0x20000000-0x%08X) IROM(0x8000000-0x%X) CLOCK(8000000) CPUTYPE(\"%s\")", 0x20000000+ramBytes-1, 0x08000000+flashBytes-1, l.CPUTag)
-	if l.IsCortexM {
+	isARMv8M := strings.Contains(l.CPUTag, "M23") || strings.Contains(l.CPUTag, "M33") || strings.Contains(l.CPUTag, "M55") || strings.Contains(l.CPUTag, "M85")
+	if l.IsCortexM && isARMv8M {
 		cpu += " TZ"
 	}
 	misc := ""
@@ -252,7 +253,11 @@ func keilUVProjX(p *Project, l platformLayout, startupASM, linkerSCT string) str
 	b.WriteString("          <TargetDlgDllArguments>" + xmlEscape(dlgArgs) + "</TargetDlgDllArguments>\n")
 	b.WriteString("        </DllOption>\n")
 	b.WriteString("        <DebugOption>\n          <OPTHX>\n            <HexSelection>1</HexSelection>\n            <HexRangeLowAddress>0</HexRangeLowAddress>\n            <HexRangeHighAddress>0</HexRangeHighAddress>\n            <HexOffset>0</HexOffset>\n            <Oh166RecLen>16</Oh166RecLen>\n          </OPTHX>\n        </DebugOption>\n")
-	b.WriteString("        <Utilities>\n          <Flash1>\n            <UseTargetDll>1</UseTargetDll>\n            <UseExternalTool>0</UseExternalTool>\n            <RunIndependent>0</RunIndependent>\n            <UpdateFlashBeforeDebugging>1</UpdateFlashBeforeDebugging>\n            <Capability>1</Capability>\n            <DriverSelection>4101</DriverSelection>\n          </Flash1>\n          <bUseTDR>1</bUseTDR>\n          <Flash2>BIN\\UL2V8M.DLL</Flash2>\n          <Flash3></Flash3>\n          <Flash4></Flash4>\n          <pFcarmOut></pFcarmOut>\n          <pFcarmGrp></pFcarmGrp>\n          <pFcArmRoot></pFcArmRoot>\n          <FcArmLst>0</FcArmLst>\n        </Utilities>\n")
+	flashDll := "BIN\\UL2CM3.DLL"
+	if isARMv8M {
+		flashDll = "BIN\\UL2V8M.DLL"
+	}
+	b.WriteString("        <Utilities>\n          <Flash1>\n            <UseTargetDll>1</UseTargetDll>\n            <UseExternalTool>0</UseExternalTool>\n            <RunIndependent>0</RunIndependent>\n            <UpdateFlashBeforeDebugging>1</UpdateFlashBeforeDebugging>\n            <Capability>1</Capability>\n            <DriverSelection>4101</DriverSelection>\n          </Flash1>\n          <bUseTDR>1</bUseTDR>\n          <Flash2>" + flashDll + "</Flash2>\n          <Flash3></Flash3>\n          <Flash4></Flash4>\n          <pFcarmOut></pFcarmOut>\n          <pFcarmGrp></pFcarmGrp>\n          <pFcArmRoot></pFcArmRoot>\n          <FcArmLst>0</FcArmLst>\n        </Utilities>\n")
 	b.WriteString("        <TargetArmAds>\n          <ArmAdsMisc>\n")
 	b.WriteString("            <GenerateListings>0</GenerateListings>\n            <asHll>1</asHll>\n            <asAsm>1</asAsm>\n            <asMacX>1</asMacX>\n            <asSyms>1</asSyms>\n            <asFals>1</asFals>\n            <asDbgD>1</asDbgD>\n            <asForm>1</asForm>\n            <ldLst>0</ldLst>\n            <ldmm>1</ldmm>\n            <ldXref>1</ldXref>\n            <BigEnd>0</BigEnd>\n            <AdsALst>1</AdsALst>\n            <AdsACrf>1</AdsACrf>\n            <AdsANop>0</AdsANop>\n            <AdsANot>0</AdsANot>\n            <AdsLLst>1</AdsLLst>\n            <AdsLmap>1</AdsLmap>\n            <AdsLcgr>1</AdsLcgr>\n            <AdsLsym>1</AdsLsym>\n            <AdsLszi>1</AdsLszi>\n            <AdsLtoi>1</AdsLtoi>\n            <AdsLsun>1</AdsLsun>\n            <AdsLven>1</AdsLven>\n            <AdsLsxf>1</AdsLsxf>\n            <RvctClst>0</RvctClst>\n            <GenPPlst>0</GenPPlst>\n")
 	b.WriteString("            <AdsCpuType>\"" + xmlEscape(l.CPUTag) + "\"</AdsCpuType>\n")

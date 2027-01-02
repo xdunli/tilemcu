@@ -218,12 +218,16 @@ int tile_esp8266_http_request(const char *method, const char *url, const char *b
         if (!http.begin(plain, url)) return 0;
     }
     http.setTimeout(timeout_ms > 0 ? timeout_ms : 10000);
+    int code = 0;
     if (strcmp(method, "POST") == 0) {
         http.addHeader("Content-Type", "application/json");
+        code = http.POST(body && body[0] ? body : "{}");
+    } else if (strcmp(method, "PUT") == 0 || strcmp(method, "PATCH") == 0 || strcmp(method, "DELETE") == 0) {
+        if (body && body[0]) http.addHeader("Content-Type", "application/json");
+        code = http.sendRequest(method, body && body[0] ? body : "");
+    } else {
+        code = http.GET();
     }
-    int code = strcmp(method, "POST") == 0
-        ? http.POST(body && body[0] ? body : "{}")
-        : http.GET();
     s_tile_http_status = code;
     int ok = 0;
     if (code >= 200 && code < 300) {
@@ -353,7 +357,18 @@ int tile_esp8266_mqtt_publish(const char *broker, int port, const char *client_i
 
 /* ===== Arduino GPIO / UART 硬件钩子（对接 TileMCU 生成的 bsp_* API） ===== */
 static int tile_arduino_pin(const char *pin) {
-    if (!pin) return 2;
+    static const int nodemcu_d[9] = {16, 5, 4, 0, 2, 14, 12, 13, 15};
+    if (!pin || !pin[0]) return 2;
+    if ((pin[0] == 'D' || pin[0] == 'd') && pin[1] >= '0' && pin[1] <= '8' && pin[2] == '\0') {
+        return nodemcu_d[pin[1] - '0'];
+    }
+    if ((pin[0] == 'A' || pin[0] == 'a') && pin[1] == '0' && pin[2] == '\0') {
+#ifdef A0
+        return A0;
+#else
+        return 17;
+#endif
+    }
     while (*pin && !(*pin >= '0' && *pin <= '9')) pin++;
     return atoi(pin);
 }
@@ -361,6 +376,8 @@ extern "C" {
 void bsp_gpio_init(const char *pin, const char *mode) {
     int p = tile_arduino_pin(pin);
     if (mode && strstr(mode, "IN_PULLUP")) pinMode(p, INPUT_PULLUP);
+    else if (mode && strstr(mode, "IN_PULLDOWN") && p == 16) pinMode(p, INPUT_PULLDOWN_16);
+    else if (mode && strstr(mode, "OUT_OD")) pinMode(p, OUTPUT_OPEN_DRAIN);
     else if (mode && strstr(mode, "OUT")) pinMode(p, OUTPUT);
     else pinMode(p, INPUT);
 }
