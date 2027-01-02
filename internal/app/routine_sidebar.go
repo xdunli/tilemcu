@@ -248,6 +248,8 @@ func (a *App) routineLocateButton(c *ui.Context, p palette) {
 	btn.Children(func() {
 		ui.Icon(c, remixIcon("crosshair-2-line")).FontSize(16).TextColor(p.Accent)
 	})
+	btn = colorsOnly(btn)
+	_ = pressState(btn, btn.Pressed(), 0.04)
 }
 
 // routinePinButton renders the star toggle placed in front of each routine row.

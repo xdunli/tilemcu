@@ -52,6 +52,7 @@ type paletteRowsCacheKey struct {
 	blockDefCount    int
 	moduleCount      int
 	compCount        int
+	uiDataRev        uint64
 }
 
 func (a *App) paletteRowsForUI(query string) []paletteRowEntry {
@@ -65,6 +66,7 @@ func (a *App) paletteRowsForUI(query string) []paletteRowEntry {
 		blockDefCount:    len(blockDefs),
 		moduleCount:      len(moduleDB),
 		compCount:        len(componentDB),
+		uiDataRev:        a.uiDataRev,
 	}
 	if a.paletteRowsCache != nil && a.paletteRowsKey == key {
 		return a.paletteRowsCache

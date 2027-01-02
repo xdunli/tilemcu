@@ -24,9 +24,9 @@ const (
 func (a *App) rightPanelMobileList(c *ui.Context, p palette, showVars, showPins, showIssues bool, foldedCount int) {
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 14, 2).Children(func() {
-			if len(a.selectedBlockSet()) > 1 {
+			if a.selectedBlockCount() > 1 {
 				ui.Column(c).FillWidth().Padding(8, 10).Gap(3).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
-					textT(c, "已选择 "+strconv.Itoa(len(a.selectedBlockSet()))+" 个代码块").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
+					textT(c, "已选择 "+strconv.Itoa(a.selectedBlockCount())+" 个代码块").FontSize(11.5).Bold().TextColor(p.Text2).SingleLine()
 				})
 			}
 			a.inspectorSection(c, p)

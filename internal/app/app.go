@@ -71,6 +71,13 @@ type App struct {
 	windowMaximized bool
 	proj            *Project
 
+	// 工程导览台（前台首页）与用户系统 / 云备份状态。
+	home     homeState
+	homeOpen bool
+	cloud    cloudState
+	remote   remoteState
+	warmupStarted bool
+
 	curRoutineID     string
 	selectedBlockID  string
 	selectedEdgeID   string
@@ -112,9 +119,14 @@ type App struct {
 	sourceCachePaths []string
 	genFilter        string
 
+	// uiDataRev is bumped whenever palette-visible data changes outside the
+	// project itself (favorites, snippets, user templates, recents, prefs).
+	uiDataRev uint64
+
 	// Palette search index + last result cache.
 	paletteIndex       *paletteStaticIndex
 	paletteSearchKey   string
+	paletteSearchRev   uint64
 	paletteSearchCache *paletteSearchData
 
 	// Virtualized list states and per-frame UI caches.
@@ -139,8 +151,22 @@ type App struct {
 	genTreeCacheRows         []fileTreeRow
 	varsNormProj             *Project
 	varsNormRev              uint64
-	// Reusable per-frame canvas block lookup map (zero allocations across frames).
-	canvasBlockMap map[string]*Block
+	// Reusable canvas block lookup map, rebuilt only when the routine or project
+	// revision changes rather than on every dragged frame.
+	canvasBlockMap       map[string]*Block
+	canvasBlockMapProj   *Project
+	canvasBlockMapRoute  *Routine
+	canvasBlockMapRev    uint64
+	canvasBlockMapBlocks int
+	canvasBlockMapEdges  int
+	// Per-project-revision cache of canvas block visuals (definition lookup,
+	// category colour, icon and wrapped label/summary/footer strings). Rebuilt
+	// lazily for visible blocks only, so dragging and panning never pay
+	// BlockLabel/BlockSummary/remixIcon costs per frame.
+	canvasVisualProj *Project
+	canvasVisualRev  uint64
+	canvasVisualDark bool
+	canvasVisualMap  map[*Block]*canvasBlockVisual
 
 	// Chip picker & template dialog caches and virtualized list states.
 	chipPickerListState       ui.ListState
@@ -156,37 +182,45 @@ type App struct {
 	chipPickerCacheTotal      int
 	chipPickerCachePages      int
 	chipPickerCacheOutPage    int
+	chipPickerCacheSDKRev     uint64
 	chipPickerCommonRev       uint64
 	chipPickerCommonCount     int
 
-	templateListState       ui.ListState
-	templateCacheValid      bool
-	templateCacheCat        string
-	templateCacheQuery      string
-	templateCacheTotal      int
-	templateCacheCatCounts  map[string]int
-	templateCacheVisible    []ProjectTemplate
-	searchListState         ui.ListState
-	pinUseListState         ui.ListState
-	issueShown              int
-	varCandCacheProj        *Project
-	varCandCacheRev         uint64
-	varCandCache            []string
-	similarCacheProj        *Project
-	similarCacheRev         uint64
-	similarCacheRoutine     string
-	similarCacheBlock       string
-	similarCacheCount       int
-	cmdPaletteCacheValid    bool
-	cmdPaletteCacheQuery    string
-	cmdPaletteCacheInsert   bool
-	cmdPaletteCacheProjRev  uint64
-	cmdPaletteCacheWireEdge string
-	cmdPaletteCacheWireBlk  string
-	cmdPaletteCacheSnips    int
-	cmdPaletteCacheRecents  int
-	cmdPaletteCacheRows     []commandPaletteRow
-	cmdPaletteListState     ui.ListState
+	templateListState           ui.ListState
+	templateCatalogCache        []ProjectTemplate
+	templateCatalogCacheRev     uint64
+	templateCatalogCacheBuiltin int
+	templateCatalogCacheUserLen int
+	templateCacheValid          bool
+	templateCacheCat            string
+	templateCacheQuery          string
+	templateCacheTotal          int
+	templateCacheDataRev        uint64
+	templateCacheCatCounts      map[string]int
+	templateCacheVisible        []ProjectTemplate
+	searchListState             ui.ListState
+	pinUseListState             ui.ListState
+	issueShown                  int
+	varCandCacheProj            *Project
+	varCandCacheRev             uint64
+	varCandCache                []string
+	similarCacheProj            *Project
+	similarCacheRev             uint64
+	similarCacheRoutine         string
+	similarCacheBlock           string
+	similarCacheCount           int
+	cmdPaletteCacheValid        bool
+	cmdPaletteCacheQuery        string
+	cmdPaletteCacheInsert       bool
+	cmdPaletteCacheProjRev      uint64
+	cmdPaletteCacheWireEdge     string
+	cmdPaletteCacheWireBlk      string
+	cmdPaletteCacheSnips        int
+	cmdPaletteCacheRecents      int
+	cmdPaletteCacheDataRev      uint64
+	cmdPaletteCacheSDKRev       uint64
+	cmdPaletteCacheRows         []commandPaletteRow
+	cmdPaletteListState         ui.ListState
 
 
 	settingsOpen        bool
@@ -211,13 +245,14 @@ type App struct {
 	settingsToolbarPrefs map[string]string
 	settingsPanelPrefs   map[string]string
 
-	// One-time first-run mode-switch banner shown over the canvas for three
-	// seconds; UIModeHintSeen in preferences.json ensures it only appears once.
+	// One-time first-run prompt asking whether to start the interactive
+	// onboarding tour. UIModeHintSeen in preferences.json ensures it only
+	// appears once on a genuinely fresh install.
 	modeHintEligible bool
 	modeHintVisible  bool
-	modeHintStart    time.Time
-	modeHintTimer    *time.Timer
-	modeHintGen      int
+
+	// Interactive new-user onboarding tour state (mask, highlights, confetti).
+	onboarding onboardingState
 
 	// Interface language runtime (external i18n bundles, persisted in
 	// preferences.json). uiLanguage is the active locale; the settings dialog
@@ -390,11 +425,11 @@ type App struct {
 	dragMoved   bool
 	dragUndo    *undoEntry
 
-	panning      bool
-	panStartMX   float32
-	panStartMY   float32
-	panStartPanX float32
-	panStartPanY float32
+	panning         bool
+	panStartMX      float32
+	panStartMY      float32
+	panStartPanX    float32
+	panStartPanY    float32
 	minimapDrag     bool
 	minimapDragGeom canvasMinimapGeometry
 	minimapGrabDX   float32
@@ -622,6 +657,11 @@ func newApp() *App {
 		snippets:               LoadBlockSnippets(),
 		userTemplates:          LoadUserProjectTemplates(),
 	}
+	a.home.section = homeSectionRecent
+	a.cloud.links = map[string]cloudProjectLink{}
+	a.cloud.autoBackup = true
+	a.loadCloudSession()
+	a.loadRemoteConfigCache()
 	a.reloadAIConfig()
 	a.aiDraft = userAIConfigDraft()
 	hadUIPrefs := uiPreferencesFileExists()
@@ -740,7 +780,7 @@ func (a *App) selectBlock(id string) {
 		a.simpleInfoPanelOpen = false
 		a.rightSidebarCollapsed = false
 	}
-	if a.selectedBlockID == id && a.selectedEdgeID == "" && len(a.selectedEdgeSet()) == 0 && (a.selectedBlockIDs == nil || (a.selectedBlockIDs[id] && len(a.selectedBlockIDs) == 1)) {
+	if a.selectedBlockID == id && a.selectedEdgeID == "" && a.selectedEdgeCount() == 0 && (a.selectedBlockIDs == nil || (a.selectedBlockIDs[id] && len(a.selectedBlockIDs) == 1)) {
 		return
 	}
 	a.selectedBlockID = id
@@ -1018,11 +1058,11 @@ func (a *App) deleteSelectedBlock() {
 // deleteSelectionAction is the keyboard (Del / Backspace) entry point: it
 // removes selected blocks first, then a selected edge, otherwise leaves a hint.
 func (a *App) deleteSelectionAction() {
-	if len(a.selectedBlockSet()) > 0 {
+	if a.selectedBlockCount() > 0 {
 		a.deleteSelectedBlocks()
 		return
 	}
-	if len(a.selectedEdgeSet()) > 0 {
+	if a.selectedEdgeCount() > 0 {
 		a.deleteSelectedEdges()
 		return
 	}
@@ -2140,6 +2180,12 @@ func (a *App) finishImportProject(name string, proj *Project, report *ImportRepo
 		a.leftTab = 1
 		a.editSessionActive = false
 		a.syncEditors()
+		if report.Mode == "嘉立创EDA工程" {
+			a.leftTab = 0
+			a.status = fmt.Sprintf("已从嘉立创EDA工程生成「%s」：芯片 %s，%d 个画布 / %d 个积木（尚未保存，Ctrl+S 保存）", proj.Name, proj.Chip, len(proj.Routines), proj.TotalBlocks())
+			a.toast(fmt.Sprintf("已从嘉立创EDA生成 %d 个初始化积木（芯片 %s）", proj.TotalBlocks(), proj.Chip))
+			return
+		}
 		if report.Mode == "TileMCU 工程文件" {
 			a.leftTab = 0
 			a.status = fmt.Sprintf("已恢复工程「%s」：%d 个画布 / %d 个积木，保留 %d 个原工程文件（芯片 %s，尚未保存，Ctrl+S 保存）", proj.Name, len(proj.Routines), proj.TotalBlocks(), report.FilesKept, proj.Chip)

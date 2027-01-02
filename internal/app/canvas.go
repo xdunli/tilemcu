@@ -491,15 +491,28 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	// route.Blocks twice per edge or allocating a fresh map every frame.
 	var blockByID map[string]*Block
 	if len(route.Edges) > 0 || len(route.Blocks) > 8 {
-		if a.canvasBlockMap == nil {
-			a.canvasBlockMap = make(map[string]*Block, len(route.Blocks))
-		} else {
-			clear(a.canvasBlockMap)
-		}
-		for _, b := range route.Blocks {
-			if b != nil {
-				a.canvasBlockMap[b.ID] = b
+		nBlocks, nEdges := len(route.Blocks), len(route.Edges)
+		if a.canvasBlockMap == nil ||
+			a.canvasBlockMapProj != a.proj ||
+			a.canvasBlockMapRoute != route ||
+			a.canvasBlockMapRev != a.projectRev ||
+			a.canvasBlockMapBlocks != nBlocks ||
+			a.canvasBlockMapEdges != nEdges {
+			if a.canvasBlockMap == nil {
+				a.canvasBlockMap = make(map[string]*Block, nBlocks)
+			} else {
+				clear(a.canvasBlockMap)
 			}
+			for _, b := range route.Blocks {
+				if b != nil {
+					a.canvasBlockMap[b.ID] = b
+				}
+			}
+			a.canvasBlockMapProj = a.proj
+			a.canvasBlockMapRoute = route
+			a.canvasBlockMapRev = a.projectRev
+			a.canvasBlockMapBlocks = nBlocks
+			a.canvasBlockMapEdges = nEdges
 		}
 		blockByID = a.canvasBlockMap
 	}
@@ -522,6 +535,16 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	lodSkipPorts := z <= 0.32
 	lodCompactText := z <= 0.36
 	lodSkipFooter := z <= 0.48
+	// While the user is actively panning, dragging, pinching or box-selecting,
+	// draw only titles/icons and skip secondary text and port labels. The full
+	// card detail returns as soon as the gesture ends, keeping drag frames light
+	// even on large graphs or software rendering.
+	lodSkipDetails := a.canvasFastInteraction()
+	// Large projects keep titles, summaries and footers, but skip the dozens
+	// of tiny per-port labels on every card unless the card is selected. Those
+	// labels dominate glyph resolution cost while carrying little information
+	// at normal zoom on a dense graph.
+	denseProject := a.proj != nil && a.proj.TotalBlocks() > 180
 
 	// Edges (drawn beneath blocks).
 	for _, e := range route.Edges {
@@ -646,10 +669,9 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 
 	// Blocks.
 	drawBlock := func(b *Block) {
-		def := BlockDefByType(b.Type)
-		if def == nil {
-			return
-		}
+		// Viewport-cull before touching the visual cache: large routines can
+		// hold thousands of blocks off screen, and culling here keeps a pan or
+		// wheel frame proportional to what is actually visible.
 		rot := normalizeRotation(b.Rotation)
 		bw, bh := blockSizeForRotation(rot)
 		screenX, screenY := a.worldToScreen(b.X, b.Y)
@@ -657,13 +679,18 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if screenX+bwZ < -40 || screenY+bhZ < -40 || screenX > w+40 || screenY > h+40 {
 			return
 		}
+		style := a.canvasStyleForBlock(b, pal)
+		if style == nil || style.def == nil {
+			return
+		}
+		def := style.def
 		selected := a.isBlockSelected(b.ID)
 		muted := b.Disabled
-		blockCol := blockColorForBlock(b, def, pal)
+		blockCol := style.color
 		if muted {
 			blockCol = alphaColor(blockCol, 0.42)
 		}
-		blockIcon := remixIcon(blockIconForBlock(b))
+		blockIcon := style.icon
 		// The card shell (background, accent strip, ports) rotates with its
 		// orientation, while all text is drawn afterwards in screen space so
 		// it always stays upright and readable at every rotation.
@@ -751,6 +778,10 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		}
 
 		drawUprightText := func() {
+			ct := a.canvasTextForBlock(b, pal)
+			if ct == nil {
+				return
+			}
 			if lodCompactText {
 				// Birds-eye zoom: draw only a compact title if the card is wide
 				// enough to fit readable text; smaller tiles stay crisp solid cards.
@@ -758,7 +789,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 					return
 				}
 				sx, sy := centerX-sw/2, centerY-sh/2
-				title := BlockLabel(b, a.proj)
+				title := ct.title
 				titleSize := float32(14.5) * z
 				if titleSize < 7.5 {
 					titleSize = 7.5
@@ -771,15 +802,12 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				p.Text(sx+6, sy+max(float32(2), (sh-titleSize)/2-1), title, titleSize, titleCol)
 				return
 			}
-			title := BlockLabel(b, a.proj)
-			typeText := def.Name
-			if b.Type == "code.function" {
-				typeText = "导入函数"
-			}
-			summary := BlockSummary(b, a.proj)
+			title := ct.title
+			typeText := ct.typeText
+			summary := ct.summary
 			footer := ""
-			if !lodSkipFooter {
-				footer = blockFooter(b)
+			if !lodSkipFooter && !lodSkipDetails {
+				footer = ct.footer
 			}
 			if muted {
 				typeText = "已禁用"
@@ -791,6 +819,9 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			// Upright labels for multi-port blocks; positions are mapped
 			// through the same rotation used by hit-testing.
 			drawPortLabels := func(output bool) {
+				if lodSkipDetails || (denseProject && !selected) {
+					return
+				}
 				ports := def.Inputs
 				if output {
 					ports = def.Outputs
@@ -866,7 +897,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				titleX := iconX + iconTile + 7*z
 				typeW := approxTextWidth(typeText, typeSize)
 				titleAreaW := (sx + sw - 12*z) - titleX
-				showType := sw > 140*z && titleAreaW-typeW-9*z > 64*z
+				showType := !lodSkipDetails && sw > 140*z && titleAreaW-typeW-9*z > 64*z
 				titleMaxW := titleAreaW
 				if showType {
 					titleMaxW -= typeW + 9*z
@@ -891,12 +922,14 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				if sumSize < 7 {
 					sumSize = 7
 				}
-				summary = fitRunesWidth(summary, sw-28*z, sumSize)
-				sumCol := pal.Text3
-				if muted {
-					sumCol = pal.Text4
+				if !lodSkipDetails {
+					summary = fitRunesWidth(summary, sw-28*z, sumSize)
+					sumCol := pal.Text3
+					if muted {
+						sumCol = pal.Text4
+					}
+					p.Text(sx+15*z, sy+43*z, summary, sumSize, sumCol)
 				}
-				p.Text(sx+15*z, sy+43*z, summary, sumSize, sumCol)
 				if footer != "" {
 					fSize := float32(9.8) * z
 					if fSize >= 6.8 {
@@ -947,7 +980,9 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 				vSummaryCol = pal.Text4
 			}
 			centerLine(title, centerY-20*z, titleSize, vTitleCol)
-			centerLine(summary, centerY+5*z, sumSize, vSummaryCol)
+			if !lodSkipDetails {
+				centerLine(summary, centerY+5*z, sumSize, vSummaryCol)
+			}
 			if footer != "" {
 				fSize := float32(8.8) * z
 				if fSize < 6.8 {
@@ -1085,7 +1120,8 @@ func blockFooter(b *Block) string {
 		if m := ModuleByName(b.Params["module"]); m != nil {
 			return m.Name + " · " + m.CategoryName + " · " + m.Interface
 		}
-	case "uart.rx_isr", "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc":
+	case "uart.rx_isr", "at.command", "at.wifi_join", "at.tcp_connect", "at.tcp_send", "at.mqtt_publish", "at.on_urc",
+		"at.http_request", "at.http_poll":
 		return "UART " + b.Params["instance"]
 	case "component.init", "component.read", "component.write", "component.on_irq", "component.sleep", "component.deep_sleep", "component.wake":
 		if c := ComponentByID(b.Params["component"]); c != nil {
@@ -1260,7 +1296,7 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 			// 右键：先命中并选中光标下的代码块 / 连线，再让 mygo 弹出右键菜单。
 			// 必须返回 false，否则 mygo 会认为右键已被画布消费而跳过菜单。
 			if b := a.hitBlockAt(route, wx, wy); b != nil {
-				if !a.isBlockSelected(b.ID) || len(a.selectedBlockSet()) > 1 {
+				if !a.isBlockSelected(b.ID) || a.selectedBlockCount() > 1 {
 					a.selectBlock(b.ID)
 				}
 				return false
@@ -1272,7 +1308,7 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 				a.refreshBlockBuffers()
 				return false
 			}
-			if len(a.selectedBlockSet()) > 0 || len(a.selectedEdgeSet()) > 0 {
+			if a.selectedBlockCount() > 0 || a.selectedEdgeCount() > 0 {
 				a.clearSelection()
 				a.refreshBlockBuffers()
 			}

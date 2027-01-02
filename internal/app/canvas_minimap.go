@@ -236,6 +236,23 @@ func (a *App) drawCanvasMinimap(p *ui.Painter, w, h float32, pal palette, route 
 	a.drawCanvasMinimapWithIndex(p, w, h, pal, route, nil)
 }
 
+// The minimap is only ~196x132 pixels. Very large routines contain thousands
+// of blocks and wires whose individual rectangles collapse into the same few
+// pixels, so drawing every one of them only bloats the paint list (and makes
+// every pan frame slower) without changing what the eye sees. Cap the sampled
+// elements while keeping normal-sized projects exact.
+const (
+	minimapMaxBlockRects = 120
+	minimapMaxEdgeLines  = 140
+)
+
+func minimapSampleStride(n, limit int) int {
+	if limit <= 0 || n <= limit {
+		return 1
+	}
+	return (n + limit - 1) / limit
+}
+
 func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palette, route *Routine, blockByID map[string]*Block) {
 	var g canvasMinimapGeometry
 	if a.minimapDrag && a.minimapDragGeom.OK {
@@ -269,7 +286,9 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 	// 196x132 minimap, block centers are visually indistinguishable from port
 	// endpoints and avoid two BlockDefByType + portWorldPos lookups per edge.
 	edgeCol := alphaColor(pal.Edge, 0.55)
-	for _, e := range route.Edges {
+	edgeStride := minimapSampleStride(len(route.Edges), minimapMaxEdgeLines)
+	for i := 0; i < len(route.Edges); i += edgeStride {
+		e := route.Edges[i]
 		fb, tb := lookupBlock(e.From), lookupBlock(e.To)
 		if fb == nil || tb == nil {
 			continue
@@ -281,12 +300,14 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 		p.Line(x1, y1, x2, y2, 1, edgeCol)
 	}
 
-	for _, b := range route.Blocks {
+	blockStride := minimapSampleStride(len(route.Blocks), minimapMaxBlockRects)
+	for i := 0; i < len(route.Blocks); i += blockStride {
+		b := route.Blocks[i]
 		if b == nil {
 			continue
 		}
-		def := BlockDefByType(b.Type)
-		if def == nil {
+		style := a.canvasStyleForBlock(b, pal)
+		if style == nil || style.def == nil {
 			continue
 		}
 		rot := normalizeRotation(b.Rotation)
@@ -300,7 +321,7 @@ func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palett
 		if rh < 1.5 {
 			rh = 1.5
 		}
-		col := blockColorForBlock(b, def, pal)
+		col := style.color
 		if a.isBlockSelected(b.ID) {
 			col = pal.Accent
 		}

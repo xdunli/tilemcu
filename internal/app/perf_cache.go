@@ -251,7 +251,7 @@ func (a *App) ensurePaletteIndex() *paletteStaticIndex {
 // returned slices are read-only and owned by the App.
 func (a *App) paletteSearchFor(rawQuery string) *paletteSearchData {
 	query := strings.ToLower(strings.TrimSpace(rawQuery))
-	if a.paletteSearchCache != nil && a.paletteSearchKey == query {
+	if a.paletteSearchCache != nil && a.paletteSearchKey == query && a.paletteSearchRev == a.uiDataRev {
 		return a.paletteSearchCache
 	}
 	idx := a.ensurePaletteIndex()
@@ -276,6 +276,7 @@ func (a *App) paletteSearchFor(rawQuery string) *paletteSearchData {
 		}
 	}
 	a.paletteSearchKey = query
+	a.paletteSearchRev = a.uiDataRev
 	a.paletteSearchCache = data
 	return data
 }
