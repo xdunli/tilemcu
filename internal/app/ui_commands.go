@@ -41,6 +41,8 @@ func (a *App) quickCommandList() []QuickCommand {
 		{ID: "serial", Title: "打开串口监视器", Hint: "查看本机串口日志", Icon: "terminal-box-line", Shortcut: "Ctrl+Shift+M"},
 		{ID: "pinout", Title: "打开引脚图…", Hint: "引脚占用与冲突", Icon: "map-pin-line"},
 		{ID: "fix-health", Title: "一键修复工程体检问题", Hint: "补齐初始化/字库、串联断链并迁移冲突引脚", Icon: "magic-line"},
+		{ID: "hardware-review", Title: "AI 硬件安全审查", Hint: "跨芯片引脚约束、5V/ADC 裕量、总线冲突与供电预算扫描", Icon: "shield-check-line"},
+		{ID: "hardware-eco", Title: "AI 辅助工程改版（换型 ECO）", Hint: "主控换型、引脚重映射、外设实例联动与前后复验", Icon: "swap-box-line"},
 		{ID: "connect-selected", Title: "串联所选代码块", Hint: "按画布顺序自动连成一条流程", Icon: "link", Shortcut: "Ctrl+Shift+L"},
 		{ID: "fix-pins", Title: "一键修复全部引脚冲突", Hint: "自动把冲突引脚迁移到空闲引脚，不删除积木", Icon: "tools-line"},
 		{ID: "tidy-project", Title: "一键整理整个工程", Hint: "修复工程问题、引脚冲突并自动布局全部画布", Icon: "magic-line"},
@@ -209,6 +211,10 @@ func (a *App) runQuickCommand(id string) bool {
 		a.openPinout("")
 	case "fix-health":
 		a.autoFixAllProjectIssues()
+	case "hardware-review":
+		a.openHardwareReview()
+	case "hardware-eco":
+		a.openHardwareECO()
 	case "connect-selected":
 		a.connectSelectedBlocks()
 	case "fix-pins":
@@ -348,12 +354,12 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 			title := "命令面板"
 			hint := "输入命令、模板、最近工程或积木名称，↑↓ 选择，回车执行"
 			iconName := "lightbulb-flash-line"
-			placeholder := "搜索命令、模板、工程或直接插入积木…"
+			placeholder := "搜索命令、模板、工程或直接插入积木（支持拼音 / 首字母）…"
 			if a.commandInsertOnly {
 				title = "快速插入积木"
-				hint = "搜索积木 / 传感器 / 模组，↑↓ 选择，回车或点击插入到画布"
+				hint = "搜索积木 / 传感器 / 模组，支持拼音与首字母，↑↓ 选择，回车或点击插入到画布"
 				iconName = "add-line"
-				placeholder = "输入名称搜索积木，如 OLED、PID、DHT11…"
+				placeholder = "输入名称搜索积木，如 OLED、YYFMQ、DHT11…"
 			}
 			if a.wireInsertEdgeID != "" {
 				title = "在连线中插入积木"
@@ -400,8 +406,8 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 				btn.Children(func() {
 					ui.Icon(c, remixIcon(cmd.Icon)).FontSize(16).TextColor(p.Accent).Shrink(0)
 					ui.Column(c).Grow(1).Gap(1).Children(func() {
-						textT(c, cmd.Title).FontSize(12.3).Bold().TextColor(p.Text).SingleLine()
-						textT(c, cmd.Hint).FontSize(10.2).TextColor(p.Text3).SingleLine().Wrap()
+						searchHighlightElement(c, p, cmd.Title, a.commandQuery, 12.3, p.Text, true).SingleLine()
+						searchHighlightElement(c, p, cmd.Hint, a.commandQuery, 10.2, p.Text3, false).SingleLine()
 					})
 					if cmd.Shortcut != "" {
 						badge(c, p, cmd.Shortcut, p.Text3, p.Surface2)
@@ -428,8 +434,9 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 						ui.Icon(c, remixIcon(iconName)).FontSize(15).TextColor(p.Accent)
 					})
 					ui.Column(c).Grow(1).Gap(1).Children(func() {
-						textT(c, e.Label).FontSize(12.3).Bold().TextColor(p.Text).SingleLine()
-						textT(c, a.smartWireEntryHint(e)).FontSize(10.2).TextColor(p.Text3).SingleLine().Wrap()
+						searchHighlightElement(c, p, e.Label, a.commandQuery, 12.3, p.Text, true).SingleLine()
+						hint := a.smartWireEntryHint(e)
+						searchHighlightElement(c, p, hint, a.commandQuery, 10.2, p.Text3, false).SingleLine()
 					})
 					badge(c, p, "插入", p.Accent, p.AccentSoft)
 				})

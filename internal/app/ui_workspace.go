@@ -12,7 +12,7 @@ import (
 )
 
 func (a *App) anyModalOpen() bool {
-	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen || a.oledImgOpen || a.pixelArtOpen || a.mobileContextOpen || a.snippetOpen || a.snippetSaveOpen || a.myTemplateSaveOpen || a.browserUnsupportedOpen || a.batchParamOpen || a.batchPinOpen || a.cloud.authOpen || a.cloud.userCenterOpen || a.cloud.confirmOpen || a.remote.updateDialogOpen || a.remote.announcementCurrent != nil || a.remote.legalOpen || a.remote.announcementCenterOpen
+	return a.dialogBusy || a.unsavedOpen || a.sourceOpen || a.guideOpen || a.pinoutOpen || a.settingsOpen || a.templateOpen || a.versionOpen || a.compileOpen || a.exportOpen || a.chipPickerOpen || a.searchOpen || a.commandOpen || a.flashOpen || a.serialPanelOpen || a.aiSettingsOpen || a.renameOpen || a.oledImgOpen || a.pixelArtOpen || a.mobileContextOpen || a.snippetOpen || a.snippetSaveOpen || a.myTemplateSaveOpen || a.browserUnsupportedOpen || a.batchParamOpen || a.batchPinOpen || a.cloud.authOpen || a.cloud.userCenterOpen || a.cloud.confirmOpen || a.remote.updateDialogOpen || a.remote.announcementCurrent != nil || a.remote.legalOpen || a.remote.announcementCenterOpen || a.hardwareReviewOpen
 }
 
 // adoptProject swaps the active project and resets all editor-local UI state.
@@ -660,7 +660,7 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 			}
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, searchPadX, 6, searchPadX).Gap(8).AlignItems(ui.Center).Children(func() {
 				input := ui.TextInput(c, &a.templateQuery).Grow(1).FontSize(11.5).Label(T("搜索模板")).
-					Placeholder("搜索名称 / 型号 / 关键词")
+					Placeholder("搜索名称 / 型号 / 关键词（支持拼音、首字母）")
 				input.OnChange(func() { a.scheduleTemplateFilter() })
 				input.OnSubmit(func() { a.flushTemplateFilter() })
 				if liveQueryActive {
@@ -724,14 +724,14 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 												textT(c, "ID "+shareCode).FontSize(9.2).TextColor(p.Text3).Padding(1, 5).Radius(5).Background(p.Surface).Border(1, p.Border).SingleLine().Shrink(0).Tooltip("模板分享码：" + shareCode + "（右键可复制分享链接）")
 											}
 											ui.Box(c).Grow(1)
-											textT(c, t.Chip).FontSize(9.6).TextColor(p.Text4).SingleLine()
+											searchHighlightElement(c, p, t.Chip, a.templateAppliedQuery, 9.6, p.Text4, false).SingleLine()
 										})
-										textT(c, t.Name).FontSize(12.4).Bold().TextColor(p.Text).Wrap().MaxLines(2).Ellipsis("…").Tooltip(t.Name)
-										textT(c, t.Description).FontSize(10.2).TextColor(p.Text3).Wrap().MaxLines(descLines).Ellipsis("…")
+										searchHighlightElement(c, p, t.Name, a.templateAppliedQuery, 12.4, p.Text, true).Wrap().MaxLines(2).Ellipsis("…").Tooltip(t.Name)
+										searchHighlightElement(c, p, t.Description, a.templateAppliedQuery, 10.2, p.Text3, false).Wrap().MaxLines(descLines).Ellipsis("…")
 										ui.Box(c).Grow(1)
 										ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 											if !mobile {
-												textT(c, TemplateCategoryOf(t)).FontSize(9.8).TextColor(p.Text4).Grow(1).SingleLine().Tooltip(TemplateCategoryOf(t))
+												searchHighlightElement(c, p, TemplateCategoryOf(t), a.templateAppliedQuery, 9.8, p.Text4, false).Grow(1).SingleLine().Tooltip(TemplateCategoryOf(t))
 											}
 											if shareCode != "" {
 												shareBtn := iconOnlyButton(c, "send-plane-2-line", "复制分享链接 · 模板码 "+shareCode)

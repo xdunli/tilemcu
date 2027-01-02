@@ -72,10 +72,10 @@ type App struct {
 	proj            *Project
 
 	// 工程导览台（前台首页）与用户系统 / 云备份状态。
-	home     homeState
-	homeOpen bool
-	cloud    cloudState
-	remote   remoteState
+	home          homeState
+	homeOpen      bool
+	cloud         cloudState
+	remote        remoteState
 	warmupStarted bool
 
 	curRoutineID     string
@@ -99,29 +99,54 @@ type App struct {
 	symDirty bool
 
 	// Per-edit UI caches (invalidated whenever the project changes).
-	projectRev       uint64
-	genCacheProj     *Project
-	genCacheRev      uint64
-	genCache         *GeneratedProject
-	genLoadingProj   *Project
-	genLoadingRev    uint64
-	genFailedProj    *Project
-	genFailedRev     uint64
-	genFailMsg       string
-	issueCacheProj   *Project
-	issueCacheRev    uint64
-	issueCache       []Issue
-	pinUseCacheProj  *Project
-	pinUseCacheRev   uint64
-	pinUseCache      []PinUse
-	sourceCacheProj  *Project
-	sourceCacheRev   uint64
-	sourceCachePaths []string
-	genFilter        string
+	projectRev        uint64
+	selBlockCacheProj *Project
+	selBlockCacheRev  uint64
+	selBlockCacheRtn  string
+	selBlockCacheID   string
+	selBlockCacheBlk  *Block
+	selBlockCacheOr   *Routine
+	genCacheProj      *Project
+	genCacheRev       uint64
+	genCache          *GeneratedProject
+	genLoadingProj    *Project
+	genLoadingRev     uint64
+	genFailedProj     *Project
+	genFailedRev      uint64
+	genFailMsg        string
+	issueCacheProj    *Project
+	issueCacheRev     uint64
+	issueCache        []Issue
+	issueStatsProj    *Project
+	issueStatsRev     uint64
+	issueStatsErrs    int
+	issueStatsWarns   int
+	issueStatsInfos   int
+	issueStatsFixable int
+	pinUseCacheProj   *Project
+	pinUseCacheRev    uint64
+	pinUseCache       []PinUse
+	sourceCacheProj   *Project
+	sourceCacheRev    uint64
+	sourceCachePaths  []string
+	genFilter         string
 
 	// uiDataRev is bumped whenever palette-visible data changes outside the
 	// project itself (favorites, snippets, user templates, recents, prefs).
 	uiDataRev uint64
+
+	// Cached effective toolbar column preferences for the overflow splitter.
+	// The map is rebuilt only when the UI mode or saved layout prefs change.
+	toolbarPrefsCacheValid bool
+	toolbarPrefsCacheMode  string
+	toolbarPrefsCache      map[string]string
+
+	// Cached generated-file index used by the code / business tabs so their
+	// file tree does not rebuild maps and sort paths on every frame.
+	codeTabIndex codeTabFileIndex
+
+	// Last OLED inspector preview/text preview, reused across repaint frames.
+	oledPreviewCache oledPreviewCache
 
 	// Palette search index + last result cache.
 	paletteIndex       *paletteStaticIndex
@@ -168,6 +193,20 @@ type App struct {
 	canvasVisualDark bool
 	canvasVisualMap  map[*Block]*canvasBlockVisual
 
+	// Reusable canvas paint paths. Batching same-colour edges, arrowheads and
+	// selection overlays into a handful of paths keeps the per-frame paint list
+	// proportional to the number of colours instead of the number of wires,
+	// while retaining the backing storage across frames to avoid GC churn.
+	canvasEdgeBatchNormal   ui.Path
+	canvasEdgeBatchMuted    ui.Path
+	canvasEdgeBatchSelected ui.Path
+	canvasEdgeHeadNormal    ui.Path
+	canvasEdgeHeadMuted     ui.Path
+	canvasEdgeHeadSelected  ui.Path
+	canvasMinimapEdgePath   ui.Path
+	canvasMinimapBlockPath  ui.Path
+	canvasMinimapSelPath    ui.Path
+
 	// Chip picker & template dialog caches and virtualized list states.
 	chipPickerListState       ui.ListState
 	chipPickerSideListState   ui.ListState
@@ -185,6 +224,12 @@ type App struct {
 	chipPickerCacheSDKRev     uint64
 	chipPickerCommonRev       uint64
 	chipPickerCommonCount     int
+	chipPickerRowsValid       bool
+	chipPickerRowsKey         chipPickerListCacheKey
+	chipPickerRows            []chipPickerEntry
+	chipPickerSideValid       bool
+	chipPickerSideKey         chipPickerSideCacheKey
+	chipPickerSideEntries     []chipPickerSideEntry
 
 	templateListState           ui.ListState
 	templateCatalogCache        []ProjectTemplate
@@ -222,7 +267,7 @@ type App struct {
 	cmdPaletteCacheRows         []commandPaletteRow
 	cmdPaletteListState         ui.ListState
 
-
+	// 全局展示所有模组品牌；不再按厂商过滤。
 	settingsOpen        bool
 	settingsTab         string
 	settingsButtonsOpen bool
@@ -400,8 +445,6 @@ type App struct {
 
 	routineNameEdit string
 	projectNameEdit string
-	businessEdit    string
-	businessPreview bool
 
 	undo              []undoEntry
 	redo              []undoEntry
@@ -625,6 +668,16 @@ type App struct {
 	renameTarget string
 	renameValue  string
 	renameError  string
+
+	// Hardware safety review + chip-change ECO modal (竞赛方向：安全裕量审查与工程改版).
+	hardwareReviewOpen   bool
+	hardwareReviewTab    int
+	hardwareReviewReport *HardwareReviewReport
+	hardwareECOTarget    string
+	hardwareECOPlan      *HardwareECOPlan
+	hardwareECOError     string
+	hardwareReviewNotice string
+	hardwareECOSuggestions []ECOTargetSuggestion
 }
 
 func newApp() *App {
@@ -729,13 +782,28 @@ func (a *App) currentRoutine() *Routine {
 }
 
 func (a *App) selectedBlock() (*Block, *Routine) {
-	_, b, _ := a.proj.FindBlock(a.selectedBlockID)
+	if a.selBlockCacheProj == a.proj &&
+		a.selBlockCacheRev == a.projectRev &&
+		a.selBlockCacheRtn == a.curRoutineID &&
+		a.selBlockCacheID == a.selectedBlockID {
+		return a.selBlockCacheBlk, a.selBlockCacheOr
+	}
+	foundRoutine, b, _ := a.proj.FindBlock(a.selectedBlockID)
+	var r *Routine
+	if b != nil {
+		r = a.proj.RoutineByID(a.curRoutineID)
+		if r == nil {
+			r = foundRoutine
+		}
+	}
+	a.selBlockCacheProj = a.proj
+	a.selBlockCacheRev = a.projectRev
+	a.selBlockCacheRtn = a.curRoutineID
+	a.selBlockCacheID = a.selectedBlockID
+	a.selBlockCacheBlk = b
+	a.selBlockCacheOr = r
 	if b == nil {
 		return nil, nil
-	}
-	r := a.proj.RoutineByID(a.curRoutineID)
-	if r == nil {
-		r, _, _ = a.proj.FindBlock(a.selectedBlockID)
 	}
 	return b, r
 }
@@ -744,7 +812,6 @@ func (a *App) syncEditors() {
 	r := a.currentRoutine()
 	a.routineNameEdit = r.Name
 	a.projectNameEdit = a.proj.Name
-	a.businessEdit = a.proj.BusinessCode
 	a.refreshBlockBuffers()
 }
 
@@ -1324,8 +1391,10 @@ func ValidateProject(p *Project) []Issue {
 				if a.Category == "gpio" && b.Category == "gpio" {
 					continue
 				}
-				// 同一 I2C / SPI 总线上的多个器件共享 SCL/SDA、SCK/MOSI/MISO 属于正常复用，各自 CS 另行占用。
-				if (a.Category == "i2c" && b.Category == "i2c") || (a.Category == "spi" && b.Category == "spi") {
+				// 同一 I2C / SPI / UART 总线上的控制器与外设共享总线引脚属于正常复用，
+				// 例如 uart.init(USART1) 与挂在该串口上的 CO2/颗粒物传感器 component.init。
+				if (a.Category == "i2c" && b.Category == "i2c") || (a.Category == "spi" && b.Category == "spi") ||
+					(a.Category == "uart" && b.Category == "uart") {
 					continue
 				}
 				if a.BlockID == b.BlockID && a.Field == b.Field {
@@ -1564,6 +1633,11 @@ func applyComponentInitDefaults(b *Block, id string) {
 		b.Params["pin"] = c.DefaultPin
 		b.Params["pin2"] = c.DefaultPin2
 		b.Params["pin3"] = c.DefaultPin3
+		if c.ID == "stepper" {
+			b.Params["pin2"] = "PA1"
+			b.Params["pin3"] = "PA2"
+			b.Params["pin4"] = "PA3"
+		}
 		b.Params["bus"] = c.DefaultBus
 		if c.DefaultAddr == "" {
 			b.Params["address"] = "-"
@@ -1879,6 +1953,8 @@ func componentInitVisibleParams(params []ParamDef, c ComponentSpec, b *Block) []
 				pd.Label = "遮光帘正转/开引脚 (IN1)"
 			case "heater":
 				pd.Label = "加热引脚 1（低档 / 加热1）"
+			case "stepper":
+				pd.Label = "步进 IN1 / STEP 引脚"
 			}
 		}
 		if c.ID == "oled" {
@@ -1947,6 +2023,10 @@ func componentInitVisibleParams(params []ParamDef, c ComponentSpec, b *Block) []
 		}
 	}
 	switch c.ID {
+	case "stepper":
+		appendIfMissing(pinParam("pin2", "步进 IN2 / DIR 引脚（STEP/DIR 时为 DIR）", "PA1"))
+		appendIfMissing(pinParam("pin3", "步进 IN3 引脚（四相 ULN2003 使用）", "PA2"))
+		appendIfMissing(pinParam("pin4", "步进 IN4 引脚（四相 ULN2003 使用）", "PA3"))
 	case "heater":
 		appendIfMissing(pinParam("pin2", "加热引脚 2（高档 / 加热2）", firstNonEmpty(c.DefaultPin2, "PA7")))
 	case "curtain":
@@ -2180,10 +2260,11 @@ func (a *App) finishImportProject(name string, proj *Project, report *ImportRepo
 		a.leftTab = 1
 		a.editSessionActive = false
 		a.syncEditors()
-		if report.Mode == "嘉立创EDA工程" {
+		if strings.HasSuffix(report.Mode, "工程") && (strings.Contains(report.Mode, "嘉立创EDA") || strings.Contains(report.Mode, "KiCad")) {
 			a.leftTab = 0
-			a.status = fmt.Sprintf("已从嘉立创EDA工程生成「%s」：芯片 %s，%d 个画布 / %d 个积木（尚未保存，Ctrl+S 保存）", proj.Name, proj.Chip, len(proj.Routines), proj.TotalBlocks())
-			a.toast(fmt.Sprintf("已从嘉立创EDA生成 %d 个初始化积木（芯片 %s）", proj.TotalBlocks(), proj.Chip))
+			sourceLabel := strings.TrimSuffix(report.Mode, "工程")
+			a.status = fmt.Sprintf("已从%s工程生成「%s」：芯片 %s，%d 个画布 / %d 个积木（尚未保存，Ctrl+S 保存）", sourceLabel, proj.Name, proj.Chip, len(proj.Routines), proj.TotalBlocks())
+			a.toast(fmt.Sprintf("已从%s生成 %d 个初始化积木（芯片 %s）", sourceLabel, proj.TotalBlocks(), proj.Chip))
 			return
 		}
 		if report.Mode == "TileMCU 工程文件" {
@@ -2204,15 +2285,16 @@ func (a *App) startExport() {
 	if a.dialogBusy {
 		return
 	}
-	if isBrowserRuntime() {
-		a.exportProjectTo("", EffectiveExportTarget(a.proj))
-		return
-	}
 	// Once a project has exported to a folder, Ctrl+E /「导出工程」updates that
 	// folder in one click using the target platform saved in project settings.
-	if dir := strings.TrimSpace(a.proj.ExportDir); dir != "" {
-		a.exportProjectTo(dir, EffectiveExportTarget(a.proj))
-		return
+	// A brand-new project has no export directory yet, and the browser has no
+	// folder concept at all: in both cases ask the user to choose an export
+	// template/target first instead of silently using a default.
+	if !isBrowserRuntime() {
+		if dir := strings.TrimSpace(a.proj.ExportDir); dir != "" {
+			a.exportProjectTo(dir, EffectiveExportTarget(a.proj))
+			return
+		}
 	}
 	a.openExportDialog()
 }

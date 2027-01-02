@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -25,7 +24,11 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(p.Theme())
 	c.SetMenuPresentation(ui.PopoverMenus)
 	if a.onboarding.active {
-		a.onboarding.targets = map[string]ui.Rect{}
+		if a.onboarding.targets == nil {
+			a.onboarding.targets = make(map[string]ui.Rect, 16)
+		} else {
+			clear(a.onboarding.targets)
+		}
 		a.syncOnboardingProgress()
 	}
 
@@ -144,56 +147,63 @@ func (a *App) view(c *ui.Context) {
 			pt.Text(dr.X+14, dr.Y+8, label, 12, ui.Hex("#ffffff"))
 		}
 	})
-	root.Children(func() {
-		winW, _ := c.Size()
-		if a.homeOpen {
+	// Large blocking selectors cover the editor on desktop; rebuilding the whole
+	// palette/canvas/inspector tree behind an opaque dimmed backdrop only burns
+	// frame time. Keep the background shell empty while such a selector is open
+	// (unless onboarding is highlighting editor targets).
+	skipBackground := !a.homeOpen && !a.onboarding.active && (a.chipPickerOpen || a.templateOpen)
+	if !skipBackground {
+		root.Children(func() {
+			winW, _ := c.Size()
+			if a.homeOpen {
+				if isMobileLayoutWidth(winW) {
+					a.homeMobile(c, p, winW)
+				} else {
+					a.windowTitleBar(c, p)
+					a.homeView(c, p, winW)
+				}
+				return
+			}
 			if isMobileLayoutWidth(winW) {
-				a.homeMobile(c, p, winW)
-			} else {
-				a.windowTitleBar(c, p)
-				a.homeView(c, p, winW)
+				a.mobileHeader(c, p)
+				a.mobileMain(c, p)
+				a.mobileStatusStrip(c, p)
+				a.mobileNavBar(c, p)
+				a.sdkDownloadCorner(c, p)
+				return
 			}
-			return
-		}
-		if isMobileLayoutWidth(winW) {
-			a.mobileHeader(c, p)
-			a.mobileMain(c, p)
-			a.mobileStatusStrip(c, p)
-			a.mobileNavBar(c, p)
-			a.sdkDownloadCorner(c, p)
-			return
-		}
-		a.windowTitleBar(c, p)
-		a.header(c, p)
-		if a.busyText != "" {
-			ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, 14).Gap(8).AlignItems(ui.Center).Background(p.AccentSoft).Children(func() {
-				loadingSpinner(c, p.Accent, 15, "正在处理："+a.busyText)
-				textT(c, a.busyText).FontSize(11.5).TextColor(p.Accent).SingleLine().Grow(1)
-				textT(c, "请稍候…").FontSize(11).TextColor(p.Text3).SingleLine()
+			a.windowTitleBar(c, p)
+			a.header(c, p)
+			if a.busyText != "" {
+				ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, 14).Gap(8).AlignItems(ui.Center).Background(p.AccentSoft).Children(func() {
+					loadingSpinner(c, p.Accent, 15, "正在处理："+a.busyText)
+					textT(c, a.busyText).FontSize(11.5).TextColor(p.Accent).SingleLine().Grow(1)
+					textT(c, "请稍候…").FontSize(11).TextColor(p.Text3).SingleLine()
+				})
+			}
+			// Body: left palette / center workspace / right inspector with
+			// collapsible and resizable sidebars.
+			ui.Row(c).Grow(1).FillWidth().Children(func() {
+				if !a.leftSidebarCollapsed {
+					a.leftSidebar(c, p)
+				}
+				a.sidebarDivider(c, p, true)
+				a.centerArea(c, p)
+				if a.isSimpleMode() {
+					if a.rightSidebarVisible() {
+						a.rightPanel(c, p)
+					}
+				} else {
+					a.sidebarDivider(c, p, false)
+					if !a.rightSidebarCollapsed {
+						a.rightPanel(c, p)
+					}
+				}
 			})
-		}
-		// Body: left palette / center workspace / right inspector with
-		// collapsible and resizable sidebars.
-		ui.Row(c).Grow(1).FillWidth().Children(func() {
-			if !a.leftSidebarCollapsed {
-				a.leftSidebar(c, p)
-			}
-			a.sidebarDivider(c, p, true)
-			a.centerArea(c, p)
-			if a.isSimpleMode() {
-				if a.rightSidebarVisible() {
-					a.rightPanel(c, p)
-				}
-			} else {
-				a.sidebarDivider(c, p, false)
-				if !a.rightSidebarCollapsed {
-					a.rightPanel(c, p)
-				}
-			}
+			a.statusBar(c, p)
+			a.sdkDownloadCorner(c, p)
 		})
-		a.statusBar(c, p)
-		a.sdkDownloadCorner(c, p)
-	})
+	}
 
 	if a.homeOpen {
 		// 导览台只需要与工程打开/新建、引导、未保存确认和用户系统相关的弹窗。
@@ -253,6 +263,7 @@ func (a *App) view(c *ui.Context) {
 	a.remoteAnnouncementDialog(c, p)
 	a.cloudLegalDialog(c, p)
 	a.remoteAnnouncementCenterDialog(c, p)
+	a.hardwareReviewDialog(c, p)
 	// 未保存确认弹窗最后渲染，保证盖在触发它的云端弹窗之上。
 	a.unsavedDialog(c, p)
 	a.renderOnboardingUI(c, p)
@@ -317,12 +328,12 @@ func (a *App) header(c *ui.Context, p palette) {
 			_ = titleCol
 		}
 
-		// 返回工程导览台 + 账号入口
-		homeBtn := iconButtonCompact(c, "dashboard-line", "导览台", "返回工程导览台")
+		// 返回工程导览台 + 账号入口（顶部工具栏统一使用 32px 标准按钮）
+		homeBtn := iconButton(c, "dashboard-line", "导览台", "返回工程导览台")
 		if homeBtn.Clicked() {
 			a.returnToHome()
 		}
-		addFixed(64)
+		addFixed(textButtonW("导览台", 12))
 		acctTip := "登录 / 注册"
 		if a.cloud.hasSession {
 			acctTip = "用户中心（" + cloudUserDisplayName(a.cloud.user) + "）"
@@ -383,7 +394,10 @@ func (a *App) header(c *ui.Context, p palette) {
 			}
 		}
 		chipCount := CatalogChipCount()
-		chipTip := fmt.Sprintf("切换芯片（共 %d 款）", chipCount)
+		chipTip := "切换芯片"
+		if chipCatalogLoaded.Load() {
+			chipTip = fmt.Sprintf("切换芯片（共 %d 款）", chipCount)
+		}
 		chipLimit := 18
 		if winW < 1040 {
 			chipLimit = 12
@@ -515,6 +529,17 @@ func (a *App) header(c *ui.Context, p palette) {
 					}
 				},
 				run: func() { a.openPinout("") },
+			},
+			{
+				id: "review", width: textButtonW("审查", 12), icon: "shield-check-line", label: "硬件安全审查 / 换型 ECO",
+				disabled: a.dialogBusy,
+				render: func() {
+					btn := iconButton(c, "shield-check-line", "审查", "AI 硬件安全审查 · 换型 ECO（可自动修复与复验）")
+					if btn.Clicked() && !a.dialogBusy {
+						a.openHardwareReview()
+					}
+				},
+				run: func() { a.openHardwareReview() },
 			},
 			{
 				id: "settings", width: textButtonW("设置", 12), icon: "settings-3-line", label: "工程设置",
@@ -873,9 +898,9 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 				a.openSnippetLibrary()
 			}
 		}
-		searchHint := "输入关键词，点搜索或回车"
+		searchHint := "输入关键词，点搜索或回车（支持拼音 / 首字母）"
 		if a.uiMode != uiModePro {
-			searchHint = "搜索积木"
+			searchHint = "搜索积木（拼音 / 首字母）"
 		}
 		inp := ui.TextInput(c, &a.paletteSearchDraft).Grow(1).FontSize(12).Label(T("搜索积木")).Placeholder(T(searchHint))
 		inp.OnSubmit(func() { a.applyPaletteSearch() })
@@ -940,20 +965,20 @@ func sectionLabel(c *ui.Context, p palette, iconName, title, badge string) {
 }
 
 func (a *App) paletteItem(c *ui.Context, p palette, kind, presetModule, label, sub, category string) {
-	a.paletteItemSized(c, p, kind, presetModule, label, sub, category, false)
+	a.paletteItemSized(c, p, kind, presetModule, label, sub, category, false, "")
 }
 
 // paletteCompactItem is the calm simple-mode row: just icon + block name, no
 // description paragraph, so a first-time user sees a short scannable list.
 func (a *App) paletteCompactItem(c *ui.Context, p palette, kind, presetModule, label, sub, category string) {
-	a.paletteItemSized(c, p, kind, presetModule, label, sub, category, true)
+	a.paletteItemSized(c, p, kind, presetModule, label, sub, category, true, "")
 }
 
-func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, label, sub, category string, compact bool) {
+func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, label, sub, category string, compact bool, highlightQuery string) {
 	kindL, modL, labelL, catL := kind, presetModule, label, category
 	accent := paletteAccent(kind, presetModule, category, p)
 	item := ui.ButtonBase(c).FillWidth().Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Tooltip(label + "\n点击添加或拖到画布")
+		Tooltip(paletteItemTooltip(label))
 	if compact {
 		item = item.Height(34).Padding(4, 8).Gap(8).Radius(7)
 		hoverBg(item, p.Hover, 7)
@@ -988,11 +1013,12 @@ func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, lab
 			ui.Icon(c, remixIcon(iconName)).FontSize(iconSize).TextColor(accent)
 		})
 		if compact {
-			textT(c, labelL).FontSize(12.2).TextColor(p.Text).Grow(1).SingleLine()
+			searchHighlightElement(c, p, labelL, highlightQuery, 12.2, p.Text, false).Grow(1).SingleLine()
 		} else {
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
-				textT(c, labelL).FontSize(12.5).TextColor(p.Text).SingleLine()
-				textT(c, fitRunes(sub, 34)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+				searchHighlightElement(c, p, labelL, highlightQuery, 12.5, p.Text, false).SingleLine()
+				subText := fitRunes(sub, 34)
+				searchHighlightElement(c, p, subText, highlightQuery, 10.2, p.Text3, false).SingleLine()
 			})
 		}
 		if a.isPaletteFavorite(kindL, modL) {
@@ -1021,6 +1047,10 @@ func (a *App) paletteComponentItem(c *ui.Context, p palette, cs ComponentSpec) {
 // unfolds the model-specific blocks beneath it; only one group stays open so
 // long multi-vendor lists remain manageable.
 func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title, sub, accentKey, badgeText string, extraMenu func(m *ui.Menu)) bool {
+	return a.paletteExpandHeaderQuery(c, p, key, iconName, title, sub, accentKey, badgeText, extraMenu, "")
+}
+
+func (a *App) paletteExpandHeaderQuery(c *ui.Context, p palette, key, iconName, title, sub, accentKey, badgeText string, extraMenu func(m *ui.Menu), highlightQuery string) bool {
 	expanded := a.paletteExpanded == key
 	accent := categoryColor(accentKey, p)
 	row := ui.ButtonBase(c).FillWidth().Height(48).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Border(1, p.Border).Background(p.Surface2)
@@ -1043,12 +1073,12 @@ func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title
 		})
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
-				textT(c, fitRunes(title, 22)).FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
+				searchHighlightElement(c, p, fitRunes(title, 22), highlightQuery, 12.5, p.Text, true).SingleLine()
 				if badgeText != "" {
 					textT(c, badgeText).FontSize(9.5).TextColor(p.Text3).Padding(1, 5).Radius(6).Background(p.Surface).SingleLine()
 				}
 			})
-			textT(c, fitRunes(sub, 36)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+			searchHighlightElement(c, p, fitRunes(sub, 36), highlightQuery, 10.2, p.Text3, false).SingleLine()
 		})
 		chev := ui.Icon(c, remixIcon("arrow-down-s-line")).FontSize(16).TextColor(p.Text3).Shrink(0)
 		pose := ui.Pose{}
@@ -1153,11 +1183,7 @@ func (a *App) paletteComponentFamily(c *ui.Context, p palette, cs ComponentSpec)
 	expandedNow := a.paletteExpanded == key
 	var defs []*BlockDef
 	if expandedNow {
-		rawDefs := ModelBlocksForFamily(cs.ID)
-		defs = make([]*BlockDef, 0, len(rawDefs))
-		for _, def := range rawDefs {
-			defs = append(defs, def)
-		}
+		defs = ModelBlocksForFamily(cs.ID)
 	}
 	modelList := strings.Split(cs.Models, " / ")
 	sub := cs.Models
@@ -1387,7 +1413,7 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 		if newBtn.Clicked() {
 			a.createNewSourceFile()
 		}
-		exportBtn := iconButtonCompact(c, "file-download-line", "导出我的源码", "将我添加的 .c/.h 源码文件打包为 ZIP").Grow(1)
+		exportBtn := iconButtonCompact(c, "file-download-line", "备份", "将源码文件打包备份为 ZIP").Grow(1)
 		if exportBtn.Clicked() && !a.dialogBusy {
 			a.startExportUserSourcesZip()
 		}
@@ -2377,34 +2403,12 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 		})
 		return
 	}
-	byPath := map[string]string{}
-	order := []string{}
-	warnings := []string{}
-	if gen != nil {
-		for _, f := range gen.Files {
-			byPath[f.Path] = f.Content
-			order = append(order, f.Path)
-		}
-		warnings = gen.Warnings
-	}
+	idx := a.codeTabIndexForUI(gen)
+	byPath := idx.byPath
+	paths := idx.paths
+	warnings := idx.warnings
 	// Preferred ordering: main.c first, then blocks, board pin map, build scripts.
-	preferred := []string{"Core/Src/main.c", "Core/Src/blocks.c", "Core/Inc/board_pins.h", "Core/Inc/blocks.h",
-		"Core/Inc/tile_app_config.h", "Makefile", "CMakeLists.txt", "README.md"}
-	paths := []string{}
-	seen := map[string]bool{}
-	for _, pth := range preferred {
-		if _, ok := byPath[pth]; ok {
-			paths = append(paths, pth)
-			seen[pth] = true
-		}
-	}
-	sort.Strings(order)
-	for _, pth := range order {
-		if !seen[pth] {
-			paths = append(paths, pth)
-			seen[pth] = true
-		}
-	}
+	preferred := codeTabPreferredPaths
 	if len(paths) == 0 {
 		ui.Column(c).Grow(1).FillWidth().Padding(20).Children(func() {
 			textT(c, "暂无可生成代码").FontSize(13).TextColor(p.Text3)
@@ -2598,10 +2602,6 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 			ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(p.Surface2).Children(func() {
 				textT(c, a.genFile).Font(monoFont).FontSize(11.5).TextColor(p.Text2).SingleLine().Grow(1)
 				textT(c, fmt.Sprintf("%d 行", strings.Count(byPath[a.genFile], "\n")+1)).FontSize(10.5).TextColor(p.Text3).SingleLine()
-				exportFileBtn := iconButtonSmall(c, "file-download-line", "导出源码", sourceExportTip())
-				if exportFileBtn.Clicked() && !a.dialogBusy {
-					a.startExportSourceCode()
-				}
 				copyBtn := iconButtonSmall(c, "file-copy-line", "复制全文", "复制当前生成文件内容到剪贴板")
 				if copyBtn.Clicked() {
 					mygo.Clipboard.WriteText(byPath[a.genFile])
@@ -2629,46 +2629,18 @@ func (a *App) businessTab(c *ui.Context, p palette) {
 				textT(c, "工程级业务代码（C 语言）").FontSize(13).Bold().TextColor(p.Text)
 				textT(c, "写入 main.c 用户代码区").FontSize(11).TextColor(p.Text3).Wrap()
 			})
-			previewIcon := "code-line"
-			previewLabel := "预览"
-			previewTip := "切换到带行号的只读预览"
-			if a.businessPreview {
-				previewIcon = "edit-line"
-				previewLabel = "编辑"
-				previewTip = "切换到代码编辑模式"
-			}
-			prevBtn := iconButtonCompact(c, previewIcon, previewLabel, previewTip)
-			if prevBtn.Clicked() {
-				if a.businessPreview {
-					a.proj.BusinessCode = a.businessEdit
-				}
-				a.businessPreview = !a.businessPreview
-			}
 			openSrc := iconButtonCompact(c, "file-code-line", "打开源码页", "管理工程里的独立 .c / .h 源码文件")
 			if openSrc.Clicked() {
 				a.leftTab = 2
 			}
 		})
-		if a.businessPreview {
-			content := a.businessEdit
-			if content == "" {
-				content = "/* 暂无业务代码 */"
-			}
-			ui.Column(c).Grow(1).FillWidth().Background(p.CodeBg).Radius(8).Border(1, p.Border).Children(func() {
-				codePreviewList(c.Key("business-preview"), &a.businessPreviewListState, p, content, "business.c", 2000)
-			})
-		} else {
-			ta := ui.TextArea(c, &a.businessEdit).Grow(1).FillWidth().Font(monoFont).FontSize(12.5).Background(p.CodeBg).TextColor(p.Text).Padding(12).Label(T("业务代码"))
-			if ranges := codeTextRanges(a.businessEdit, "business.c", p); len(ranges) > 0 {
-				ta = ta.TextRanges(ranges...)
-			}
-			ta.OnChange(func() {
-				if a.businessEdit != a.proj.BusinessCode {
-					a.markEdit()
-					a.proj.BusinessCode = a.businessEdit
-				}
-			})
+		content := a.proj.BusinessCode
+		if content == "" {
+			content = "/* 暂无业务代码 */"
 		}
+		ui.Column(c).Grow(1).FillWidth().Background(p.CodeBg).Radius(8).Border(1, p.Border).Children(func() {
+			codePreviewList(c.Key("business-preview"), &a.businessPreviewListState, p, content, "business.c", 2000)
+		})
 	})
 }
 
@@ -2970,6 +2942,15 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 					}
 				default:
 					if isWirelessOpType(b.Type) || b.Type == "module.init" {
+						if m := ModuleByName(b.Params["module"]); m != nil {
+							series := ModuleSeriesNames(m.Category)
+							if len(series) > 0 {
+								ui.Column(c).FillWidth().Gap(3).Padding(8).Radius(8).Background(p.Surface).Border(1, p.Border).Children(func() {
+									textT(c, fmt.Sprintf("同系列型号（%d）", len(series))).FontSize(10.8).Bold().TextColor(p.Text2)
+									textT(c, strings.Join(series, " / ")).FontSize(10.5).TextColor(p.Text3).Wrap()
+								})
+							}
+						}
 					}
 				}
 			}
@@ -3236,7 +3217,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 		})
 		kvRow(c, p, "工程名", a.proj.Name)
 		kvRow(c, p, "目标芯片", chip.Name)
-		sdkInfo := ChipSDKSummary(chip.Name)
+		sdkInfo := chipSDKSummaryFastForChip(chip)
 		if sdkInfo.OK {
 			kvRow(c, p, "设备支持包", sdkInfo.PackName)
 		} else {
@@ -3358,23 +3339,34 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 	if len(issues) == 0 {
 		return
 	}
-	errs, warns, infos, fixable := 0, 0, 0, 0
-	for _, is := range issues {
-		switch is.Severity {
-		case "error":
-			errs++
-		case "warn":
-			warns++
-		default:
-			infos++
+	var errs, warns, infos, fixable int
+	if a.issueStatsProj != a.proj || a.issueStatsRev != a.projectRev {
+		for _, is := range issues {
+			switch is.Severity {
+			case "error":
+				errs++
+			case "warn":
+				warns++
+			default:
+				infos++
+			}
+			if issueHasAutoFix(is) {
+				fixable++
+			}
 		}
-		if issueHasAutoFix(is) {
-			fixable++
-		}
+		a.issueStatsProj = a.proj
+		a.issueStatsRev = a.projectRev
+		a.issueStatsErrs, a.issueStatsWarns, a.issueStatsInfos, a.issueStatsFixable = errs, warns, infos, fixable
+	} else {
+		errs, warns, infos, fixable = a.issueStatsErrs, a.issueStatsWarns, a.issueStatsInfos, a.issueStatsFixable
 	}
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, remixIcon("shield-check-line")).FontSize(15).TextColor(p.Accent).Shrink(0)
 		textT(c, "修复建议").FontSize(12.5).Bold().TextColor(p.Text).Grow(1).SingleLine()
+		reviewBtn := iconButton(c, "shield-check-line", "安全审查", "扫描引脚约束、5V/ADC 裕量、总线冲突、功率驱动与供电预算")
+		if reviewBtn.Clicked() {
+			a.openHardwareReview()
+		}
 		if fixable > 0 {
 			fixAllBtn := buttonT(c, "").Gap(4).Padding(3, 7).Radius(6).FontSize(10.5).Background(p.AccentSoft).TextColor(p.Accent).Cursor(ui.CursorPointer).Tooltip(T("自动补齐初始化/字库、串联断链并迁移冲突引脚，不删除积木"))
 			if fixAllBtn.Clicked() {
@@ -3395,7 +3387,11 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 			iconBadge(c, "information-line", fmt.Sprintf("建议 %d", infos), p.Accent, p.AccentSoft)
 		}
 	})
-	const issueDefaultPage = 25
+	// Keep the health panel calm on large projects: show the most important
+	// few issues first and load the rest on demand. Building two dozen issue
+	// cards (with wrapped text, badges and fix buttons) on every frame was a
+	// measurable chunk of idle frame time for large graphs.
+	const issueDefaultPage = 8
 	shown := a.issueShown
 	if shown <= 0 {
 		shown = issueDefaultPage
