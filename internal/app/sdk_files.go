@@ -30,6 +30,26 @@ func sdkNormalizeRel(rel string) string {
 	return clean
 }
 
+// isSDKLegalFile reports whether rel is a vendor license, notice, copyright,
+// readme, or package metadata file that must always be preserved verbatim.
+func isSDKLegalFile(rel string) bool {
+	low := strings.ToLower(strings.ReplaceAll(rel, "\\", "/"))
+	base := path.Base(low)
+	if strings.HasSuffix(base, ".pdsc") || base == "package.xml" {
+		return true
+	}
+	for _, kw := range []string{"license", "licence", "notice", "copying", "copyright", "eula", "patents", "legal", "readme", "release_notes", "sla0"} {
+		if strings.Contains(base, kw) {
+			ext := path.Ext(base)
+			switch ext {
+			case "", ".txt", ".md", ".html", ".htm", ".rtf", ".pdf", ".xml":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // sdkProgressFunc reports SDK archive download progress. detail is non-empty
 // for split archives (for example "分段 2") and empty for a single .zip file.
 type sdkProgressFunc func(loaded, total int64, detail string)

@@ -19,9 +19,6 @@ var (
 	bspSTM32Source        = resources.BSPSTM32Source
 	bspCMSISSource        = resources.BSPCMSISSource
 	bspRiscvSoftSource    = resources.BSPRiscvSoftSource
-	freeRTOSGCCPortC      = resources.FreeRTOSGCCPortC
-	freeRTOSGCCPortmacroH = resources.FreeRTOSGCCPortmacroH
-	splF1Pack             = resources.SPLF1Pack
 )
 
 func readDesktopResourceBytes(name string) ([]byte, error) {

@@ -3,10 +3,13 @@
 package app
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +35,24 @@ func sdkRemoteBaseURL() string {
 		base = defaultSDKRemoteBaseURL
 	}
 	return strings.TrimRight(base, "/")
+}
+
+// sdkSourceMode controls how desktop/CLI resolves external vendor SDK packs:
+//   - "cloud" (default): cloud mirror first, falling back to official upstream_url
+//   - "official": official upstream_url first (with SHA-256 check), falling back to cloud mirror
+//   - "official-only": official upstream_url only (never contacts cloud mirror)
+//   - "cloud-only": cloud mirror only
+func sdkSourceMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TILEMCU_SDK_SOURCE_MODE"))) {
+	case "official", "upstream":
+		return "official"
+	case "official-only", "upstream-only":
+		return "official-only"
+	case "cloud-only":
+		return "cloud-only"
+	default:
+		return "cloud"
+	}
 }
 
 // sdkCacheDir stores downloaded SDK catalog metadata and extracted support
@@ -434,18 +455,16 @@ func downloadAndExtractDesktopSDKPack(pack *SDKPack, progress sdkProgressFunc) e
 		return nil
 	}
 
-	tmpZip, err := os.CreateTemp(cacheRoot, ".sdkpack-"+id+"-*.zip")
+	tmpArchive, err := os.CreateTemp(cacheRoot, ".sdkpack-"+id+"-*.bin")
 	if err != nil {
 		return fmt.Errorf("创建下载临时文件失败：%w", err)
 	}
-	tmpZipPath := tmpZip.Name()
-	defer os.Remove(tmpZipPath)
+	tmpArchivePath := tmpArchive.Name()
+	_ = tmpArchive.Close()
+	defer os.Remove(tmpArchivePath)
 
-	if err := downloadDesktopSDKPackArchive(id, tmpZip, progress); err != nil {
-		_ = tmpZip.Close()
-		return err
-	}
-	if err := tmpZip.Close(); err != nil {
+	archiveKind, stripRoot, err := downloadDesktopSDKPackDualSource(pack, tmpArchivePath, progress)
+	if err != nil {
 		return err
 	}
 
@@ -455,7 +474,7 @@ func downloadAndExtractDesktopSDKPack(pack *SDKPack, progress sdkProgressFunc) e
 	}
 	defer os.RemoveAll(tmpDir)
 
-	count, err := extractSDKZipToDir(tmpZipPath, tmpDir)
+	count, err := extractSDKArchiveToDir(tmpArchivePath, archiveKind, tmpDir, stripRoot)
 	if err != nil {
 		return fmt.Errorf("解压芯片支持包失败：%w", err)
 	}
@@ -487,6 +506,124 @@ func downloadAndExtractDesktopSDKPack(pack *SDKPack, progress sdkProgressFunc) e
 		return fmt.Errorf("芯片支持包 %s 解压后缺少 manifest.json", id)
 	}
 	return nil
+}
+
+func downloadDesktopSDKPackDualSource(pack *SDKPack, archivePath string, progress sdkProgressFunc) (archiveKind string, stripRoot bool, err error) {
+	mode := sdkSourceMode()
+	upstreamURL := pack.EffectiveUpstreamURL()
+
+	tryCloud := func() error {
+		f, err := os.OpenFile(archivePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		err = downloadDesktopSDKPackArchive(pack.ID, f, progress)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}
+
+	tryOfficial := func() (string, error) {
+		if upstreamURL == "" {
+			return "", fmt.Errorf("芯片支持包 %s 未配置官方上游下载地址", pack.ID)
+		}
+		return downloadDesktopSDKFromUpstream(pack, upstreamURL, archivePath, progress)
+	}
+
+	switch mode {
+	case "official-only":
+		kind, uerr := tryOfficial()
+		if uerr != nil {
+			return "", false, uerr
+		}
+		return kind, true, nil
+	case "official":
+		if upstreamURL != "" {
+			if kind, uerr := tryOfficial(); uerr == nil {
+				return kind, true, nil
+			} else {
+				if cerr := tryCloud(); cerr == nil {
+					return "zip", false, nil
+				}
+				return "", false, uerr
+			}
+		}
+		if cerr := tryCloud(); cerr != nil {
+			return "", false, cerr
+		}
+		return "zip", false, nil
+	case "cloud-only":
+		if cerr := tryCloud(); cerr != nil {
+			return "", false, cerr
+		}
+		return "zip", false, nil
+	default: // "cloud"
+		cerr := tryCloud()
+		if cerr == nil {
+			return "zip", false, nil
+		}
+		if upstreamURL != "" {
+			if kind, uerr := tryOfficial(); uerr == nil {
+				return kind, true, nil
+			}
+		}
+		return "", false, cerr
+	}
+}
+
+func downloadDesktopSDKFromUpstream(pack *SDKPack, rawURL, archivePath string, progress sdkProgressFunc) (string, error) {
+	resp, cancel, err := desktopHTTPGet(rawURL, 30*time.Minute)
+	if err != nil {
+		return "", fmt.Errorf("连接原厂官方地址失败：%w", err)
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载原厂芯片支持包失败：HTTP %d", resp.StatusCode)
+	}
+	f, err := os.OpenFile(archivePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	hasher := sha256.New()
+	mw := io.MultiWriter(f, hasher)
+	_, copyErr := copyHTTPBodyToFile(resp.Body, mw, 0, resp.ContentLength, "官方源", progress)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", fmt.Errorf("下载原厂芯片支持包失败：%w", copyErr)
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if wantSHA := strings.ToLower(strings.TrimSpace(pack.UpstreamSHA256)); wantSHA != "" {
+		gotSHA := hex.EncodeToString(hasher.Sum(nil))
+		if gotSHA != wantSHA {
+			return "", fmt.Errorf("原厂芯片支持包 SHA-256 校验失败：期望 %s，实际 %s", wantSHA, gotSHA)
+		}
+	}
+	return detectSDKArchiveKind(archivePath, rawURL), nil
+}
+
+func detectSDKArchiveKind(archivePath, rawURL string) string {
+	f, err := os.Open(archivePath)
+	if err == nil {
+		var hdr [4]byte
+		n, _ := f.Read(hdr[:])
+		_ = f.Close()
+		if n >= 2 && hdr[0] == 0x1f && hdr[1] == 0x8b {
+			return "targz"
+		}
+		if n >= 2 && hdr[0] == 'P' && hdr[1] == 'K' {
+			return "zip"
+		}
+	}
+	low := strings.ToLower(rawURL)
+	if strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz") {
+		return "targz"
+	}
+	return "zip"
 }
 
 func downloadDesktopSDKPackArchive(id string, out *os.File, progress sdkProgressFunc) error {
@@ -586,18 +723,70 @@ func copyHTTPBodyToFile(body io.Reader, w io.Writer, baseLoaded, total int64, de
 	return loaded, nil
 }
 
+func extractSDKArchiveToDir(archivePath, archiveKind, destDir string, stripSingleRoot bool) (int, error) {
+	if archiveKind == "targz" {
+		return extractSDKTarGzToDir(archivePath, destDir, stripSingleRoot)
+	}
+	return extractSDKZipToDirOpts(archivePath, destDir, stripSingleRoot)
+}
+
+func detectCommonSingleRoot(rels []string) string {
+	common := ""
+	for _, rel := range rels {
+		idx := strings.IndexByte(rel, '/')
+		if idx <= 0 {
+			return ""
+		}
+		top := rel[:idx]
+		if common == "" {
+			common = top
+		} else if common != top {
+			return ""
+		}
+	}
+	if common == "" {
+		return ""
+	}
+	// Do not strip standard SDK roots like Drivers/ or CMSIS/ or Device/.
+	switch strings.ToLower(common) {
+	case "drivers", "cmsis", "device", "inc", "src", "include", "source", "startup":
+		return ""
+	}
+	return common + "/"
+}
+
 func extractSDKZipToDir(zipPath, destDir string) (int, error) {
+	return extractSDKZipToDirOpts(zipPath, destDir, false)
+}
+
+func extractSDKZipToDirOpts(zipPath, destDir string, stripSingleRoot bool) (int, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return 0, err
 	}
 	defer zr.Close()
+	prefix := ""
+	if stripSingleRoot {
+		rels := make([]string, 0, len(zr.File))
+		for _, f := range zr.File {
+			if f.FileInfo().IsDir() || f.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			if rel := sdkNormalizeRel(f.Name); rel != "" {
+				rels = append(rels, rel)
+			}
+		}
+		prefix = detectCommonSingleRoot(rels)
+	}
 	count := 0
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() || f.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
 		rel := sdkNormalizeRel(f.Name)
+		if prefix != "" {
+			rel = strings.TrimPrefix(rel, prefix)
+		}
 		if rel == "" || rel == "manifest.json" {
 			continue
 		}
@@ -621,6 +810,100 @@ func extractSDKZipToDir(zipPath, destDir string) (int, error) {
 		_, copyErr := io.Copy(out, io.LimitReader(rc, 512<<20))
 		closeOutErr := out.Close()
 		_ = rc.Close()
+		if copyErr != nil {
+			return 0, copyErr
+		}
+		if closeOutErr != nil {
+			return 0, closeOutErr
+		}
+		count++
+	}
+	return count, nil
+}
+
+func extractSDKTarGzToDir(tarGzPath, destDir string, stripSingleRoot bool) (int, error) {
+	openTar := func() (*os.File, *gzip.Reader, *tar.Reader, error) {
+		f, err := os.Open(tarGzPath)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, nil, err
+		}
+		return f, gz, tar.NewReader(gz), nil
+	}
+
+	prefix := ""
+	if stripSingleRoot {
+		f, gz, tr, err := openTar()
+		if err != nil {
+			return 0, err
+		}
+		rels := []string{}
+		for {
+			hdr, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				_ = gz.Close()
+				_ = f.Close()
+				return 0, err
+			}
+			if hdr.Typeflag != tar.TypeReg {
+				continue
+			}
+			if rel := sdkNormalizeRel(hdr.Name); rel != "" {
+				rels = append(rels, rel)
+			}
+		}
+		_ = gz.Close()
+		_ = f.Close()
+		prefix = detectCommonSingleRoot(rels)
+	}
+
+	f, gz, tr, err := openTar()
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	defer gz.Close()
+
+	count := 0
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		rel := sdkNormalizeRel(hdr.Name)
+		if prefix != "" {
+			rel = strings.TrimPrefix(rel, prefix)
+		}
+		if rel == "" || rel == "manifest.json" {
+			continue
+		}
+		target := filepath.Join(destDir, filepath.FromSlash(rel))
+		relCheck, err := filepath.Rel(destDir, target)
+		if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) || filepath.IsAbs(relCheck) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return 0, err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		if err != nil {
+			return 0, err
+		}
+		_, copyErr := io.Copy(out, io.LimitReader(tr, 512<<20))
+		closeOutErr := out.Close()
 		if copyErr != nil {
 			return 0, copyErr
 		}

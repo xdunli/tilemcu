@@ -29,25 +29,45 @@ type SDKTarget struct {
 // The compiler only embeds the BSP adapter template; vendor HAL/CMSIS sources
 // stay outside the binary and are copied into exported projects on demand.
 type SDKPack struct {
-	ID           string               `json:"id"`
-	Name         string               `json:"name"`
-	Vendor       string               `json:"vendor"`
-	Series       string               `json:"series"`
-	Description  string               `json:"description"`
-	License      string               `json:"license"`
-	Source       string               `json:"source"`
-	HalFamily    string               `json:"hal_family"`
-	HalInc       string               `json:"hal_inc"`
-	HalSrc       string               `json:"hal_src"`
-	CMSISInc     string               `json:"cmsis_inc"`
-	DeviceInc    string               `json:"device_inc"`
-	SystemSrc    string               `json:"system_src"`
-	Arch         string               `json:"arch,omitempty"`
-	IncludeDirs  []string             `json:"include_dirs,omitempty"`
-	Targets      map[string]SDKTarget `json:"targets"`
-	Dir          string               `json:"-"`
-	FamilyDefine string               `json:"-"`
-	HalMacro     string               `json:"-"`
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	Vendor          string               `json:"vendor"`
+	Series          string               `json:"series"`
+	Description     string               `json:"description"`
+	License         string               `json:"license"`
+	Source          string               `json:"source"`
+	UpstreamURL     string               `json:"upstream_url,omitempty"`
+	UpstreamVersion string               `json:"upstream_version,omitempty"`
+	UpstreamSHA256  string               `json:"upstream_sha256,omitempty"`
+	LicenseFiles    []string             `json:"license_files,omitempty"`
+	ExcludedDirs    []string             `json:"excluded_dirs,omitempty"`
+	HalFamily       string               `json:"hal_family"`
+	HalInc          string               `json:"hal_inc"`
+	HalSrc          string               `json:"hal_src"`
+	CMSISInc        string               `json:"cmsis_inc"`
+	DeviceInc       string               `json:"device_inc"`
+	SystemSrc       string               `json:"system_src"`
+	Arch            string               `json:"arch,omitempty"`
+	IncludeDirs     []string             `json:"include_dirs,omitempty"`
+	Targets         map[string]SDKTarget `json:"targets"`
+	Dir             string               `json:"-"`
+	FamilyDefine    string               `json:"-"`
+	HalMacro        string               `json:"-"`
+}
+
+// EffectiveUpstreamURL returns the official vendor download URL recorded for
+// this SDK pack, falling back to Source when it already holds an HTTP(S) URL.
+func (p *SDKPack) EffectiveUpstreamURL() string {
+	if p == nil {
+		return ""
+	}
+	if u := strings.TrimSpace(p.UpstreamURL); u != "" {
+		return u
+	}
+	if s := strings.TrimSpace(p.Source); strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") {
+		return s
+	}
+	return ""
 }
 
 // BSP/FreeRTOS/SPL support sources are embedded on desktop builds and loaded

@@ -45,9 +45,15 @@ func shouldPack(rel string) bool {
 			return true
 		}
 	}
-	if strings.Contains(base, "license") || strings.Contains(base, "readme") {
-		if strings.HasSuffix(low, ".txt") || strings.HasSuffix(low, ".md") || strings.HasPrefix(base, "license") {
-			return true
+	if base == "package.xml" {
+		return true
+	}
+	for _, kw := range []string{"license", "licence", "notice", "copying", "copyright", "eula", "patents", "legal", "readme", "release_notes", "sla0"} {
+		if strings.Contains(base, kw) {
+			switch path.Ext(base) {
+			case "", ".txt", ".md", ".html", ".htm", ".rtf", ".pdf", ".xml":
+				return true
+			}
 		}
 	}
 	return false
