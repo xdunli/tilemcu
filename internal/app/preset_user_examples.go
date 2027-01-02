@@ -12,7 +12,7 @@ import (
 
 type uxComp struct {
 	Key, Label, Component, Instance, Model string
-	Bus, Address, Pin, Pin2, Pin3          string
+	Bus, Address, Pin, Pin2, Pin3, Pin4    string
 	TX, RX, SCL, SDA                       string
 }
 
@@ -148,8 +148,31 @@ func uxServo(inst, pin string) uxComp {
 func uxMotor(inst, pin string) uxComp {
 	return uxComp{Key: inst, Label: "直流电机 L298N (" + pin + " PWM)", Component: "motor", Instance: inst, Model: "L298N", Bus: "TIM3", Address: "-", Pin: pin}
 }
-func uxStepper(inst, pin string) uxComp {
-	return uxComp{Key: inst, Label: "28BYJ-48 步进电机 (" + pin + ")", Component: "stepper", Instance: inst, Model: "28BYJ-48", Bus: "GPIO", Address: "-", Pin: pin}
+func uxStepper(inst string, pins ...string) uxComp {
+	if len(pins) == 1 && strings.Contains(pins[0], ",") {
+		pins = strings.Split(pins[0], ",")
+	}
+	for i := range pins {
+		pins[i] = strings.TrimSpace(pins[i])
+	}
+	labelPins := pins
+	if len(pins) == 4 {
+		labelPins = []string{pins[0], pins[1], pins[2], pins[3]}
+	}
+	c := uxComp{Key: inst, Label: "28BYJ-48 步进电机 (" + strings.Join(labelPins, "、") + ")", Component: "stepper", Instance: inst, Model: "28BYJ-48", Bus: "GPIO", Address: "-"}
+	if len(pins) > 0 {
+		c.Pin = pins[0]
+	}
+	if len(pins) > 1 {
+		c.Pin2 = pins[1]
+	}
+	if len(pins) > 2 {
+		c.Pin3 = pins[2]
+	}
+	if len(pins) > 3 {
+		c.Pin4 = pins[3]
+	}
+	return c
 }
 func uxTouch(inst, pin string) uxComp {
 	return uxComp{Key: inst, Label: "TTP223 触摸按键 (" + pin + ")", Component: "touch", Instance: inst, Model: "TTP223", Bus: "GPIO", Address: "-", Pin: pin}
@@ -253,6 +276,9 @@ func buildUxProject(s uxSpec) *Project {
 		}
 		if c.Pin3 != "" {
 			params["pin3"] = c.Pin3
+		}
+		if c.Pin4 != "" {
+			params["pin4"] = c.Pin4
 		}
 		if c.TX != "" {
 			params["tx"] = c.TX
@@ -536,8 +562,8 @@ var uxProjects = []uxSpec{
 	},
 	{
 		ID: "ux-stm32-dishwasher-control", Name: "洗碗机控制", Badge: "洗碗机控制", Chip: "STM32F103C8T6", Title: "Dishwasher",
-		Desc:  "STM32F103C8T6 洗碗机控制：TTP223 触摸启动按键(PA8)、DS18B20 水温(PA0)、TDS 水质(PA1)、步进电机(PA2)驱动进水阀/分配器、水泵(PB8)循环喷淋、加热模块(PA5/PA7)加热；OLED 显示水温/水质/按键状态，串口上报；按下启动键开启水泵与加热，水温超过70℃或TDS异常时蜂鸣器(PB5)报警并停止加热。",
-		Comps: []uxComp{uxTouch("key1", "PA8"), uxDS18("ds1", "PA0"), uxTDS("tds1", "PA1"), uxStepper("step1", "PA2"), uxPump("pump1", "PB8"), uxHeater("heat1", "PA5", "PA7"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 洗碗机控制：TTP223 触摸启动按键(PA8)、DS18B20 水温(PA0)、TDS 水质(PA1)、步进电机(PA3/PA4/PA6/PA11)驱动进水阀/分配器、水泵(PB8)循环喷淋、加热模块(PA5/PA7)加热；OLED 显示水温/水质/按键状态，串口上报；按下启动键开启水泵与加热，水温超过70℃或TDS异常时蜂鸣器(PB5)报警并停止加热。",
+		Comps: []uxComp{uxTouch("key1", "PA8"), uxDS18("ds1", "PA0"), uxTDS("tds1", "PA1"), uxStepper("step1", "PA3", "PA4", "PA6", "PA11"), uxPump("pump1", "PB8"), uxHeater("heat1", "PA5", "PA7"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"水温", "ds1", "temperature", "temp_c"}, {"水质TDS", "tds1", "tds", "tds_ppm"}, {"按键状态", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "key_state == 1", Then: []uxOut{{"启动循环泵", "pump1", "speed", "80"}, {"启动加热", "heat1", "high", "1"}, {"打开分配器", "step1", "steps", "512"}}, Else: []uxOut{{"停止水泵", "pump1", "speed", "0"}, {"停止加热", "heat1", "off", "0"}}},
@@ -702,8 +728,8 @@ var uxProjects = []uxSpec{
 	},
 	{
 		ID: "ux-stm32-smart-incubator", Name: "智能恒温箱", Badge: "智能恒温箱", Chip: "STM32F103C8T6", Title: "Incubator",
-		Desc:  "STM32F103C8T6 智能恒温箱：DS18B20 箱内温度(PA0)、SHT30 温湿度(I2C1)、TTP223 翻蛋按键(PA8)；步进电机(PA1)定时翻蛋、加热模块(PA5/PA7)恒温、雾化加湿器(PA4)控湿、风扇(PA6)均温、蜂鸣器(PB5)超温报警；OLED 显示温度/湿度/按键状态，USART1 上报；温度低于设定值加热，超温声光报警并停止加热。",
-		Comps: []uxComp{uxDS18("ds1", "PA0"), uxSHT("sht1"), uxTouch("key1", "PA8"), uxStepper("step1", "PA1"), uxHeater("heat1", "PA5", "PA7"), uxHumidifier("humid1", "PA4"), uxFan("fan1", "PA6"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 智能恒温箱：DS18B20 箱内温度(PA0)、SHT30 温湿度(I2C1)、TTP223 翻蛋按键(PA8)；步进电机(PA2/PA3/PA11/PA12)定时翻蛋、加热模块(PA5/PA7)恒温、雾化加湿器(PA4)控湿、风扇(PA6)均温、蜂鸣器(PB5)超温报警；OLED 显示温度/湿度/按键状态，USART1 上报；温度低于设定值加热，超温声光报警并停止加热。",
+		Comps: []uxComp{uxDS18("ds1", "PA0"), uxSHT("sht1"), uxTouch("key1", "PA8"), uxStepper("step1", "PA2", "PA3", "PA11", "PA12"), uxHeater("heat1", "PA5", "PA7"), uxHumidifier("humid1", "PA4"), uxFan("fan1", "PA6"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"箱内温度", "ds1", "temperature", "temp_c"}, {"箱内湿度", "sht1", "humidity", "humi_pct"}, {"备用温度", "sht1", "temperature", "temp2_c"}, {"按键状态", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "temp_c < 37.5", Then: []uxOut{{"加热启动", "heat1", "high", "1"}, {"均温风扇启动", "fan1", "speed", "50"}}, Else: []uxOut{{"加热停止", "heat1", "off", "0"}, {"均温风扇停止", "fan1", "speed", "0"}}},

@@ -293,13 +293,13 @@ func templateSearchHaystack(t ProjectTemplate) string {
 // name, description, badge, chip, category and ID. Empty query returns the
 // original slice unchanged.
 func filterTemplatesByQuery(templates []ProjectTemplate, query string) []ProjectTemplate {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	tokens := searchQueryTokens(query)
+	if len(tokens) == 0 {
 		return templates
 	}
 	out := make([]ProjectTemplate, 0, 32)
 	for _, t := range templates {
-		if strings.Contains(templateSearchHaystack(t), q) {
+		if searchTokensMatchText(templateSearchHaystack(t), tokens) {
 			out = append(out, t)
 		}
 	}

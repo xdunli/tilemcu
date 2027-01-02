@@ -100,8 +100,8 @@ var topicProjectsPart1 = []uxSpec{
 	},
 	{
 		ID: "ux2-pet-feeder-stm32", Name: "宠物喂食控制", Badge: "宠物喂食控制", Chip: "STM32F103C8T6", Title: "Pet Feeder",
-		Desc:  "STM32F103C8T6 智能宠物喂食系统：HX711 称重检测余粮(PA1/PA2)、DS18B20 检测粮仓温度(PA0)、TTP223 手动喂食(PA8)、28BYJ-48 步进出粮(PA4)、水泵控制饮水(PB8)；OLED 显示余粮/温度，USART1 上报；按键或定时触发步进出粮，缺粮或高温时蜂鸣器(PB5)提醒并启动饮水泵。",
-		Comps: []uxComp{uxWeight("hx1", "PA1", "PA2"), uxDS18("ds1", "PA0"), uxTouch("key1", "PA8"), uxStepper("step1", "PA4"), uxPump("pump1", "PB8"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 智能宠物喂食系统：HX711 称重检测余粮(PA1/PA2)、DS18B20 检测粮仓温度(PA0)、TTP223 手动喂食(PA8)、28BYJ-48 步进出粮(PA4~PA7)、水泵控制饮水(PB8)；OLED 显示余粮/温度，USART1 上报；按键或定时触发步进出粮，缺粮或高温时蜂鸣器(PB5)提醒并启动饮水泵。",
+		Comps: []uxComp{uxWeight("hx1", "PA1", "PA2"), uxDS18("ds1", "PA0"), uxTouch("key1", "PA8"), uxStepper("step1", "PA4", "PA5", "PA6", "PA7"), uxPump("pump1", "PB8"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"余粮重量g", "hx1", "weight", "food_g"}, {"粮仓温度", "ds1", "temperature", "temp_c"}, {"手动按键", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "key_state == 1", Then: []uxOut{{"步进出粮", "step1", "steps", "512"}, {"喂食提示", "buzzer1", "beep", "100"}, {"饮水泵工作", "pump1", "speed", "60"}}, Else: []uxOut{{"饮水泵停止", "pump1", "speed", "0"}}},
@@ -207,8 +207,8 @@ var topicProjectsPart1 = []uxSpec{
 	},
 	{
 		ID: "ux2-beverage-dispenser", Name: "自助餐饮智能饮品冲调控制", Badge: "智能饮品冲调", Chip: "STM32F103C8T6", Title: "Drink Maker",
-		Desc:  "STM32F103C8T6 自助饮品冲调控制：DS18B20 检测水温(PA0)、两路水位传感器检测热水箱和糖浆箱(PA1/PA2)、TTP223 选杯确认(PA8)、水泵(PB8)、加热继电器(PB0)、28BYJ-48 步进搅拌/出杯(PA4)、蜂鸣器(PB5)；OLED 显示水温/水位，USART1 上报；水温达标且按键确认后自动出液、搅拌并提示。",
-		Comps: []uxComp{uxDS18("ds1", "PA0"), uxLevel("level_hot", "PA1"), uxLevel("level_syrup", "PA2"), uxTouch("key1", "PA8"), uxPump("pump1", "PB8"), uxRelay("relay1", "PB0"), uxStepper("step1", "PA4"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 自助饮品冲调控制：DS18B20 检测水温(PA0)、两路水位传感器检测热水箱和糖浆箱(PA1/PA2)、TTP223 选杯确认(PA8)、水泵(PB8)、加热继电器(PB0)、28BYJ-48 步进搅拌/出杯(PA4~PA7)、蜂鸣器(PB5)；OLED 显示水温/水位，USART1 上报；水温达标且按键确认后自动出液、搅拌并提示。",
+		Comps: []uxComp{uxDS18("ds1", "PA0"), uxLevel("level_hot", "PA1"), uxLevel("level_syrup", "PA2"), uxTouch("key1", "PA8"), uxPump("pump1", "PB8"), uxRelay("relay1", "PB0"), uxStepper("step1", "PA4", "PA5", "PA6", "PA7"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"水箱水温", "ds1", "temperature", "temp_c"}, {"热水箱水位", "level_hot", "percent", "hot_pct"}, {"糖浆箱水位", "level_syrup", "percent", "syrup_pct"}, {"选杯按键", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "key_state == 1 && temp_c >= 85 && hot_pct > 20 && syrup_pct > 10", Then: []uxOut{{"出液水泵启动", "pump1", "speed", "80"}, {"步进出杯搅拌", "step1", "steps", "512"}, {"完成提示音", "buzzer1", "beep", "100"}}, Else: []uxOut{{"水泵停止", "pump1", "speed", "0"}}},
@@ -404,8 +404,8 @@ var topicProjectsPart1 = []uxSpec{
 	},
 	{
 		ID: "ux2-pet-feeder-simple", Name: "单片机宠物喂食", Badge: "宠物喂食单片机", Chip: "STM32F103C8T6", Title: "Pet Feeder",
-		Desc:  "STM32F103C8T6 智能宠物喂食：DHT22 检测环境温湿度(PA0)、HC-SR501 感应宠物靠近(PB12)、TTP223 手动喂食(PA8)、SG90 舵机出粮门(PA6)、28BYJ-48 步进出粮(PA4)、饮水泵(PB8)、蜂鸣器(PB5)；OLED 显示温湿度/状态，USART1 上报；宠物靠近或按键时出粮并提示，湿度高时蜂鸣提醒防潮。",
-		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxPIR("pir1", "PB12"), uxTouch("key1", "PA8"), uxServo("servo1", "PA6"), uxStepper("step1", "PA4"), uxPump("pump1", "PB8"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 智能宠物喂食：DHT22 检测环境温湿度(PA0)、HC-SR501 感应宠物靠近(PB12)、TTP223 手动喂食(PA8)、SG90 舵机出粮门(PA6)、28BYJ-48 步进出粮(PA1/PA2/PA3/PA5)、饮水泵(PB8)、蜂鸣器(PB5)；OLED 显示温湿度/状态，USART1 上报；宠物靠近或按键时出粮并提示，湿度高时蜂鸣提醒防潮。",
+		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxPIR("pir1", "PB12"), uxTouch("key1", "PA8"), uxServo("servo1", "PA6"), uxStepper("step1", "PA1", "PA2", "PA3", "PA5"), uxPump("pump1", "PB8"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"环境温度", "dht1", "temperature", "temp_c"}, {"环境湿度", "dht1", "humidity", "humi_pct"}, {"宠物靠近", "pir1", "motion", "motion"}, {"手动按键", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "key_state == 1 || motion == 1", Then: []uxOut{{"出粮门打开", "servo1", "angle", "90"}, {"步进出粮", "step1", "steps", "512"}, {"喂食提示", "buzzer1", "beep", "100"}, {"饮水泵工作", "pump1", "speed", "50"}}, Else: []uxOut{{"出粮门关闭", "servo1", "angle", "0"}, {"饮水泵停止", "pump1", "speed", "0"}}},

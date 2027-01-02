@@ -336,7 +336,7 @@ func snippetMatchesQuery(s BlockSnippet, query string) bool {
 			sb.WriteString(" ")
 		}
 	}
-	return strings.Contains(strings.ToLower(sb.String()), q)
+	return searchTextMatchesQuery(sb.String(), q)
 }
 
 func (a *App) filteredSnippets(query string) []BlockSnippet {

@@ -190,7 +190,7 @@ func (a *App) snippetLibraryDialog(c *ui.Context, p palette) {
 								})
 								ui.Column(c).Grow(1).Gap(2).Children(func() {
 									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-										textT(c, fitRunes(s.Name, 36)).FontSize(12.6).Bold().TextColor(p.Text).SingleLine().Tooltip(s.Name)
+										searchHighlightElement(c, p, fitRunes(s.Name, 36), a.snippetQuery, 12.6, p.Text, true).SingleLine().Tooltip(s.Name)
 										badge(c, p, fmt.Sprintf("%d 块", len(s.Blocks)), p.Accent, p.AccentSoft)
 										if len(s.Edges) > 0 {
 											badge(c, p, fmt.Sprintf("%d 连线", len(s.Edges)), p.Text2, p.Surface)
@@ -200,9 +200,9 @@ func (a *App) snippetLibraryDialog(c *ui.Context, p palette) {
 										}
 									})
 									if strings.TrimSpace(s.Description) != "" {
-										textT(c, s.Description).FontSize(10.9).TextColor(p.Text2).SingleLine().Tooltip(s.Description)
+										searchHighlightElement(c, p, s.Description, a.snippetQuery, 10.9, p.Text2, false).SingleLine().Tooltip(s.Description)
 									}
-									textT(c, snippetBlockSummary(s, 5)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+									searchHighlightElement(c, p, snippetBlockSummary(s, 5), a.snippetQuery, 10.2, p.Text3, false).SingleLine()
 								})
 								insert := primaryIconButton(c, "add-line", "插入", "插入到当前画布中心位置")
 								if insert.Clicked() {
@@ -262,7 +262,7 @@ func (a *App) snippetLibraryDialog(c *ui.Context, p palette) {
 
 // snippetPaletteItem is the one-click insert row shown under "我的代码片段"
 // when searching the block palette.
-func (a *App) snippetPaletteItem(c *ui.Context, p palette, s BlockSnippet) {
+func (a *App) snippetPaletteItem(c *ui.Context, p palette, s BlockSnippet, highlightQuery string) {
 	sid := s.ID
 	sub := snippetBlockSummary(s, 3)
 	if strings.TrimSpace(s.Description) != "" {
@@ -281,8 +281,8 @@ func (a *App) snippetPaletteItem(c *ui.Context, p palette, s BlockSnippet) {
 			ui.Icon(c, remixIcon("stack-line")).FontSize(15).TextColor(p.Accent)
 		})
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			textT(c, "片段 · "+fitRunes(s.Name, 26)).FontSize(12.5).Bold().TextColor(p.Text).SingleLine()
-			textT(c, fitRunes(sub, 38)).FontSize(10.2).TextColor(p.Text3).SingleLine()
+			searchHighlightElement(c, p, "片段 · "+fitRunes(s.Name, 26), highlightQuery, 12.5, p.Text, true).SingleLine()
+			searchHighlightElement(c, p, fitRunes(sub, 38), highlightQuery, 10.2, p.Text3, false).SingleLine()
 		})
 		ui.Icon(c, remixIcon("add-line")).FontSize(14).TextColor(p.Text4).Shrink(0)
 	})

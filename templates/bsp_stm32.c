@@ -1903,9 +1903,6 @@ void bsp_pwm_output(const char *timer, const char *channel, const char *pin, int
     uint32_t tclk = bsp_tim_clock_hz(timer);
     uint32_t psc = tclk / 1000000u;
     uint8_t af = 0;
-#if defined(BSP_FAMILY_F4)
-    af = GPIO_AF2_TIM3;
-#endif
     if (psc == 0) psc = 1;
     if (hz <= 0) hz = 1000;
     if (duty < 0) duty = 0;
@@ -1913,6 +1910,8 @@ void bsp_pwm_output(const char *timer, const char *channel, const char *pin, int
 #if defined(BSP_FAMILY_F4)
     if (timer && strcmp(timer, "TIM1") == 0) af = GPIO_AF1_TIM1;
     else if (timer && strcmp(timer, "TIM2") == 0) af = GPIO_AF1_TIM2;
+    else if (timer && strcmp(timer, "TIM4") == 0) af = GPIO_AF2_TIM4;
+    else af = GPIO_AF2_TIM3;
 #endif
     bsp_gpio_config_af(pin, GPIO_MODE_AF_PP, af);
     bsp_tim_clock(timer);
@@ -1966,6 +1965,209 @@ void bsp_pwm_stop(const char *timer, const char *channel)
     if (!bsp_pwm_inited[idx]) return;
     HAL_TIM_PWM_Stop(&bsp_pwm_htim[idx], oc_chan);
     __HAL_TIM_SET_COMPARE(&bsp_pwm_htim[idx], oc_chan, 0);
+}
+
+/* 复用 GPIO -> 定时器通道映射：舵机与无源蜂鸣器共用。
+ * 覆盖 STM32F1/F4 常用默认复用引脚（无需重映射的 TIM1~TIM4 通道）。 */
+static int bsp_pin_timer_route(const char *pin, const char **timer, const char **channel)
+{
+    if (!pin || !pin[0]) return 0;
+    if (strcmp(pin, "PA6") == 0) { *timer = "TIM3"; *channel = "CH1"; }
+    else if (strcmp(pin, "PA7") == 0) { *timer = "TIM3"; *channel = "CH2"; }
+    else if (strcmp(pin, "PA8") == 0) { *timer = "TIM1"; *channel = "CH1"; }
+    else if (strcmp(pin, "PA9") == 0) { *timer = "TIM1"; *channel = "CH2"; }
+    else if (strcmp(pin, "PA10") == 0) { *timer = "TIM1"; *channel = "CH3"; }
+    else if (strcmp(pin, "PA11") == 0) { *timer = "TIM1"; *channel = "CH4"; }
+    else if (strcmp(pin, "PB0") == 0) { *timer = "TIM3"; *channel = "CH3"; }
+    else if (strcmp(pin, "PB1") == 0) { *timer = "TIM3"; *channel = "CH4"; }
+    else if (strcmp(pin, "PB6") == 0) { *timer = "TIM4"; *channel = "CH1"; }
+    else if (strcmp(pin, "PB7") == 0) { *timer = "TIM4"; *channel = "CH2"; }
+    else if (strcmp(pin, "PB8") == 0) { *timer = "TIM4"; *channel = "CH3"; }
+    else if (strcmp(pin, "PB9") == 0) { *timer = "TIM4"; *channel = "CH4"; }
+    else if (strcmp(pin, "PA0") == 0) { *timer = "TIM2"; *channel = "CH1"; }
+    else if (strcmp(pin, "PA1") == 0) { *timer = "TIM2"; *channel = "CH2"; }
+    else if (strcmp(pin, "PA2") == 0) { *timer = "TIM2"; *channel = "CH3"; }
+    else if (strcmp(pin, "PA3") == 0) { *timer = "TIM2"; *channel = "CH4"; }
+    else if (strcmp(pin, "PB10") == 0) { *timer = "TIM2"; *channel = "CH3"; }
+    else if (strcmp(pin, "PB11") == 0) { *timer = "TIM2"; *channel = "CH4"; }
+    else return 0;
+    return 1;
+}
+
+static void bsp_dwt_enable(void);
+
+static int bsp_buzzer_is_passive(const char *md)
+{
+    if (!md) return 0;
+    if (strstr(md, "无源") || strstr(md, "被动") || strstr(md, "分体") ||
+        strstr(md, "压电") || strstr(md, "被动式") ||
+        strstr(md, "passive") || strstr(md, "Passive") || strstr(md, "PASSIVE") ||
+        strstr(md, "KY-006") || strstr(md, "KY006")) return 1;
+    return 0;
+}
+
+static void bsp_dwt_delay_us(uint32_t us)
+{
+#if defined(DWT) && defined(CoreDebug)
+    uint32_t start, cycles, per_us;
+    per_us = SystemCoreClock / 1000000u;
+    if (per_us == 0) per_us = 72u;
+    bsp_dwt_enable();
+    start = DWT->CYCCNT;
+    cycles = us * per_us;
+    while ((DWT->CYCCNT - start) < cycles) { __NOP(); }
+#else
+    volatile uint32_t n = us * 12u;
+    while (n--) { __NOP(); }
+#endif
+}
+
+/* 非定时器引脚：DWT 微秒延时产生方波，仅用于阻塞式短鸣叫。 */
+static void bsp_buzzer_software_tone(const char *pin, int hz, int ms)
+{
+    uint32_t half_us;
+    int cycles, i;
+    if (!pin || !pin[0] || ms <= 0) return;
+    if (hz < 200) hz = 200;
+    if (hz > 8000) hz = 8000;
+    half_us = 500000u / (uint32_t)hz;
+    if (half_us < 5u) half_us = 5u;
+    cycles = (hz * ms) / 1000;
+    if (cycles < 1) cycles = 1;
+    if (cycles > 4000) cycles = 4000;
+    for (i = 0; i < cycles * 2; ++i) {
+        bsp_gpio_write(pin, (i & 1) ? 0 : 1);
+        bsp_dwt_delay_us(half_us);
+    }
+    bsp_gpio_write(pin, 0);
+}
+
+static void bsp_buzzer_stop_pin(const char *pin)
+{
+    const char *timer = NULL, *channel = NULL;
+    if (!pin || !pin[0]) return;
+    if (bsp_pin_timer_route(pin, &timer, &channel)) bsp_pwm_stop(timer, channel);
+    bsp_gpio_init(pin, BSP_GPIO_OUT_PP);
+    bsp_gpio_write(pin, 0);
+}
+
+/* hold=1 持续发声（仅定时器引脚支持硬件 PWM 持续输出）；hold=0 鸣叫 ms 后自动停止。 */
+static void bsp_buzzer_tone(const char *pin, int hz, int ms, int hold)
+{
+    const char *timer = NULL, *channel = NULL;
+    if (!pin || !pin[0]) return;
+    if (hz < 200) hz = 200;
+    if (hz > 8000) hz = 8000;
+    if (bsp_pin_timer_route(pin, &timer, &channel)) {
+        bsp_pwm_output(timer, channel, pin, hz, 50);
+        if (!hold) {
+            if (ms > 0) bsp_delay_ms((unsigned)ms);
+            bsp_buzzer_stop_pin(pin);
+        }
+        return;
+    }
+    if (hold) {
+        /* 普通 GPIO 无硬件 PWM，持续 on 只保持电平；建议无源蜂鸣器接定时器引脚。 */
+        bsp_gpio_write(pin, 1);
+        return;
+    }
+    bsp_buzzer_software_tone(pin, hz, ms > 0 ? ms : 200);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 步进电机：STEP/DIR 脉冲驱动（A4988/DRV8825/TMC/TB6600 等）与             */
+/* ULN2003 + 28BYJ-48 四相八拍驱动。                                         */
+/* ------------------------------------------------------------------------- */
+static int bsp_stepper_is_stepdir(const char *md)
+{
+    return md && (strstr(md, "A4988") || strstr(md, "DRV8825") || strstr(md, "DRV88") ||
+                  strstr(md, "TMC") || strstr(md, "TB6600") || strstr(md, "TB6560") || strstr(md, "TB67") ||
+                  strstr(md, "LV8729") || strstr(md, "ST820") || strstr(md, "DM542") || strstr(md, "DM556") ||
+                  strstr(md, "DM860") || strstr(md, "EM542") || strstr(md, "STEP/DIR") || strstr(md, "step/dir"));
+}
+
+static int bsp_stepper_is_four_phase(const char *md)
+{
+    if (!md) return 0;
+    return strstr(md, "28BYJ") || strstr(md, "ULN2003") || strstr(md, "ULN2803") ||
+           strstr(md, "四相") || strstr(md, "4相") || strstr(md, "four-phase") ||
+           strstr(md, "FOUR-PHASE") ? 1 : 0;
+}
+
+static void bsp_stepper_step_dir(const char *step_pin, const char *dir_pin, int steps, int speed)
+{
+    int i, dir, period, high;
+    if (!step_pin || !step_pin[0] || steps == 0) return;
+    dir = steps < 0 ? 1 : 0;
+    if (steps < 0) steps = -steps;
+    if (dir_pin && dir_pin[0]) {
+        bsp_gpio_write(dir_pin, dir);
+        bsp_dwt_delay_us(5); /* DIR 建立时间 */
+    }
+    if (speed < 20) speed = 20;
+    if (speed > 5000) speed = 5000;
+    period = 1000000 / speed;
+    if (period < 20) period = 20;
+    high = period / 2;
+    if (high < 5) high = 5;
+    if (high > 50) high = 50;
+    if (high >= period) high = period / 2;
+    for (i = 0; i < steps; ++i) {
+        bsp_gpio_write(step_pin, 1);
+        bsp_dwt_delay_us((uint32_t)high);
+        bsp_gpio_write(step_pin, 0);
+        bsp_dwt_delay_us((uint32_t)(period - high));
+    }
+}
+
+static void bsp_stepper_four_phase(const char *p1, const char *p2, const char *p3, const char *p4,
+                                   int steps, int speed)
+{
+    /* 四相八拍：A -> AB -> B -> BC -> C -> CD -> D -> DA */
+    static const unsigned char seq[8] = {0x01, 0x03, 0x02, 0x06, 0x04, 0x0C, 0x08, 0x09};
+    int i, phase = 0, dir, half_us;
+    if (!p1 || !p1[0] || steps == 0) return;
+    dir = steps < 0 ? -1 : 1;
+    if (steps < 0) steps = -steps;
+    if (speed < 20) speed = 20;
+    if (speed > 2000) speed = 2000;
+    half_us = 500000 / speed;
+    if (half_us < 100) half_us = 100;
+    for (i = 0; i < steps; ++i) {
+        unsigned char s = seq[phase & 7];
+        bsp_gpio_write(p1, (s & 0x01) ? 1 : 0);
+        if (p2 && p2[0]) bsp_gpio_write(p2, (s & 0x02) ? 1 : 0);
+        if (p3 && p3[0]) bsp_gpio_write(p3, (s & 0x04) ? 1 : 0);
+        if (p4 && p4[0]) bsp_gpio_write(p4, (s & 0x08) ? 1 : 0);
+        bsp_dwt_delay_us((uint32_t)half_us);
+        phase += dir;
+        if (phase < 0) phase += 8;
+        if (phase >= 8) phase -= 8;
+    }
+}
+
+static void bsp_stepper_off(const char *p1, const char *p2, const char *p3, const char *p4)
+{
+    if (p1 && p1[0]) bsp_gpio_write(p1, 0);
+    if (p2 && p2[0]) bsp_gpio_write(p2, 0);
+    if (p3 && p3[0]) bsp_gpio_write(p3, 0);
+    if (p4 && p4[0]) bsp_gpio_write(p4, 0);
+}
+
+/* 舵机 50Hz PWM：按 GPIO 自动选择 STM32F1/F4 的 TIM 通道，避免写死 TIM3_CH1
+ * 导致接在其它定时器引脚上的舵机没有波形。 */
+static void bsp_servo_output(const char *pin, int pulse_us)
+{
+    const char *timer = "TIM3";
+    const char *channel = "CH1";
+    (void)bsp_pin_timer_route(pin, &timer, &channel);
+    if (pulse_us <= 0) {
+        bsp_pwm_output(timer, channel, pin, 50, 0);
+        return;
+    }
+    if (pulse_us < 500) pulse_us = 500;
+    if (pulse_us > 2500) pulse_us = 2500;
+    bsp_pwm_output(timer, channel, pin, 50, (pulse_us * 100) / 20000);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -3349,6 +3551,7 @@ typedef struct {
     char pin[8];
     char pin2[8];
     char pin3[8];
+    char pin4[8];
     char tx[8];
     char rx[8];
     char scl[8];
@@ -3376,10 +3579,20 @@ typedef struct {
     unsigned dht_last_ms;
     int dht_valid;
     int adc_ch;
+    int adc_ch2;
     int analog;
+    int hid_kind;
+    int hid_enc_last;
+    int hid_enc_count;
+    int hid_enc_dir;
+    int hid_enc_seen;
+    int hid_btn_raw;
+    int hid_btn_state;
+    unsigned hid_btn_ms;
     int curtain_state;
     int curtain_relay_mode;
     int heater_level;
+    int stepper_speed;
 } bsp_comp_ctx_t;
 
 #define BSP_COMP_MAX 24
@@ -3399,6 +3612,7 @@ void bsp_component_select(int slot)
         strcpy(c->pin, "PA0");
         c->pin2[0] = 0;
         c->pin3[0] = 0;
+        c->pin4[0] = 0;
         c->tx[0] = 0; c->rx[0] = 0;
         c->scl[0] = 0; c->sda[0] = 0;
         c->bus = "GPIO";
@@ -3424,7 +3638,20 @@ void bsp_component_select(int slot)
         c->dht_last_ms = 0;
         c->dht_valid = 0;
         c->adc_ch = 0;
+        c->adc_ch2 = 0;
         c->analog = 0;
+        c->hid_kind = 0;
+        c->hid_enc_last = 0;
+        c->hid_enc_count = 0;
+        c->hid_enc_dir = 0;
+        c->hid_enc_seen = 0;
+        c->hid_btn_raw = 0;
+        c->hid_btn_state = 0;
+        c->hid_btn_ms = 0;
+        c->curtain_state = 0;
+        c->curtain_relay_mode = 0;
+        c->heater_level = 0;
+        c->stepper_speed = 500;
         c->curtain_state = 0;
         c->curtain_relay_mode = 0;
         c->heater_level = 0;
@@ -3448,6 +3675,75 @@ void bsp_component_select(int slot)
 #define g_lm393_threshold (g_comp_cur->lm393_threshold)
 #define g_sevenseg_value (g_comp_cur->sevenseg_value)
 #define g_sevenseg_bright (g_comp_cur->sevenseg_bright)
+
+/* 输入类外设（旋转编码器 / 双轴摇杆 / 按键）的型号判定与状态推进。
+ * 旧实现对所有 input_hid 只做 GPIO 上拉读电平，导致 EC11 计数恒为 0、
+ * KY-023 摇杆 ADC 通道从未采样。这里按型号拆分真实采样路径。 */
+static int bsp_hid_is_encoder(const char *md)
+{
+    if (!md) md = "";
+    if (strstr(md, "电位器") || strstr(md, "Potentiometer") || strstr(md, "potentiometer")) return 0;
+    return strstr(md, "EC11") || strstr(md, "EC12") || strstr(md, "EC16") ||
+           strstr(md, "EC10") || strstr(md, "KY-040") || strstr(md, "编码器") ||
+           strstr(md, "旋转") || strstr(md, "Encoder") || strstr(md, "encoder");
+}
+
+static int bsp_hid_is_joystick(const char *md, const char *bus)
+{
+    if (!md) md = "";
+    if (strstr(md, "KY-023") || strstr(md, "KY023") || strstr(md, "摇杆") ||
+        strstr(md, "Joystick") || strstr(md, "joystick") || strstr(md, "HW-504") ||
+        strstr(md, "HW-506") || strstr(md, "PS2")) return 1;
+    if (bus && (strstr(bus, "ADC") || strstr(bus, "adc"))) return 1;
+    return 0;
+}
+
+static int bsp_hid_encoder_poll(void)
+{
+    int a, b, now, d = 0;
+    if (!g_comp_cur->pin2[0]) return 0;
+    a = bsp_gpio_read(g_comp_cur->pin) ? 1 : 0;
+    b = bsp_gpio_read(g_comp_cur->pin2) ? 1 : 0;
+    now = (a << 1) | b;
+    if (!g_comp_cur->hid_enc_seen) {
+        g_comp_cur->hid_enc_seen = 1;
+        g_comp_cur->hid_enc_last = now;
+        return 0;
+    }
+    if (now == g_comp_cur->hid_enc_last) return 0;
+    {
+        int prev = g_comp_cur->hid_enc_last;
+        /* 标准正交序列：00->01->11->10->00 为 +1，反向为 -1；
+         * 两次跳变（如抖动跳两格）不累计，避免误计数。 */
+        if ((prev == 0 && now == 1) || (prev == 1 && now == 3) ||
+            (prev == 3 && now == 2) || (prev == 2 && now == 0)) d = 1;
+        else if ((prev == 0 && now == 2) || (prev == 2 && now == 3) ||
+                 (prev == 3 && now == 1) || (prev == 1 && now == 0)) d = -1;
+        g_comp_cur->hid_enc_last = now;
+    }
+    if (d) {
+        g_comp_cur->hid_enc_count += d;
+        g_comp_cur->hid_enc_dir = d;
+    }
+    return d;
+}
+
+static int bsp_hid_button_pressed(void)
+{
+    const char *bp = g_comp_cur->pin3[0] ? g_comp_cur->pin3 : "";
+    int raw;
+    unsigned now;
+    if (!bp[0]) return 0;
+    raw = bsp_gpio_read(bp) ? 0 : 1; /* 上拉输入，按下为低 */
+    now = HAL_GetTick();
+    if (raw != g_comp_cur->hid_btn_raw) {
+        g_comp_cur->hid_btn_raw = raw;
+        g_comp_cur->hid_btn_ms = now;
+    } else if ((now - g_comp_cur->hid_btn_ms) >= 15u && g_comp_cur->hid_btn_state != raw) {
+        g_comp_cur->hid_btn_state = raw;
+    }
+    return g_comp_cur->hid_btn_state;
+}
 
 static int bsp_ntc_temp_x100(int adc)
 {
@@ -3473,6 +3769,68 @@ static void bsp_delay_us_rough(unsigned us)
     volatile unsigned n;
     while (us--) {
         for (n = 0; n < 8; ++n) { __NOP(); }
+    }
+}
+
+/* LCD1602/2004 over PCF8574 I2C backpack: P0=RS, P1=RW, P2=EN, P3=BL, P4-P7=D4-D7. */
+static void bsp_lcd1602_expand(const char *bus, int addr, unsigned char v)
+{
+    bsp_i2c_write_raw(bus, addr, &v, 1);
+}
+
+static void bsp_lcd1602_pulse(const char *bus, int addr, unsigned char v)
+{
+    bsp_lcd1602_expand(bus, addr, (unsigned char)(v | 0x04));
+    bsp_delay_us_rough(5);
+    bsp_lcd1602_expand(bus, addr, (unsigned char)(v & ~0x04));
+    bsp_delay_us_rough(120);
+}
+
+static void bsp_lcd1602_nibble(const char *bus, int addr, unsigned char nib_hi, int rs)
+{
+    unsigned char v = (unsigned char)((nib_hi & 0xF0) | 0x08 | (rs ? 0x01 : 0x00));
+    bsp_lcd1602_pulse(bus, addr, v);
+}
+
+static void bsp_lcd1602_send_byte(const char *bus, int addr, unsigned char b, int rs)
+{
+    bsp_lcd1602_nibble(bus, addr, (unsigned char)(b & 0xF0), rs);
+    bsp_lcd1602_nibble(bus, addr, (unsigned char)((b << 4) & 0xF0), rs);
+}
+
+static void bsp_lcd1602_cmd(const char *bus, int addr, unsigned char cmd)
+{
+    bsp_lcd1602_send_byte(bus, addr, cmd, 0);
+}
+
+static void bsp_lcd1602_data(const char *bus, int addr, unsigned char data)
+{
+    bsp_lcd1602_send_byte(bus, addr, data, 1);
+}
+
+static void bsp_lcd1602_init_i2c(const char *bus, int addr)
+{
+    if (!addr) addr = 0x27;
+    bsp_delay_ms(50);
+    bsp_lcd1602_expand(bus, addr, 0x08); /* backlight on, EN=0 */
+    bsp_delay_ms(5);
+    bsp_lcd1602_nibble(bus, addr, 0x30, 0); bsp_delay_ms(5);
+    bsp_lcd1602_nibble(bus, addr, 0x30, 0); bsp_delay_us_rough(200);
+    bsp_lcd1602_nibble(bus, addr, 0x30, 0); bsp_delay_us_rough(200);
+    bsp_lcd1602_nibble(bus, addr, 0x20, 0); bsp_delay_us_rough(200); /* 4-bit mode */
+    bsp_lcd1602_cmd(bus, addr, 0x28); /* 4-bit, 2 lines, 5x8 */
+    bsp_lcd1602_cmd(bus, addr, 0x0C); /* display on, cursor off */
+    bsp_lcd1602_cmd(bus, addr, 0x06); /* left-to-right, no shift */
+    bsp_lcd1602_cmd(bus, addr, 0x01); /* clear */
+    bsp_delay_ms(2);
+}
+
+static void bsp_lcd1602_print_i2c(const char *bus, int addr, const char *s)
+{
+    if (!s) return;
+    if (!addr) addr = 0x27;
+    while (*s) {
+        bsp_lcd1602_data(bus, addr, (unsigned char)*s++);
     }
 }
 
@@ -3853,12 +4211,12 @@ static void bsp_pin_copy(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
-static int bsp_split_pins(const char *spec, char out[3][16])
+static int bsp_split_pins(const char *spec, char out[5][16])
 {
     int n = 0;
     const char *p = spec;
     if (!spec) return 0;
-    while (*p && n < 3) {
+    while (*p && n < 5) {
         while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';' || *p == '|' || *p == '/') ++p;
         if (!*p) break;
         bsp_pin_copy(out[n], 16, p);
@@ -9409,9 +9767,9 @@ static int bsp_gap_fix_i2c_addr(const char *md, int addr)
 
 void bsp_component_init_model(int driver_id, const char *model, const char *pin, const char *bus, const char *address)
 {
-    char pbuf[3][16];
+    char pbuf[5][16];
     int npins = 0;
-    char tx[16], rx[16], scl[16], sda[16];
+    char tx[16], rx[16], scl[16], sda[16], sck[16], mosi[16], miso[16];
     bsp_component_select(g_comp_slot);
     g_comp_model = model ? model : "";
     if (pin && pin[0]) {
@@ -9419,14 +9777,22 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
         if (npins > 0) bsp_pin_copy(g_comp_cur->pin, sizeof(g_comp_cur->pin), pbuf[0]);
         if (npins > 1) bsp_pin_copy(g_comp_cur->pin2, sizeof(g_comp_cur->pin2), pbuf[1]); else g_comp_cur->pin2[0] = 0;
         if (npins > 2) bsp_pin_copy(g_comp_cur->pin3, sizeof(g_comp_cur->pin3), pbuf[2]); else g_comp_cur->pin3[0] = 0;
+        if (npins > 3) bsp_pin_copy(g_comp_cur->pin4, sizeof(g_comp_cur->pin4), pbuf[3]); else g_comp_cur->pin4[0] = 0;
     }
     if (bus && bus[0]) g_comp_bus = bus;
     g_comp_addr = bsp_gap_fix_i2c_addr(g_comp_model, bsp_comp_parse_addr(address));
-    tx[0] = rx[0] = scl[0] = sda[0] = 0;
+    tx[0] = rx[0] = scl[0] = sda[0] = sck[0] = mosi[0] = miso[0] = 0;
     if (npins > 0) bsp_pin_copy(tx, sizeof(tx), pbuf[0]);
     if (npins > 1) bsp_pin_copy(rx, sizeof(rx), pbuf[1]);
     if (npins > 0) bsp_pin_copy(scl, sizeof(scl), pbuf[0]);
     if (npins > 1) bsp_pin_copy(sda, sizeof(sda), pbuf[1]);
+    /* SPI 器件 pin 规格为 "CS,SCK,MOSI,MISO"；旧积木只传 CS 时保持默认引脚。 */
+    if (npins > 1) bsp_pin_copy(sck, sizeof(sck), pbuf[1]);
+    if (npins > 2) bsp_pin_copy(mosi, sizeof(mosi), pbuf[2]);
+    if (npins > 3) bsp_pin_copy(miso, sizeof(miso), pbuf[3]);
+    if (!bsp_pin_valid_name(sck)) strcpy(sck, "PA5");
+    if (!bsp_pin_valid_name(mosi)) strcpy(mosi, "PA7");
+    if (!bsp_pin_valid_name(miso)) strcpy(miso, "PA6");
     if (!bsp_pin_valid_name(scl)) strcpy(scl, "PB6");
     if (!bsp_pin_valid_name(sda)) strcpy(sda, "PB7");
     bsp_pin_copy(g_comp_cur->tx, sizeof(g_comp_cur->tx), tx);
@@ -9450,10 +9816,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_CO2_I2C:
     case BSP_COMP_ID_TOF:
     case BSP_COMP_ID_POWER_I2C:
-    case BSP_COMP_ID_WEIGHT:
     case BSP_COMP_ID_IR_TEMP:
     case BSP_COMP_ID_OLED:
-    case BSP_COMP_ID_LCD_CHAR:
     case BSP_COMP_ID_TFT:
     case BSP_COMP_ID_EEPROM:
     case BSP_COMP_ID_RTC:
@@ -9462,6 +9826,21 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_BIOMED:
     case BSP_COMP_ID_ENV_MULTI:
     case BSP_COMP_ID_COLOR:
+        bsp_i2c_init(g_comp_bus, 100000, g_comp_cur->scl, g_comp_cur->sda); break;
+    case BSP_COMP_ID_LCD_CHAR:
+        bsp_i2c_init(g_comp_bus, 100000, g_comp_cur->scl, g_comp_cur->sda);
+        bsp_lcd1602_init_i2c(g_comp_bus, g_comp_addr ? g_comp_addr : 0x27);
+        break;
+    case BSP_COMP_ID_WEIGHT:
+        if (strstr(g_comp_bus, "GPIO") || (g_comp_model && (strstr(g_comp_model, "HX711") || strstr(g_comp_model, "HX710") || strstr(g_comp_model, "HX717")))) {
+            /* HX711/HX710：DT(DOUT) 输入、SCK(PD_SCK) 输出，GPIO 位翻读取 24 位 ADC。 */
+            bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP);
+            if (g_comp_cur->pin2[0]) {
+                bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_OUT_PP);
+                bsp_gpio_write(g_comp_cur->pin2, 0);
+            }
+            break;
+        }
         bsp_i2c_init(g_comp_bus, 100000, g_comp_cur->scl, g_comp_cur->sda); break;
     case BSP_COMP_ID_LIGHT_I2C: {
         int la = g_comp_addr ? g_comp_addr : 0x23;
@@ -9478,7 +9857,11 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_SPI_FLASH:
     case BSP_COMP_ID_SDCARD:
     case BSP_COMP_ID_DAC_ADC:
-        bsp_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin); break;
+        bsp_spi_init(g_comp_bus, sck, mosi, miso, g_comp_pin); break;
+    case BSP_COMP_ID_GNSS:
+        bsp_uart_init_bus(g_comp_bus, 9600, npins >= 2 ? g_comp_cur->tx : "", npins >= 2 ? g_comp_cur->rx : ""); break;
+    case BSP_COMP_ID_FINGERPRINT:
+        bsp_uart_init_bus(g_comp_bus, 57600, npins >= 2 ? g_comp_cur->tx : "", npins >= 2 ? g_comp_cur->rx : ""); break;
     case BSP_COMP_ID_CO2_UART:
     case BSP_COMP_ID_DUST_UART:
         /* pin spec is "TX,RX"; default pins follow USART1/2/3 when omitted */
@@ -9514,7 +9897,7 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
         if (strstr(g_comp_bus, "UART") || strstr(g_comp_bus, "USART")) {
             bsp_uart_init_bus(g_comp_bus, 9600, npins >= 2 ? g_comp_cur->tx : "", npins >= 2 ? g_comp_cur->rx : "");
         } else if (strstr(g_comp_bus, "SPI")) {
-            bsp_spi_init(g_comp_bus, "PA5", "PA7", "PA6", g_comp_pin);
+            bsp_spi_init(g_comp_bus, sck, mosi, miso, g_comp_pin);
         } else if (strstr(g_comp_bus, "GPIO") || strstr(g_comp_bus, "DO") || strstr(g_comp_bus, "DIGITAL")) {
             /* 开关量输出型土壤/水位/气体模块 */
             bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP);
@@ -9528,13 +9911,38 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
         bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLDOWN); break;
     case BSP_COMP_ID_HALL:
     case BSP_COMP_ID_TOUCH:
-    case BSP_COMP_ID_INPUT_HID:
     case BSP_COMP_ID_IR:
     case BSP_COMP_ID_IR_SLOT:
     case BSP_COMP_ID_VIBRATION:
     case BSP_COMP_ID_TILT:
     case BSP_COMP_ID_WATER_FLOW:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP); break;
+    case BSP_COMP_ID_INPUT_HID:
+        if (bsp_hid_is_joystick(g_comp_model, g_comp_bus)) {
+            /* KY-023 / HW-504 等双轴摇杆：X/Y 两路模拟量接 ADC。
+             * 旧代码落在 GPIO 上拉分支，读取恒为 0/1。 */
+            g_comp_cur->hid_kind = 2;
+            g_comp_cur->analog = 1;
+            g_comp_cur->adc_ch = bsp_analog_adc_channel(g_comp_pin, address);
+            g_comp_cur->adc_ch2 = g_comp_cur->pin2[0] ? bsp_analog_adc_channel(g_comp_cur->pin2, "") : g_comp_cur->adc_ch;
+            bsp_gpio_init(g_comp_pin, BSP_GPIO_ANALOG);
+            if (g_comp_cur->pin2[0]) bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_ANALOG);
+            if (g_comp_cur->pin3[0]) bsp_gpio_init(g_comp_cur->pin3, BSP_GPIO_IN_PULLUP);
+        } else {
+            /* EC11 / KY-040 旋转编码器：A/B 两相上拉输入，SW 按键可选；
+             * 独立按键或矩阵键盘也走此分支，保持上拉输入。 */
+            g_comp_cur->hid_kind = bsp_hid_is_encoder(g_comp_model) ? 1 : 0;
+            bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP);
+            if (g_comp_cur->pin2[0]) bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_IN_PULLUP);
+            if (g_comp_cur->pin3[0]) bsp_gpio_init(g_comp_cur->pin3, BSP_GPIO_IN_PULLUP);
+            if (g_comp_cur->hid_kind == 1 && g_comp_cur->pin2[0]) {
+                int a = bsp_gpio_read(g_comp_pin) ? 1 : 0;
+                int b = bsp_gpio_read(g_comp_cur->pin2) ? 1 : 0;
+                g_comp_cur->hid_enc_last = (a << 1) | b;
+                g_comp_cur->hid_enc_seen = 1;
+            }
+        }
+        break;
     case BSP_COMP_ID_SEVENSEG: {
         int bi;
         for (bi = 0; bi < 8; ++bi) { char pb[8]; snprintf(pb, sizeof(pb), "PB%d", bi); bsp_gpio_init(pb, BSP_GPIO_OUT_PP); bsp_gpio_write(pb, 0); }
@@ -9548,12 +9956,21 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_RELAY:
     case BSP_COMP_ID_LED:
     case BSP_COMP_ID_PWM_LED:
-    case BSP_COMP_ID_BUZZER:
     case BSP_COMP_ID_MOTOR:
     case BSP_COMP_ID_SERVO:
+        bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
+        if (g_comp_cur->pin2[0]) { bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_cur->pin2, 0); }
+        break;
+    case BSP_COMP_ID_BUZZER:
+        bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP);
+        bsp_gpio_write(g_comp_pin, 0);
+        break;
     case BSP_COMP_ID_STEPPER:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
         if (g_comp_cur->pin2[0]) { bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_cur->pin2, 0); }
+        if (g_comp_cur->pin3[0]) { bsp_gpio_init(g_comp_cur->pin3, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_cur->pin3, 0); }
+        if (g_comp_cur->pin4[0]) { bsp_gpio_init(g_comp_cur->pin4, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_cur->pin4, 0); }
+        g_comp_cur->stepper_speed = 500;
         break;
     case BSP_COMP_ID_HEATER:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
@@ -9688,6 +10105,34 @@ static int bsp_hcsr04_measure_us(const char *trig, const char *echo)
     }
     return (int)((bsp_millis() - t0) * 1000u);
 #endif
+}
+
+static int bsp_hx711_read_raw(const char *dout, const char *sck)
+{
+    unsigned long t0;
+    int i, v = 0;
+    if (!dout || !dout[0] || !sck || !sck[0]) return 0;
+    bsp_gpio_init(dout, BSP_GPIO_IN_PULLUP);
+    bsp_gpio_init(sck, BSP_GPIO_OUT_PP);
+    bsp_gpio_write(sck, 0);
+    t0 = bsp_millis();
+    while (bsp_gpio_read(dout)) {
+        if ((unsigned long)(bsp_millis() - t0) > 120UL) return 0; /* 未接模块/未就绪不阻塞主循环 */
+    }
+    for (i = 0; i < 24; ++i) {
+        bsp_gpio_write(sck, 1);
+        bsp_delay_us_rough(2);
+        v = (v << 1) | (bsp_gpio_read(dout) ? 1 : 0);
+        bsp_gpio_write(sck, 0);
+        bsp_delay_us_rough(2);
+    }
+    /* 第 25 个脉冲选择下次通道 A / 增益 128。 */
+    bsp_gpio_write(sck, 1);
+    bsp_delay_us_rough(2);
+    bsp_gpio_write(sck, 0);
+    bsp_delay_us_rough(2);
+    if (v & 0x800000) v |= (int)0xFF000000; /* 24 位二进制补码符号扩展 */
+    return v;
 }
 
 int bsp_component_read_model(int driver_id, const char *model, const char *channel)
@@ -9901,9 +10346,27 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     case BSP_COMP_ID_PIR:
     case BSP_COMP_ID_TOUCH:
     case BSP_COMP_ID_HALL:
-    case BSP_COMP_ID_INPUT_HID:
     case BSP_COMP_ID_IR:
         return bsp_gpio_read(g_comp_pin);
+    case BSP_COMP_ID_INPUT_HID: {
+        if (bsp_hid_is_joystick(md, g_comp_bus)) {
+            /* X/Y 独立 ADC 通道；未接第二轴时 Y 返回中心值 2048。 */
+            if (strstr(ch, "y") || strstr(ch, "Y"))
+                return g_comp_cur->pin2[0] ? bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch2) : 2048;
+            return bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
+        }
+        if (bsp_hid_is_encoder(md)) {
+            bsp_hid_encoder_poll();
+            if (strstr(ch, "dir")) return g_comp_cur->hid_enc_dir;
+            if (strstr(ch, "button") || strstr(ch, "press") || strstr(ch, "key")) return bsp_hid_button_pressed();
+            if (strstr(ch, "count") || strstr(ch, "value") || strstr(ch, "encoder")) return g_comp_cur->hid_enc_count;
+            return g_comp_cur->hid_enc_count;
+        }
+        if (strstr(ch, "button") || strstr(ch, "press")) {
+            return g_comp_cur->pin3[0] ? bsp_hid_button_pressed() : (bsp_gpio_read(g_comp_pin) ? 0 : 1);
+        }
+        return bsp_gpio_read(g_comp_pin);
+    }
     case BSP_COMP_ID_ULTRASONIC: {
         const char *echo = g_comp_cur->pin2[0] ? g_comp_cur->pin2 : "";
         uint32_t us = (uint32_t)bsp_hcsr04_measure_us(g_comp_pin, echo);
@@ -9925,19 +10388,67 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         if (bsp_i2c_read_reg_bytes(g_comp_bus, ia, reg, d2, 2) != 2) return 0;
         return (int)(int16_t)(((unsigned)d2[0] << 8) | d2[1]);
     }
-    case BSP_COMP_ID_POWER_I2C:
-        raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x40, strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02));
-        return raw;
+    case BSP_COMP_ID_POWER_I2C: {
+        unsigned char pb[2] = {0, 0};
+        int reg = strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02);
+        if (strstr(ch, "shunt") || strstr(ch, "current")) reg = 0x01;
+        if (strstr(ch, "power")) reg = 0x03;
+        if (bsp_i2c_read_reg_bytes(g_comp_bus, addr ? addr : 0x40, reg, pb, 2) != 2) return 0;
+        raw = ((int)pb[0] << 8) | (int)pb[1];
+        if (strstr(ch, "raw")) return raw;
+        if (strstr(ch, "current")) return (int)(int16_t)raw; /* INA219 分流/电流寄存器原始码 */
+        if (strstr(ch, "power")) return raw * 20;            /* INA219 Power_LSB = 20 mW */
+        if (md && (strstr(md, "INA226") || strstr(md, "INA228") || strstr(md, "INA260"))) return (raw * 125) / 100; /* LSB 1.25 mV */
+        return raw * 4; /* INA219 Bus Voltage LSB = 4 mV */
+    }
     case BSP_COMP_ID_WEIGHT:
+        if (g_comp_cur->pin2[0] && (strstr(g_comp_bus, "GPIO") || (md && (strstr(md, "HX711") || strstr(md, "HX710") || strstr(md, "HX717"))))) {
+            return bsp_hx711_read_raw(g_comp_pin, g_comp_cur->pin2);
+        }
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x60, 0x00);
         return raw;
-    case BSP_COMP_ID_IR_TEMP:
-        raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x5A, 0x07);
+    case BSP_COMP_ID_IR_TEMP: {
+        int la = addr ? addr : 0x5A;
+        unsigned char tb[2] = {0, 0};
+        if (!md || strstr(md, "MLX90614") || strstr(md, "MLX90615") || strstr(md, "GY-906") || strstr(md, "GY-MLX90614")) {
+            int reg = (strstr(ch, "ambient") || strstr(ch, "env")) ? 0x06 : 0x07;
+            if (bsp_i2c_read_reg_bytes(g_comp_bus, la, reg, tb, 2) != 2) return 0;
+            raw = ((int)tb[1] << 8) | (int)tb[0]; /* MLX90614 小端 16 位字 */
+            if (strstr(ch, "raw")) return raw;
+            {
+                int centi = raw * 2 - 27315; /* raw * 0.02K - 273.15℃ -> 0.01℃ */
+                if (strstr(ch, "x100") || strstr(ch, "centi")) return centi;
+                return centi / 100;
+            }
+        }
+        raw = bsp_i2c_read_reg(g_comp_bus, la, 0x07);
         return ((raw & 0xFF) * 100) / 2 - 2000;
+    }
     case BSP_COMP_ID_BIOMED:
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x57, 0x03);
         return raw & 0xFF;
     case BSP_COMP_ID_DUST_UART: {
+        if (md && (strstr(md, "PMS") || strstr(md, "PMSA") || strstr(md, "PMSX"))) {
+            /* 攀藤 PMS5003/PMS7003/PMSA003 系列：32 字节帧头 0x42 0x4D，数据区小端。 */
+            uint8_t buf[64] = {0};
+            int n = bsp_uart_recv_wait(g_comp_bus, buf, (int)sizeof(buf), 32, 300);
+            int k;
+            for (k = 0; k + 32 <= n; ++k) {
+                int sum = 0, j;
+                if (buf[k] != 0x42 || buf[k + 1] != 0x4D) continue;
+                for (j = 0; j < 30; ++j) sum += buf[k + j];
+                if (sum != (((int)buf[k + 30] << 8) | buf[k + 31])) continue;
+                {
+                    int pm1 = ((int)buf[k + 10] << 8) | buf[k + 11];
+                    int pm25 = ((int)buf[k + 12] << 8) | buf[k + 13];
+                    int pm10 = ((int)buf[k + 14] << 8) | buf[k + 15];
+                    if (strstr(ch, "pm10")) return pm10;
+                    if (strstr(ch, "pm1")) return pm1;
+                    return pm25;
+                }
+            }
+            return 0;
+        }
         uint8_t cmd[4] = {0xFF, 0x01, 0x86, 0x00};
         uint8_t resp[32] = {0};
         bsp_uart_send_bytes(g_comp_bus, cmd, 4);
@@ -10091,6 +10602,27 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         }
         return (int)g_water_flow_pulses;
     case BSP_COMP_ID_COLOR: {
+        if (md && (strstr(md, "TCS34725") || strstr(md, "TCS34727") || strstr(md, "TCS3472"))) {
+            unsigned char d[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            int la = addr ? addr : 0x29;
+            bsp_i2c_write_reg(g_comp_bus, la, 0x00, 0x01); /* PON */
+            bsp_i2c_write_reg(g_comp_bus, la, 0x01, 0xEB); /* ATIME ≈ 50ms */
+            bsp_i2c_write_reg(g_comp_bus, la, 0x00, 0x03); /* RGBC enable */
+            bsp_delay_ms(60);
+            if (bsp_i2c_read_reg_bytes(g_comp_bus, la, 0x14, d, 8) != 8) return 0;
+            {
+                int clr = ((int)d[1] << 8) | d[0];
+                int red = ((int)d[3] << 8) | d[2];
+                int grn = ((int)d[5] << 8) | d[4];
+                int blu = ((int)d[7] << 8) | d[6];
+                if (strstr(ch, "clear")) return clr;
+                if (strstr(ch, "red")) return red;
+                if (strstr(ch, "green")) return grn;
+                if (strstr(ch, "blue")) return blu;
+                if (strstr(ch, "rgb")) return ((red & 0xFF) << 16) | ((grn & 0xFF) << 8) | (blu & 0xFF);
+                return clr;
+            }
+        }
         int reg = strstr(ch, "temp") ? 0x06 : (strstr(ch, "lux") ? 0x04 : (strstr(ch, "proximity") ? 0x0C : 0x10));
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x39, reg);
         if (strstr(ch, "rgb")) return raw & 0xFFFFFF;
@@ -10211,18 +10743,51 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
         if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
         bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
         break;
-    case BSP_COMP_ID_STEPPER:
-        bsp_pwm_output("TIM4", "CH1", g_comp_pin, 200, 50);
-        bsp_delay_ms((unsigned)(iv > 0 ? iv : 1) * 2);
-        bsp_pwm_output("TIM4", "CH1", g_comp_pin, 200, 0);
+    case BSP_COMP_ID_STEPPER: {
+        int speed = g_comp_cur->stepper_speed > 0 ? g_comp_cur->stepper_speed : 500;
+        int four = g_comp_cur->pin4[0] && (bsp_stepper_is_four_phase(md) || !bsp_stepper_is_stepdir(md));
+        if (strstr(ch, "speed")) {
+            if (iv < 20) iv = 20;
+            if (four) {
+                if (iv > 2000) iv = 2000;
+            } else if (iv > 5000) {
+                iv = 5000;
+            }
+            g_comp_cur->stepper_speed = iv;
+            break;
+        }
+        if (strstr(ch, "release") || strstr(ch, "stop") || strcmp(val, "release") == 0) {
+            bsp_stepper_off(g_comp_pin, g_comp_cur->pin2, g_comp_cur->pin3, g_comp_cur->pin4);
+            break;
+        }
+        if (four) {
+            bsp_stepper_four_phase(g_comp_pin, g_comp_cur->pin2, g_comp_cur->pin3, g_comp_cur->pin4, iv, speed);
+        } else {
+            bsp_stepper_step_dir(g_comp_pin, g_comp_cur->pin2, iv, speed);
+        }
         break;
+    }
     case BSP_COMP_ID_OLED:
-    case BSP_COMP_ID_LCD_CHAR:
     case BSP_COMP_ID_TFT: {
         size_t i;
         unsigned char row[32];
         for (i = 0; val[i] && i < 32; ++i) row[i] = (unsigned char)val[i];
         if (i > 0) bsp_i2c_write_bytes(g_comp_bus, addr ? addr : 0x3C, 0x40, row, (int)i);
+        break;
+    }
+    case BSP_COMP_ID_LCD_CHAR: {
+        int lcd_addr = addr ? addr : 0x27;
+        if (strstr(ch, "clear") || strcmp(val, "clear") == 0 || strcmp(val, "清屏") == 0) {
+            bsp_lcd1602_cmd(g_comp_bus, lcd_addr, 0x01);
+            bsp_delay_ms(2);
+        } else if (strstr(ch, "home") || strcmp(val, "home") == 0) {
+            bsp_lcd1602_cmd(g_comp_bus, lcd_addr, 0x02);
+            bsp_delay_ms(2);
+        } else if (strstr(ch, "cursor") || strstr(ch, "pos")) {
+            bsp_lcd1602_cmd(g_comp_bus, lcd_addr, (unsigned char)(0x80 | (iv & 0x7F)));
+        } else if (val && val[0]) {
+            bsp_lcd1602_print_i2c(g_comp_bus, lcd_addr, val);
+        }
         break;
     }
     case BSP_COMP_ID_EEPROM:
@@ -10264,17 +10829,47 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
             bsp_pwm_output("TIM3", "CH1", g_comp_pin, 1000, iv);
         }
         break;
-    case BSP_COMP_ID_BUZZER:
+    case BSP_COMP_ID_BUZZER: {
+        int passive = bsp_buzzer_is_passive(md);
+        if (strstr(ch, "tone") || strstr(ch, "freq") || strstr(ch, "hz")) {
+            int hz = 2000, ms = 200;
+            if (strchr(val, ':')) sscanf(val, "%d:%d", &hz, &ms);
+            else if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) ms = 0;
+            else if (iv > 0) hz = iv;
+            if (ms < 0) ms = 200;
+            if (ms > 2000) ms = 2000;
+            if (passive) {
+                bsp_buzzer_tone(g_comp_pin, hz, ms, ms == 0);
+            } else {
+                bsp_gpio_write(g_comp_pin, 1);
+                if (ms > 0) {
+                    bsp_delay_ms((unsigned)ms);
+                    bsp_gpio_write(g_comp_pin, 0);
+                }
+            }
+            break;
+        }
         if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) iv = 1;
         if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
         if (strstr(ch, "beep")) {
-            bsp_gpio_write(g_comp_pin, 1);
-            bsp_delay_ms((unsigned)(iv > 0 ? iv : 100));
-            bsp_gpio_write(g_comp_pin, 0);
+            int ms = iv > 0 ? iv : 200;
+            if (ms < 20) ms = 20;
+            if (ms > 5000) ms = 5000;
+            if (passive) {
+                bsp_buzzer_tone(g_comp_pin, 2000, ms, 0);
+            } else {
+                bsp_gpio_write(g_comp_pin, 1);
+                bsp_delay_ms((unsigned)ms);
+                bsp_gpio_write(g_comp_pin, 0);
+            }
+        } else if (passive) {
+            if (iv) bsp_buzzer_tone(g_comp_pin, 2000, 0, 1);
+            else bsp_buzzer_stop_pin(g_comp_pin);
         } else {
             bsp_gpio_write(g_comp_pin, iv ? 1 : 0);
         }
         break;
+    }
     case BSP_COMP_ID_MOTOR: {
         int use_second = bsp_pin_valid_name(g_comp_cur->pin2);
         if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0 || strcmp(val, "true") == 0) iv = 100;
@@ -10376,16 +10971,13 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
     }
     case BSP_COMP_ID_SERVO:
         if (strstr(ch, "release")) {
-            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, 0);
+            bsp_servo_output(g_comp_pin, 0);
         } else if (strstr(ch, "pulse_us")) {
-            int us = iv;
-            if (us < 500) us = 500;
-            if (us > 2500) us = 2500;
-            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (us * 100) / 20000);
+            bsp_servo_output(g_comp_pin, iv);
         } else {
             if (iv < 0) iv = 0;
             if (iv > 180) iv = 180;
-            bsp_pwm_output("TIM3", "CH1", g_comp_pin, 50, (iv * 100) / 180);
+            bsp_servo_output(g_comp_pin, 500 + (iv * 2000) / 180);
         }
         break;
     /* T7 active-chip families: wired to bsp_t7_active_chip_write */
@@ -10407,6 +10999,12 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
         bsp_t7_active_chip_write("reg_uart_bridge", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
     case BSP_COMP_ID_T7_SEVENSEG:
         bsp_t7_active_chip_write("reg_sevenseg", md, g_comp_bus, g_comp_addr, g_comp_pin, iv, ch); break;
+    case BSP_COMP_ID_INPUT_HID:
+        if (strstr(ch, "reset") || strstr(ch, "clear") || strstr(ch, "zero")) {
+            g_comp_cur->hid_enc_count = 0;
+            g_comp_cur->hid_enc_dir = 0;
+        }
+        break;
     case BSP_COMP_ID_PH:
     default:
         if (strstr(ch, "threshold")) {
@@ -10497,7 +11095,7 @@ void bsp_component_power_model(int driver_id, const char *model, int action, con
         bsp_i2c_write_reg(b, addr ? addr : 0x23, 0x00, 0x01);
         break;
     case BSP_COMP_ID_SERVO:
-        bsp_pwm_output("TIM3", "CH1", p, 50, 0);
+        bsp_servo_output(p, 0);
         break;
     case BSP_COMP_ID_MOTOR:
     case BSP_COMP_ID_PWM_LED:
@@ -10505,9 +11103,13 @@ void bsp_component_power_model(int driver_id, const char *model, int action, con
         break;
     case BSP_COMP_ID_RELAY:
     case BSP_COMP_ID_LED:
-    case BSP_COMP_ID_BUZZER:
-    case BSP_COMP_ID_STEPPER:
         bsp_gpio_write(p, 0);
+        break;
+    case BSP_COMP_ID_STEPPER:
+        bsp_stepper_off(p, g_comp_cur->pin2, g_comp_cur->pin3, g_comp_cur->pin4);
+        break;
+    case BSP_COMP_ID_BUZZER:
+        bsp_buzzer_stop_pin(p);
         break;
     default:
         if (driver_id == BSP_COMP_ID_DHT || driver_id == BSP_COMP_ID_DS18B20) {

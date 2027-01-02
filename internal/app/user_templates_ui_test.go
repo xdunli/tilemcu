@@ -10,6 +10,7 @@ import (
 func TestMyTemplatesPickerSaveDialogAndReuse(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = NewProject("测试底板", "STM32F103C8T6")
 	a.proj.Description = "带 LED 的测试底板"
 	a.proj.Routines[0].Blocks = append(a.proj.Routines[0].Blocks, &Block{
@@ -106,6 +107,7 @@ func TestMyTemplatesPickerSaveDialogAndReuse(t *testing.T) {
 func TestMyTemplatesCommandPaletteAndMobileRender(t *testing.T) {
 	t.Setenv("TILEMCU_CONFIG_DIR", t.TempDir())
 	a := newApp()
+	a.dismissModeHint()
 	a.userTemplates = nil
 	hasCmd := false
 	for _, cmd := range a.quickCommandList() {

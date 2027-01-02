@@ -172,8 +172,8 @@ var topicProjectsPart2 = []uxSpec{
 	},
 	{
 		ID: "ux2-cat-house-feeder", Name: "宠物猫屋智能喂养", Badge: "宠物猫屋喂养", Chip: "STM32F103C8T6", Title: "Cat House",
-		Desc:  "STM32F103C8T6 宠物猫屋智能喂养：DHT22 猫屋温湿度(PA0)、MQ-135 异味(PA1)、HC-SR501 猫咪靠近(PB12)、HX711 余粮称重(PA2/PA3)、28BYJ-48 步进出粮(PA4)、排风风扇(PA6)、蜂鸣器(PB5)；OLED 显示温湿度/异味/余粮，USART1 上报；猫咪靠近自动出粮并提示，高温或异味排风，缺粮蜂鸣提醒。",
-		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxMQ("mq1", "MQ-135", "PA1"), uxPIR("pir1", "PB12"), uxWeight("hx1", "PA2", "PA3"), uxStepper("step1", "PA4"), uxFan("fan1", "PA6"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 宠物猫屋智能喂养：DHT22 猫屋温湿度(PA0)、MQ-135 异味(PA1)、HC-SR501 猫咪靠近(PB12)、HX711 余粮称重(PA2/PA3)、28BYJ-48 步进出粮(PA5/PA7/PA8/PA11)、排风风扇(PA6)、蜂鸣器(PB5)；OLED 显示温湿度/异味/余粮，USART1 上报；猫咪靠近自动出粮并提示，高温或异味排风，缺粮蜂鸣提醒。",
+		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxMQ("mq1", "MQ-135", "PA1"), uxPIR("pir1", "PB12"), uxWeight("hx1", "PA2", "PA3"), uxStepper("step1", "PA5", "PA7", "PA8", "PA11"), uxFan("fan1", "PA6"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"猫屋温度", "dht1", "temperature", "temp_c"}, {"猫屋湿度", "dht1", "humidity", "humi_pct"}, {"异味浓度", "mq1", "ppm", "air_ppm"}, {"余粮重量g", "hx1", "weight", "food_g"}, {"猫咪靠近", "pir1", "motion", "motion"}},
 		Rules: []uxRule{
 			{Cond: "motion == 1", Then: []uxOut{{"步进出粮", "step1", "steps", "512"}, {"喂食提示", "buzzer1", "beep", "100"}}},
@@ -298,8 +298,8 @@ var topicProjectsPart2 = []uxSpec{
 	},
 	{
 		ID: "ux2-smart-feeding-system", Name: "智能喂食", Badge: "智能喂食系统", Chip: "STM32F103C8T6", Title: "Smart Feeding",
-		Desc:  "STM32F103C8T6 智能喂食系统：DHT22 环境温湿度(PA0)、HX711 余粮称重(PA1/PA2)、HC-SR501 靠近感应(PB12)、TTP223 手动喂食(PA8)；28BYJ-48 步进出粮(PA4)、SG90 出粮门(PA6)、饮水泵(PB8)、排风风扇(PA7)、蜂鸣器(PB5)；OLED 显示温湿度/余粮，USART1 上报；靠近或按键自动出粮开门，缺粮/高温/高湿提醒并排风。",
-		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxWeight("hx1", "PA1", "PA2"), uxPIR("pir1", "PB12"), uxTouch("key1", "PA8"), uxStepper("step1", "PA4"), uxServo("servo1", "PA6"), uxPump("pump1", "PB8"), uxFan("fan1", "PA7"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 智能喂食系统：DHT22 环境温湿度(PA0)、HX711 余粮称重(PA1/PA2)、HC-SR501 靠近感应(PB12)、TTP223 手动喂食(PA8)；28BYJ-48 步进出粮(PA3/PA5/PA11/PA12)、SG90 出粮门(PA6)、饮水泵(PB8)、排风风扇(PA7)、蜂鸣器(PB5)；OLED 显示温湿度/余粮，USART1 上报；靠近或按键自动出粮开门，缺粮/高温/高湿提醒并排风。",
+		Comps: []uxComp{uxDHT("dht1", "DHT22", "PA0"), uxWeight("hx1", "PA1", "PA2"), uxPIR("pir1", "PB12"), uxTouch("key1", "PA8"), uxStepper("step1", "PA3", "PA5", "PA11", "PA12"), uxServo("servo1", "PA6"), uxPump("pump1", "PB8"), uxFan("fan1", "PA7"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"环境温度", "dht1", "temperature", "temp_c"}, {"环境湿度", "dht1", "humidity", "humi_pct"}, {"余粮重量g", "hx1", "weight", "food_g"}, {"靠近感应", "pir1", "motion", "motion"}, {"手动按键", "key1", "state", "key_state"}},
 		Rules: []uxRule{
 			{Cond: "key_state == 1 || motion == 1", Then: []uxOut{{"步进出粮", "step1", "steps", "512"}, {"出粮门打开", "servo1", "angle", "90"}, {"饮水泵工作", "pump1", "speed", "50"}, {"喂食提示", "buzzer1", "beep", "100"}}, Else: []uxOut{{"出粮门关闭", "servo1", "angle", "0"}, {"饮水泵停止", "pump1", "speed", "0"}}},

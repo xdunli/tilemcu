@@ -116,8 +116,8 @@ var thesisProjectsC = []uxSpec{
 	},
 	{
 		ID: "thesis-smart-pet-feeder", Name: "智能宠物喂食", Badge: "智能宠物喂食", Chip: "STM32F103C8T6", Title: "PetFeeder",
-		Desc:  "STM32F103C8T6 智能宠物喂食系统：HX711 称重(PA0/PA1)监测余粮重量、DS18B20(PA4)监测饮水温度、HC-SR501 人体/宠物红外(PB12)识别靠近、SG90 舵机(PA6)开粮仓门、步进电机(PB8)定量出粮、小水泵(PB9)循环饮水运行，饮水温度异常时蜂鸣提醒。",
-		Comps: []uxComp{uxWeight("hx1", "PA0", "PA1"), uxDS18("ds1", "PA4"), uxPIR("pir1", "PB12"), uxServo("servo1", "PA6"), uxStepper("step1", "PB8"), uxPump("pump1", "PB9"), uxLED("led1", "PC13"), uxBuzzer("buzzer1", "PB5")},
+		Desc:  "STM32F103C8T6 智能宠物喂食系统：HX711 称重(PA0/PA1)监测余粮重量、DS18B20(PA4)监测饮水温度、HC-SR501 人体/宠物红外(PB12)识别靠近、SG90 舵机(PA6)开粮仓门、步进电机(PA2/PA3/PA5/PA7)定量出粮、小水泵(PB9)循环饮水运行，饮水温度异常时蜂鸣提醒。",
+		Comps: []uxComp{uxWeight("hx1", "PA0", "PA1"), uxDS18("ds1", "PA4"), uxPIR("pir1", "PB12"), uxServo("servo1", "PA6"), uxStepper("step1", "PA2", "PA3", "PA5", "PA7"), uxPump("pump1", "PB9"), uxLED("led1", "PC13"), uxBuzzer("buzzer1", "PB5")},
 		Reads: []uxRead{{"余粮重量g", "hx1", "weight", "food_g"}, {"饮水温度", "ds1", "temperature", "water_temp"}, {"宠物靠近", "pir1", "motion", "pet_near"}},
 		Rules: []uxRule{
 			{Cond: "pet_near == 1", Then: []uxOut{{"打开粮仓门", "servo1", "angle", "90"}, {"步进定量出粮", "step1", "steps", "512"}, {"饮水泵循环", "pump1", "speed", "50"}, {"喂食提示音", "buzzer1", "beep", "100"}}, Else: []uxOut{{"关闭粮仓门", "servo1", "angle", "0"}, {"饮水泵关闭", "pump1", "speed", "0"}}},

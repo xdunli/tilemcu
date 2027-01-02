@@ -325,6 +325,7 @@ func TestBlockSnippetInsertWithoutPointerAvoidsOverlap(t *testing.T) {
 func TestBlockSnippetDialogsRenderSmoke(t *testing.T) {
 	_, p, r, b1, _ := newSnippetTestApp(t)
 	a := newApp()
+	a.dismissModeHint()
 	a.proj = p
 	a.curRoutineID = r.ID
 	a.selectedBlockID = b1.ID
