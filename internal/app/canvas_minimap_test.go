@@ -77,3 +77,33 @@ func TestCanvasMinimapPanCentersViewport(t *testing.T) {
 		t.Fatalf("clamped viewport center escaped world bounds: (%v,%v)", wx2, wy2)
 	}
 }
+
+func TestCanvasMinimapDragPreservesGrabOffsetAndDoesNotRunAway(t *testing.T) {
+	a := minimapTestApp()
+	g := a.canvasMinimapGeometry(a.canvasW, a.canvasH, a.currentRoutine())
+	if !g.OK {
+		t.Fatal("expected valid minimap geometry")
+	}
+	// Press inside the viewport rectangle off-center: must NOT jump.
+	vr := a.canvasMinimapViewportRect(g, a.canvasW, a.canvasH)
+	startPanX, startPanY := a.panX, a.panY
+	grabX, grabY := vr.X+vr.W*0.25, vr.Y+vr.H*0.25
+	if !a.canvasMinimapBeginDrag(grabX, grabY) {
+		t.Fatal("beginDrag inside viewport should succeed")
+	}
+	if a.panX != startPanX || a.panY != startPanY {
+		t.Fatalf("pressing inside viewport jumped pan from (%v,%v) to (%v,%v)", startPanX, startPanY, a.panX, a.panY)
+	}
+	// Repeatedly dragging at the right edge must stay bounded (no runaway loop).
+	edgeX := g.Inner.X + g.Inner.W
+	for i := 0; i < 20; i++ {
+		a.canvasMinimapDragTo(edgeX, grabY)
+	}
+	wx1, _ := a.screenToWorld(a.canvasW/2, a.canvasH/2)
+	a.canvasMinimapDragTo(edgeX, grabY)
+	wx2, _ := a.screenToWorld(a.canvasW/2, a.canvasH/2)
+	if math.Abs(float64(wx2-wx1)) > 0.01 {
+		t.Fatalf("repeated edge drag drifted from %v to %v (runaway feedback)", wx1, wx2)
+	}
+	a.canvasMinimapEndDrag()
+}

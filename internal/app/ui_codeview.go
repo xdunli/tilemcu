@@ -845,6 +845,7 @@ func buildCodeTextRanges(content, lang string, p palette) []ui.TextRange {
 
 type codePreviewTokenLine struct {
 	tokens []codeToken
+	spans  []ui.Span
 }
 
 type codePreviewCacheEntry struct {
@@ -852,19 +853,21 @@ type codePreviewCacheEntry struct {
 	path      string
 	content   string
 	maxLines  int
+	dark      bool
 	lines     []codePreviewTokenLine
+	maxCols   int
 	truncated bool
 }
 
 var codePreviewCacheMu sync.Mutex
 var codePreviewCache codePreviewCacheEntry
 
-func highlightedPreviewLines(content, path string, maxLines int) ([]codePreviewTokenLine, bool) {
+func highlightedPreviewLines(content, path string, maxLines int, p palette) ([]codePreviewTokenLine, int, bool) {
 	codePreviewCacheMu.Lock()
-	if codePreviewCache.valid && codePreviewCache.path == path && codePreviewCache.maxLines == maxLines && codePreviewCache.content == content {
-		lines, truncated := codePreviewCache.lines, codePreviewCache.truncated
+	if codePreviewCache.valid && codePreviewCache.path == path && codePreviewCache.maxLines == maxLines && codePreviewCache.dark == p.Dark && codePreviewCache.content == content {
+		lines, maxCols, truncated := codePreviewCache.lines, codePreviewCache.maxCols, codePreviewCache.truncated
 		codePreviewCacheMu.Unlock()
-		return lines, truncated
+		return lines, maxCols, truncated
 	}
 	codePreviewCacheMu.Unlock()
 
@@ -877,22 +880,89 @@ func highlightedPreviewLines(content, path string, maxLines int) ([]codePreviewT
 	lang := codeLangForPath(path)
 	st := &codeHighlightState{}
 	lines := make([]codePreviewTokenLine, 0, len(rawLines))
+	maxCols := 0
 	for _, line := range rawLines {
 		disp := strings.ReplaceAll(line, "\t", "    ")
+		if cols := utf8.RuneCountInString(disp); cols > maxCols {
+			maxCols = cols
+		}
 		toks := highlightCodeLine(disp, lang, st)
 		out := make([]codeToken, 0, len(toks))
+		spans := make([]ui.Span, 0, len(toks))
 		for _, tk := range toks {
 			if tk.Text == "" {
 				continue
 			}
-			out = append(out, codeToken{Text: strings.ReplaceAll(tk.Text, " ", "\u00a0"), Kind: tk.Kind})
+			txt := strings.ReplaceAll(tk.Text, " ", "\u00a0")
+			out = append(out, codeToken{Text: txt, Kind: tk.Kind})
+			spans = append(spans, ui.Span{Text: txt, Color: syntaxColor(p, tk.Kind), Font: monoFont, Size: 12.2})
 		}
-		lines = append(lines, codePreviewTokenLine{tokens: out})
+		lines = append(lines, codePreviewTokenLine{tokens: out, spans: spans})
 	}
 	codePreviewCacheMu.Lock()
-	codePreviewCache = codePreviewCacheEntry{valid: true, path: path, content: content, maxLines: maxLines, lines: lines, truncated: truncated}
+	codePreviewCache = codePreviewCacheEntry{valid: true, path: path, content: content, maxLines: maxLines, dark: p.Dark, lines: lines, maxCols: maxCols, truncated: truncated}
 	codePreviewCacheMu.Unlock()
-	return lines, truncated
+	return lines, maxCols, truncated
+}
+
+func codePreviewCopyData(parts []ui.SelectedText) transfer.Data {
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		runes := []rune(part.Text)
+		start, end := part.Start, part.End
+		if start < 0 {
+			start = 0
+		}
+		if end > len(runes) {
+			end = len(runes)
+		}
+		if start > end {
+			start, end = end, start
+		}
+		if start > len(runes) {
+			start = len(runes)
+		}
+		if end < 0 {
+			end = 0
+		}
+		s := string(runes[start:end])
+		s = strings.ReplaceAll(s, "\u00a0", " ")
+		out = append(out, s)
+	}
+	return transfer.TextData(strings.Join(out, "\n"))
+}
+
+// codePreviewList renders syntax-highlighted, selectable code using a
+// virtualized ui.List so large C/header files only build visible lines per
+// frame while supporting both vertical and horizontal scrolling.
+func codePreviewList(c *ui.Context, state *ui.ListState, p palette, content, path string, maxLines int) {
+	if maxLines <= 0 {
+		maxLines = 1200
+	}
+	lines, maxCols, truncated := highlightedPreviewLines(content, path, maxLines, p)
+	totalRows := len(lines)
+	if truncated {
+		totalRows++
+	}
+	rowW := float32(maxCols)*7.8 + 80
+	if rowW < 300 {
+		rowW = 300
+	}
+	ui.List(c, state, totalRows, func(i int) {
+		if i >= len(lines) {
+			textT(c, fmtPreviewTruncated(maxLines)).FontSize(11).TextColor(p.Text3).Padding(4, 0).Unselectable()
+			return
+		}
+		spans := lines[i].spans
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			textT(c, fmtLineNo(i+1)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine().Unselectable()
+			if len(spans) == 0 {
+				ui.RichText(c, ui.Span{Text: " ", Color: p.Text2}).Font(monoFont).FontSize(12.2).SingleLine()
+				return
+			}
+			ui.RichText(c, spans...).Font(monoFont).FontSize(12.2).TextColor(p.Text2).SingleLine()
+		})
+	}).Grow(1).FillWidth().Gap(4).Padding(10, 12, 16, 12).RowWidth(rowW).Selectable().CopyData(codePreviewCopyData)
 }
 
 // codePreviewView renders syntax-highlighted, selectable code with line numbers.
@@ -903,45 +973,16 @@ func codePreviewView(c *ui.Context, p palette, content, path string, maxLines in
 	if maxLines <= 0 {
 		maxLines = 1200
 	}
-	lines, truncated := highlightedPreviewLines(content, path, maxLines)
-	ui.Column(c).Gap(4).FillWidth().Selectable().CopyData(func(parts []ui.SelectedText) transfer.Data {
-		out := make([]string, 0, len(parts))
-		for _, part := range parts {
-			runes := []rune(part.Text)
-			start, end := part.Start, part.End
-			if start < 0 {
-				start = 0
-			}
-			if end > len(runes) {
-				end = len(runes)
-			}
-			if start > end {
-				start, end = end, start
-			}
-			if start > len(runes) {
-				start = len(runes)
-			}
-			if end < 0 {
-				end = 0
-			}
-			s := string(runes[start:end])
-			s = strings.ReplaceAll(s, "\u00a0", " ")
-			out = append(out, s)
-		}
-		return transfer.TextData(strings.Join(out, "\n"))
-	}).Children(func() {
+	lines, _, truncated := highlightedPreviewLines(content, path, maxLines, p)
+	ui.Column(c).Gap(4).FillWidth().Selectable().CopyData(codePreviewCopyData).Children(func() {
 		for i, line := range lines {
 			lineNo := i + 1
-			toks := line.tokens
+			spans := line.spans
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				textT(c, fmtLineNo(lineNo)).Width(42).Font(monoFont).FontSize(11.3).TextColor(p.Text4).SingleLine().Unselectable()
-				if len(toks) == 0 {
+				if len(spans) == 0 {
 					ui.RichText(c, ui.Span{Text: " ", Color: p.Text2}).Font(monoFont).FontSize(12.2).SingleLine()
 					return
-				}
-				spans := make([]ui.Span, 0, len(toks))
-				for _, tk := range toks {
-					spans = append(spans, ui.Span{Text: tk.Text, Color: syntaxColor(p, tk.Kind), Font: monoFont, Size: 12.2})
 				}
 				ui.RichText(c, spans...).Font(monoFont).FontSize(12.2).TextColor(p.Text2).SingleLine()
 			})

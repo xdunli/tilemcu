@@ -608,12 +608,8 @@ func (a *App) sourceDialog(c *ui.Context, p palette) {
 					})
 				})
 			} else if a.sourcePreview {
-				ui.Box(c).Grow(1).FillWidth().Background(p.CodeBg).Clip().Children(func() {
-					ui.ScrollBoth(c).Fill().Children(func() {
-						ui.Column(c).Padding(12).Gap(0).Children(func() {
-							codePreviewView(c, p, a.sourceEdit, path, 5000)
-						})
-					})
+				ui.Column(c).Grow(1).FillWidth().Background(p.CodeBg).Clip().Children(func() {
+					codePreviewList(c.Key("source-dialog-preview:"+path), &a.sourceDialogListState, p, a.sourceEdit, path, 5000)
 				})
 			} else {
 				area := ui.TextArea(c, &a.sourceEdit).Grow(1).FillWidth().Font(monoFont).FontSize(12.5).Padding(12).Background(p.CodeBg).TextColor(p.Text).Label(T("源码内容"))

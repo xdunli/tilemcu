@@ -705,8 +705,8 @@ func (a *App) leftSidebarWith(c *ui.Context, p palette, width float32, mobile bo
 							activeBg = p.Surface3
 						}
 						btn = btn.Background(activeBg).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.20))
-					} else if btn.Hovered() {
-						btn = btn.Background(p.Hover)
+					} else {
+						hoverBg(btn, p.Hover, 7)
 					}
 					if btn.Clicked() {
 						a.leftTab = tb.idx
@@ -807,191 +807,7 @@ func (a *App) paletteTab(c *ui.Context, p palette) {
 		}
 	})
 	query := strings.ToLower(strings.TrimSpace(a.paletteSearch))
-	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		col := ui.Column(c).FillWidth().Gap(4).Padding(0, 2, 12, 2)
-		col = col.Children(func() {
-			if query == "" && a.uiMode != uiModePro {
-				if !a.paletteSimpleAll {
-					a.simplePaletteContent(c, p)
-					return
-				}
-				foldBack := iconButtonSmall(c, "arrow-up-s-line", "收起，只看常用功能", "回到常用功能列表；搜索仍可找到全部积木")
-				if foldBack.Clicked() {
-					a.paletteSimpleAll = false
-					a.paletteExpanded = ""
-				}
-			}
-			if query == "" {
-				if favs := a.favoritePaletteEntries(); len(favs) > 0 {
-					sectionLabel(c, p, "star-line", "常用积木", fmt.Sprintf("%d 个", len(favs)))
-					for _, fav := range favs {
-						a.paletteItem(c, p, fav.Type, fav.Module, fav.Label, fav.Hint, fav.Category)
-					}
-				}
-			}
-			if query != "" {
-				shown := 0
-				results := a.paletteSearchFor(query)
-				if matched := a.filteredSnippets(query); len(matched) > 0 {
-					sectionLabel(c, p, "stack-line", "我的代码片段", fmt.Sprintf("%d 个", len(matched)))
-					for _, sn := range matched {
-						a.snippetPaletteItem(c, p, sn)
-						shown++
-					}
-				}
-				modelResults := results.modelResults
-				if len(modelResults) > 0 {
-					sectionLabel(c, p, "stack-line", "型号专属积木", fmt.Sprintf("%d 个", len(modelResults)))
-					for _, def := range modelResults {
-						cat := "module:" + def.FamilyID
-						sub := def.FamilyName + " · " + def.FamilyIface + " · " + def.Description
-						if def.ModelKind == "component" {
-							if cs := ComponentByID(def.FamilyID); cs != nil {
-								cat = "component:" + cs.Group
-							}
-							sub = def.FamilyName + " · " + def.FamilyIface + " · 型号专属积木，固定型号 " + def.ModelName
-						} else {
-							sub = def.ModelVendor + " · " + def.FamilyIface + " · " + def.Description
-						}
-						a.paletteItem(c, p, def.Type, "", def.Name, sub, cat)
-						shown++
-					}
-				}
-				for _, def := range results.blocks {
-					sub := def.Category + " · " + blockDescription(def)
-					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
-					shown++
-				}
-				for _, m := range results.modules {
-					a.paletteModelGroup(c, p, m)
-					shown++
-				}
-				for _, cs := range results.components {
-					a.paletteComponentItem(c, p, cs)
-					shown++
-				}
-				if shown == 0 {
-					emptyHint := "没有匹配结果，换个关键词试试"
-					textT(c, emptyHint).FontSize(11.5).TextColor(p.Text3).Wrap().Padding(6, 8)
-				}
-				return
-			}
-			if len(a.snippets) > 0 {
-				sectionLabel(c, p, "stack-line", "我的代码片段", fmt.Sprintf("%d 个", len(a.snippets)))
-				limit := min(3, len(a.snippets))
-				for _, sn := range a.snippets[:limit] {
-					a.snippetPaletteItem(c, p, sn)
-				}
-				if len(a.snippets) > limit {
-					more := iconButtonSmall(c, "stack-line", fmt.Sprintf("查看全部 %d 个代码片段…", len(a.snippets)), "打开代码片段库")
-					if more.Clicked() {
-						a.openSnippetLibrary()
-					}
-				}
-			}
-			cats := []struct {
-				title  string
-				cat    string
-				icon   string
-				filter func(string) bool
-			}{
-				{CatBasic, CatBasic, "flow-chart", nil},
-				{CatPeripheral, CatPeripheral, "cpu-line", func(t string) bool {
-					return !isWirelessOpType(t) && !isATOpType(t) && !isComponentOpType(t)
-				}},
-				{"无线模块操作", CatPeripheral, "radar-line", isWirelessOpType},
-				{"串口中断与 AT 指令", CatPeripheral, "terminal-box-line", isATOpType},
-				{"传感器通用操作", CatPeripheral, "sensor-line", isComponentOpType},
-				{CatSignal, CatSignal, "waveform-line", nil},
-				{CatTool, CatTool, "tools-line", nil},
-				{CatConfig, CatConfig, "settings-3-line", nil},
-				{CatNative, CatNative, "braces-line", nil},
-			}
-			for _, cat := range cats {
-				hasAny := false
-				for _, def := range blockDefs {
-					if !def.Hidden && def.Category == cat.cat && (cat.filter == nil || cat.filter(def.Type)) {
-						hasAny = true
-						break
-					}
-				}
-				if !hasAny {
-					continue
-				}
-				sectionLabel(c, p, cat.icon, cat.title, "")
-				for _, def := range blockDefs {
-					if def.Hidden || def.Category != cat.cat || (cat.filter != nil && !cat.filter(def.Type)) {
-						continue
-					}
-					sub := blockDescription(def)
-					if isWirelessOpType(def.Type) {
-						sub = "通用操作 · " + sub
-					}
-					a.paletteItem(c, p, def.Type, "", def.Name, sub, def.Category)
-				}
-			}
-			// Multi-vendor wireless module library, every model expands to its own blocks.
-			modCats := []string{"lora", "lora_uart", "lorawan", "wifi", "nbiot", "cat1", "gsm", "ble", "gnss", "g24", "rf433", "uwb"}
-			visibleModules := ListModules()
-			for _, cat := range modCats {
-				mods := make([]ModuleSpec, 0)
-				for _, m := range visibleModules {
-					if m.Category == cat {
-						mods = append(mods, m)
-					}
-				}
-				if len(mods) == 0 {
-					continue
-				}
-				badgeText := fmt.Sprintf("%d 款", len(mods))
-				sectionLabel(c, p, moduleIconName(cat), ModuleCategoryLabel(cat)+" 模组", badgeText)
-				for _, m := range mods {
-					a.paletteModelGroup(c, p, m)
-				}
-			}
-			// Component / sensor / actuator / display library.
-			components := ListComponents()
-			if len(components) > 0 {
-				sectionLabel(c, p, "sensor-line", "传感器与元器件库", fmt.Sprintf("%d 类", len(components)))
-				groups := []string{}
-				for _, group := range ComponentGroups() {
-					for _, cs := range components {
-						if cs.Group == group {
-							groups = append(groups, group)
-							break
-						}
-					}
-				}
-				for _, group := range groups {
-					sectionLabel(c, p, componentGroupIconName(group), group, "")
-					for _, cs := range components {
-						if cs.Group != group {
-							continue
-						}
-						a.paletteComponentFamily(c, p, cs)
-					}
-				}
-			}
-		})
-		col = col.ContextMenu(func(m *ui.Menu) {
-			if menuItem(m, "search-line", "清空搜索关键词").Disabled(a.paletteSearch == "" && a.paletteSearchDraft == "").Chosen() {
-				a.clearPaletteSearch()
-			}
-			if menuItem(m, "arrow-up-s-line", "折叠已展开的型号 / 元器件分组").Disabled(a.paletteExpanded == "").Chosen() {
-				a.paletteExpanded = ""
-			}
-			m.Separator()
-			if menuItem(m, "book-open-line", "打开上手指南").Chosen() {
-				a.guideOpen = true
-			}
-			if menuItem(m, "stack-line", "打开代码片段库…").Chosen() {
-				a.openSnippetLibrary()
-			}
-			if menuItem(m, "layout-grid-line", "打开可视化画布").Chosen() {
-				a.centerTab = 0
-			}
-		})
-	})
+	a.renderPaletteList(c, p, query)
 }
 
 func totalModelBlockModels() int {
@@ -1047,11 +863,10 @@ func (a *App) paletteItemSized(c *ui.Context, p palette, kind, presetModule, lab
 		Tooltip(label + "\n点击添加或拖到画布")
 	if compact {
 		item = item.Height(34).Padding(4, 8).Gap(8).Radius(7)
+		hoverBg(item, p.Hover, 7)
 	} else {
 		item = item.Height(44).Padding(6, 8).Gap(8).Radius(8)
-	}
-	if item.Hovered() {
-		item = item.Background(p.Hover)
+		hoverBg(item, p.Hover, 8)
 	}
 	// Capture the palette row origin while the element is alive this pass; input
 	// callbacks run after the build and must not touch expired Elements.
@@ -1107,8 +922,8 @@ func (a *App) paletteExpandHeader(c *ui.Context, p palette, key, iconName, title
 	row := ui.ButtonBase(c).FillWidth().Height(48).Shrink(0).Padding(6, 8).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Border(1, p.Border).Background(p.Surface2)
 	if expanded {
 		row = row.Border(1, p.Accent).Background(p.AccentSoft)
-	} else if row.Hovered() {
-		row = row.Background(p.Hover)
+	} else {
+		hoverBg(row, p.Hover, 8)
 	}
 	if row.Clicked() {
 		if expanded {
@@ -1318,120 +1133,138 @@ func (a *App) routinesTab(c *ui.Context, p palette) {
 		textT(c, fmt.Sprintf("当前文件 %d / %d 个子程序画布", len(visible), len(a.proj.Routines))).FontSize(10.5).TextColor(p.Text3).Shrink(0).SingleLine()
 	}
 	ui.Box(c).Grow(1).FillWidth().Children(func() {
-		ui.Scroll(c).Fill().TrackScroll(&a.routineScroll).Children(func() {
-			ui.Column(c).FillWidth().Gap(5).Padding(0, 2, 52, 2).Children(func() {
-				for i, r := range visible {
-					routine := r
-					selected := routine.ID == a.curRoutineID
-					canMoveUp := i > 0 && visible[i-1].Pinned == routine.Pinned
-					canMoveDown := i+1 < len(visible) && visible[i+1].Pinned == routine.Pinned
-					row := ui.Row(c).FillWidth().Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-						a.routinePinButton(c, p, routine)
-						main := ui.ButtonBase(c).Grow(1).Padding(8, 9).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						if selected {
-							main = main.Background(p.AccentSoft)
-						} else if main.Hovered() {
-							main = main.Background(p.Hover)
-						}
-						if main.Clicked() {
-							a.selectRoutine(routine.ID)
-							if routine.Imported {
-								a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
-							}
-						}
-						main.Children(func() {
-							col := p.Accent
-							routineIcon := "function-line"
-							if routine.ID == a.proj.MainRoutine {
-								col = p.Success
-								routineIcon = "play-circle-line"
-							} else if routine.Imported {
-								col = p.Warn
-								routineIcon = "file-code-line"
-							}
-							ui.Box(c).Width(28).Height(28).Radius(7).Background(col.Alpha(0.14)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-								ui.Icon(c, remixIcon(routineIcon)).FontSize(15).TextColor(col)
-							})
-							ui.Column(c).Grow(1).Gap(1).Children(func() {
-								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-									textT(c, fitRunes(routine.Name, 18)).FontSize(12.5).TextColor(p.Text).SingleLine()
-									if routine.ID == a.proj.MainRoutine {
-										badge(c, p, "主程序", p.Success, p.SuccessSoft)
-									}
-									if routine.Imported {
-										badge(c, p, "导入", p.Warn, p.WarnSoft)
-									}
-								})
-								meta := fmt.Sprintf("%d 个块 · %d 条连线", len(routine.Blocks), len(routine.Edges))
-								if routine.SourceRef != "" {
-									meta = routine.SourceRef + " · " + meta
-								}
-								textT(c, meta).FontSize(10).TextColor(p.Text3).SingleLine()
-							})
-						})
-						if routine.ID != a.proj.MainRoutine {
-							del := iconButtonSmall(c, "delete-bin-line", "", "删除子程序画布")
-							if del.Clicked() {
-								a.deleteRoutineAction(routine.ID)
-							}
-						}
-					})
-					if a.routineRevealID == routine.ID {
-						row = row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
-						a.routineRevealID = ""
-					}
-					row = row.ContextMenu(func(m *ui.Menu) {
-						if menuItem(m, "layout-grid-line", "打开此画布").Chosen() {
-							a.selectRoutine(routine.ID)
-							a.centerTab = 0
-							if routine.Imported {
-								a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
-							}
-						}
-						if menuItem(m, "edit-line", "重命名画布…").Chosen() {
-							a.openRenameDialog("routine", routine.ID, routine.Name)
-						}
-						if menuItem(m, "file-copy-line", "复制为新子程序").Chosen() {
-							a.duplicateRoutineAction(routine.ID)
-						}
-						if menuItem(m, "clipboard-line", "复制子程序名称").Chosen() {
-							a.copyTextValue("子程序名称", routine.Name)
-						}
-						if routine.SourceRef != "" {
-							if menuItem(m, "file-code-line", "查看原函数源码").Chosen() {
-								a.openRoutineSource(routine)
-							}
-						}
-						m.Separator()
-						if routine.Pinned {
-							if menuItem(m, "star-fill", "取消置顶").Chosen() {
-								a.setRoutinePinned(routine.ID, false)
-							}
-						} else {
-							if menuItem(m, "star-line", "置顶").Chosen() {
-								a.setRoutinePinned(routine.ID, true)
-							}
-						}
-						if menuItem(m, "arrow-up-s-line", "上移一位").Disabled(!canMoveUp).Chosen() {
-							a.moveRoutineAction(routine.ID, -1)
-						}
-						if menuItem(m, "arrow-down-s-line", "下移一位").Disabled(!canMoveDown).Chosen() {
-							a.moveRoutineAction(routine.ID, 1)
-						}
-						m.Separator()
-						if menuItem(m, "delete-bin-line", "删除子程序画布").Danger().Disabled(routine.ID == a.proj.MainRoutine).Chosen() {
-							a.deleteRoutineAction(routine.ID)
-						}
-					})
-					_ = row
+		if a.routineRevealID != "" {
+			for i, r := range visible {
+				if r.ID == a.routineRevealID {
+					a.routineListState.ScrollTo(i, ui.Center)
+					break
 				}
-				if a.proj.ImportedFrom != "" {
-					ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
-						textT(c, "已导入工程").FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+			}
+			a.routineRevealID = ""
+		}
+		a.routineListState.Key = func(i int) any {
+			if i < len(visible) {
+				return visible[i].ID
+			}
+			return "imported-banner"
+		}
+		a.routineListState.Label = func(i int) string {
+			if i < len(visible) {
+				return visible[i].Name
+			}
+			return "已导入工程"
+		}
+		totalRows := len(visible)
+		if a.proj.ImportedFrom != "" {
+			totalRows++
+		}
+		ui.List(c.Key("routines-list"), &a.routineListState, totalRows, func(i int) {
+			if i >= len(visible) {
+				ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.Surface2).Border(1, p.Border).Children(func() {
+					textT(c, "已导入工程").FontSize(11).Bold().TextColor(p.Text2).SingleLine()
+				})
+				return
+			}
+			routine := visible[i]
+			selected := routine.ID == a.curRoutineID
+			canMoveUp := i > 0 && visible[i-1].Pinned == routine.Pinned
+			canMoveDown := i+1 < len(visible) && visible[i+1].Pinned == routine.Pinned
+			row := ui.Row(c).FillWidth().Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				a.routinePinButton(c, p, routine)
+				main := ui.ButtonBase(c).Grow(1).Padding(8, 9).Gap(8).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				if selected {
+					main = main.Background(p.AccentSoft)
+				} else {
+					hoverBg(main, p.Hover, 8)
+				}
+				if main.Clicked() {
+					a.selectRoutine(routine.ID)
+					if routine.Imported {
+						a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
+					}
+				}
+				main.Children(func() {
+					col := p.Accent
+					routineIcon := "function-line"
+					if routine.ID == a.proj.MainRoutine {
+						col = p.Success
+						routineIcon = "play-circle-line"
+					} else if routine.Imported {
+						col = p.Warn
+						routineIcon = "file-code-line"
+					}
+					ui.Box(c).Width(28).Height(28).Radius(7).Background(col.Alpha(0.14)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+						ui.Icon(c, remixIcon(routineIcon)).FontSize(15).TextColor(col)
 					})
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							textT(c, fitRunes(routine.Name, 18)).FontSize(12.5).TextColor(p.Text).SingleLine()
+							if routine.ID == a.proj.MainRoutine {
+								badge(c, p, "主程序", p.Success, p.SuccessSoft)
+							}
+							if routine.Imported {
+								badge(c, p, "导入", p.Warn, p.WarnSoft)
+							}
+						})
+						meta := fmt.Sprintf("%d 个块 · %d 条连线", len(routine.Blocks), len(routine.Edges))
+						if routine.SourceRef != "" {
+							meta = routine.SourceRef + " · " + meta
+						}
+						textT(c, meta).FontSize(10).TextColor(p.Text3).SingleLine()
+					})
+				})
+				if routine.ID != a.proj.MainRoutine {
+					del := iconButtonSmall(c, "delete-bin-line", "", "删除子程序画布")
+					if del.Clicked() {
+						a.deleteRoutineAction(routine.ID)
+					}
 				}
 			})
-		})
+			row = row.ContextMenu(func(m *ui.Menu) {
+				if menuItem(m, "layout-grid-line", "打开此画布").Chosen() {
+					a.selectRoutine(routine.ID)
+					a.centerTab = 0
+					if routine.Imported {
+						a.status = "导入函数画布：" + routine.Name + "（源码 " + routine.SourceRef + "）"
+					}
+				}
+				if menuItem(m, "edit-line", "重命名画布…").Chosen() {
+					a.openRenameDialog("routine", routine.ID, routine.Name)
+				}
+				if menuItem(m, "file-copy-line", "复制为新子程序").Chosen() {
+					a.duplicateRoutineAction(routine.ID)
+				}
+				if menuItem(m, "clipboard-line", "复制子程序名称").Chosen() {
+					a.copyTextValue("子程序名称", routine.Name)
+				}
+				if routine.SourceRef != "" {
+					if menuItem(m, "file-code-line", "查看原函数源码").Chosen() {
+						a.openRoutineSource(routine)
+					}
+				}
+				m.Separator()
+				if routine.Pinned {
+					if menuItem(m, "star-fill", "取消置顶").Chosen() {
+						a.setRoutinePinned(routine.ID, false)
+					}
+				} else {
+					if menuItem(m, "star-line", "置顶").Chosen() {
+						a.setRoutinePinned(routine.ID, true)
+					}
+				}
+				if menuItem(m, "arrow-up-s-line", "上移一位").Disabled(!canMoveUp).Chosen() {
+					a.moveRoutineAction(routine.ID, -1)
+				}
+				if menuItem(m, "arrow-down-s-line", "下移一位").Disabled(!canMoveDown).Chosen() {
+					a.moveRoutineAction(routine.ID, 1)
+				}
+				m.Separator()
+				if menuItem(m, "delete-bin-line", "删除子程序画布").Danger().Disabled(routine.ID == a.proj.MainRoutine).Chosen() {
+					a.deleteRoutineAction(routine.ID)
+				}
+			})
+			_ = row
+		}).Fill().TrackScroll(&a.routineScroll).Gap(5).Padding(0, 2, 52, 2)
 		a.routineLocateButton(c, p)
 	})
 }
@@ -1466,117 +1299,121 @@ func (a *App) sourcesTab(c *ui.Context, p palette) {
 		a.treeCollapsed = map[string]bool{}
 	}
 	textT(c, fmt.Sprintf("%d 个源码文件", len(paths))).FontSize(10.8).TextColor(p.Text3).Wrap()
-	tree := buildFileTree(paths, nil)
-	rows := []fileTreeRow{}
-	flattenFileTree(tree, a.treeCollapsed, "src:", 0, &rows)
-	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Gap(2).Padding(0, 4, 10, 4).Children(func() {
-			for _, row := range rows {
-				n := row.Node
-				pp := n.Path
-				indent := float32(row.Depth * 14)
-				if n.IsDir {
-					key := "src:" + pp
-					collapsed := a.treeCollapsed[key]
-					btn := ui.ButtonBase(c).FillWidth().Height(28).Shrink(0).Padding(3, 6).Radius(5).Cursor(ui.CursorPointer).Tooltip(pp)
-					if btn.Hovered() {
-						btn = btn.Background(p.Hover)
+	if a.sourceTreeCacheRows == nil || a.sourceTreeCacheProj != a.proj || a.sourceTreeCacheRev != a.projectRev || a.sourceTreeCacheCollapse != a.treeCollapseRev {
+		tree := buildFileTree(paths, nil)
+		rows := make([]fileTreeRow, 0, len(paths))
+		flattenFileTree(tree, a.treeCollapsed, "src:", 0, &rows)
+		a.sourceTreeCacheProj = a.proj
+		a.sourceTreeCacheRev = a.projectRev
+		a.sourceTreeCacheCollapse = a.treeCollapseRev
+		a.sourceTreeCacheRows = rows
+	}
+	rows := a.sourceTreeCacheRows
+	a.sourceTreeListState.Key = func(i int) any { return rows[i].Node.Path }
+	a.sourceTreeListState.Label = func(i int) string { return rows[i].Node.Name }
+	ui.List(c.Key("sources-list"), &a.sourceTreeListState, len(rows), func(i int) {
+		row := rows[i]
+		n := row.Node
+		pp := n.Path
+		indent := float32(row.Depth * 14)
+		if n.IsDir {
+			key := "src:" + pp
+			collapsed := a.treeCollapsed[key]
+			btn := ui.ButtonBase(c).FillWidth().Height(28).Shrink(0).Padding(3, 6).Radius(5).Cursor(ui.CursorPointer).Tooltip(pp)
+			hoverBg(btn, p.Hover, 5)
+			if btn.Clicked() {
+				a.treeCollapsed[key] = !collapsed
+				a.treeCollapseRev++
+			}
+			btn.Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					if indent > 0 {
+						ui.Box(c).Width(indent).Shrink(0)
 					}
-					if btn.Clicked() {
-						a.treeCollapsed[key] = !collapsed
+					chev := "arrow-down-s-line"
+					if collapsed {
+						chev = "arrow-right-s-line"
 					}
-					btn.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-							if indent > 0 {
-								ui.Box(c).Width(indent).Shrink(0)
-							}
-							chev := "arrow-down-s-line"
-							if collapsed {
-								chev = "arrow-right-s-line"
-							}
-							ui.Icon(c, remixIcon(chev)).FontSize(13).TextColor(p.Text3).Shrink(0)
-							folderIcon := "folder-open-line"
-							if collapsed {
-								folderIcon = "folder-3-line"
-							}
-							ui.Icon(c, remixIcon(folderIcon)).FontSize(14).TextColor(p.Accent).Shrink(0)
-							textT(c, n.Name).FontSize(11.3).Bold().TextColor(p.Text2).SingleLine().Grow(1)
-							badge(c, p, fmt.Sprintf("%d", n.Count), p.Text3, p.Surface2)
-						})
-					})
-					btn.ContextMenu(func(m *ui.Menu) {
-						label := "折叠文件夹"
-						if collapsed {
-							label = "展开文件夹"
-						}
-						if menuItem(m, "folder-3-line", label).Chosen() {
-							a.treeCollapsed[key] = !collapsed
-						}
-						if menuItem(m, "clipboard-line", "复制文件夹路径").Chosen() {
-							a.copyTextValue("源码文件夹路径", pp)
-						}
-					})
-					continue
-				}
-				_, isExtra := a.proj.ExtraSources[pp]
-				_, isText := a.proj.ImportedFiles[pp]
-				_, isBin := a.proj.ImportedBin[pp]
-				tag := "原工程"
-				tagCol := p.Text3
-				if isExtra {
-					tag = "新增"
-					tagCol = p.Accent
-				} else if isBin {
-					tag = "二进制"
-					tagCol = p.Warn
-				} else if !isText {
-					tag = "文件"
-				}
-				btn := ui.ButtonBase(c).FillWidth().Height(32).Shrink(0).Padding(4, 6).Radius(6).Cursor(ui.CursorPointer).Tooltip(pp)
-				if btn.Hovered() {
-					btn = btn.Background(p.Hover)
-				}
-				if btn.Clicked() {
-					a.openSourceFile(pp)
-				}
-				btn.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						if indent > 0 {
-							ui.Box(c).Width(indent).Shrink(0)
-						}
-						ui.Icon(c, remixIcon(fileIconForName(n.Name))).FontSize(14).TextColor(tagCol).Shrink(0)
-						textT(c, n.Name).FontSize(11.3).TextColor(p.Text2).SingleLine().Grow(1)
-						textT(c, tag).FontSize(9.2).TextColor(tagCol).Shrink(0)
-					})
+					ui.Icon(c, remixIcon(chev)).FontSize(13).TextColor(p.Text3).Shrink(0)
+					folderIcon := "folder-open-line"
+					if collapsed {
+						folderIcon = "folder-3-line"
+					}
+					ui.Icon(c, remixIcon(folderIcon)).FontSize(14).TextColor(p.Accent).Shrink(0)
+					textT(c, n.Name).FontSize(11.3).Bold().TextColor(p.Text2).SingleLine().Grow(1)
+					badge(c, p, fmt.Sprintf("%d", n.Count), p.Text3, p.Surface2)
 				})
-				btn = btn.ContextMenu(func(m *ui.Menu) {
-					if menuItem(m, "edit-line", "打开 / 编辑此源码").Chosen() {
-						a.openSourceFile(pp)
-					}
-					if isExtra {
-						if menuItem(m, "edit-line", "重命名新增文件…").Chosen() {
-							a.openRenameDialog("source", pp, strings.TrimPrefix(pp, "extra/"))
-						}
-					}
-					m.Separator()
-					if menuItem(m, "clipboard-line", "复制相对路径").Chosen() {
-						a.copyTextValue("源码相对路径", pp)
-					}
-					if menuItem(m, "file-copy-line", "复制文件名").Chosen() {
-						a.copyTextValue("源码文件名", filepath.Base(pp))
-					}
-					content := a.sourceContentForCopy(pp)
-					if menuItem(m, "braces-line", "复制文件内容").Disabled(content == "").Chosen() {
-						a.copyTextValue("文件内容", content)
-					}
-					m.Separator()
-					if menuItem(m, "delete-bin-line", "从工程移除引用（不删除磁盘文件，可撤销）").Danger().Chosen() {
-						a.removeSourceReferenceAction(pp)
-					}
-				})
+			})
+			btn.ContextMenu(func(m *ui.Menu) {
+				label := "折叠文件夹"
+				if collapsed {
+					label = "展开文件夹"
+				}
+				if menuItem(m, "folder-3-line", label).Chosen() {
+					a.treeCollapsed[key] = !collapsed
+					a.treeCollapseRev++
+				}
+				if menuItem(m, "clipboard-line", "复制文件夹路径").Chosen() {
+					a.copyTextValue("源码文件夹路径", pp)
+				}
+			})
+			return
+		}
+		_, isExtra := a.proj.ExtraSources[pp]
+		_, isText := a.proj.ImportedFiles[pp]
+		_, isBin := a.proj.ImportedBin[pp]
+		tag := "原工程"
+		tagCol := p.Text3
+		if isExtra {
+			tag = "新增"
+			tagCol = p.Accent
+		} else if isBin {
+			tag = "二进制"
+			tagCol = p.Warn
+		} else if !isText {
+			tag = "文件"
+		}
+		btn := ui.ButtonBase(c).FillWidth().Height(32).Shrink(0).Padding(4, 6).Radius(6).Cursor(ui.CursorPointer).Tooltip(pp)
+		hoverBg(btn, p.Hover, 6)
+		if btn.Clicked() {
+			a.openSourceFile(pp)
+		}
+		btn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				if indent > 0 {
+					ui.Box(c).Width(indent).Shrink(0)
+				}
+				ui.Icon(c, remixIcon(fileIconForName(n.Name))).FontSize(14).TextColor(tagCol).Shrink(0)
+				textT(c, n.Name).FontSize(11.3).TextColor(p.Text2).SingleLine().Grow(1)
+				textT(c, tag).FontSize(9.2).TextColor(tagCol).Shrink(0)
+			})
+		})
+		btn = btn.ContextMenu(func(m *ui.Menu) {
+			if menuItem(m, "edit-line", "打开 / 编辑此源码").Chosen() {
+				a.openSourceFile(pp)
+			}
+			if isExtra {
+				if menuItem(m, "edit-line", "重命名新增文件…").Chosen() {
+					a.openRenameDialog("source", pp, strings.TrimPrefix(pp, "extra/"))
+				}
+			}
+			m.Separator()
+			if menuItem(m, "clipboard-line", "复制相对路径").Chosen() {
+				a.copyTextValue("源码相对路径", pp)
+			}
+			if menuItem(m, "file-copy-line", "复制文件名").Chosen() {
+				a.copyTextValue("源码文件名", filepath.Base(pp))
+			}
+			content := a.sourceContentForCopy(pp)
+			if menuItem(m, "braces-line", "复制文件内容").Disabled(content == "").Chosen() {
+				a.copyTextValue("文件内容", content)
+			}
+			m.Separator()
+			if menuItem(m, "delete-bin-line", "从工程移除引用（不删除磁盘文件，可撤销）").Danger().Chosen() {
+				a.removeSourceReferenceAction(pp)
 			}
 		})
-	})
+	}).Grow(1).FillWidth().Gap(2).Padding(0, 4, 10, 4)
 }
 
 // ---- Center area ----
@@ -2474,11 +2311,11 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 					})
 				}
 			})
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				if a.treeCollapsed == nil {
-					a.treeCollapsed = map[string]bool{}
-				}
-				rows := []fileTreeRow{}
+			if a.treeCollapsed == nil {
+				a.treeCollapsed = map[string]bool{}
+			}
+			if a.genTreeCacheRows == nil || a.genTreeCacheProj != a.proj || a.genTreeCacheRev != a.projectRev || a.genTreeCacheCollapse != a.treeCollapseRev || a.genTreeCacheFilter != filterText {
+				rows := make([]fileTreeRow, 0, len(visiblePaths))
 				if filterText != "" {
 					for _, pp := range visiblePaths {
 						rows = append(rows, fileTreeRow{Node: &fileTreeNode{Name: pp, Path: pp}, Depth: 0})
@@ -2487,110 +2324,118 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 					tree := buildFileTree(paths, preferred)
 					flattenFileTree(tree, a.treeCollapsed, "gen:", 0, &rows)
 				}
-				if filterText != "" && len(rows) == 0 {
-					ui.Column(c).FillWidth().Padding(18, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, remixIcon("search-line")).FontSize(22).TextColor(alphaColor(p.Text3, 0.7)).Shrink(0)
-						textT(c, "没有匹配的生成文件").FontSize(11.5).TextColor(p.Text3).SingleLine()
-					})
-				}
-				ui.Column(c).FillWidth().Gap(2).Padding(0, 8, 12, 8).Children(func() {
-					for _, row := range rows {
-						n := row.Node
-						pp := n.Path
-						indent := float32(row.Depth * 12)
-						if n.IsDir {
-							key := "gen:" + pp
-							collapsed := a.treeCollapsed[key]
-							item := ui.ButtonBase(c).FillWidth().Height(28).Shrink(0).Padding(3, 6).Radius(6).Cursor(ui.CursorPointer).Tooltip(pp + " · 文件夹（点击折叠/展开）")
-							if item.Hovered() {
-								item = item.Background(p.Hover)
-							}
-							if item.Clicked() {
-								a.treeCollapsed[key] = !collapsed
-							}
-							item.Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-									if indent > 0 {
-										ui.Box(c).Width(indent).Shrink(0)
-									}
-									chev := "arrow-down-s-line"
-									if collapsed {
-										chev = "arrow-right-s-line"
-									}
-									ui.Icon(c, remixIcon(chev)).FontSize(13).TextColor(p.Text3).Shrink(0)
-									folderIcon := "folder-open-line"
-									if collapsed {
-										folderIcon = "folder-3-line"
-									}
-									ui.Icon(c, remixIcon(folderIcon)).FontSize(14).TextColor(p.Text3).Shrink(0)
-									textT(c, n.Name).FontSize(11).Bold().TextColor(p.Text2).SingleLine().Grow(1)
-									textT(c, fmt.Sprintf("%d", n.Count)).FontSize(9.2).TextColor(p.Text4).Shrink(0)
-								})
-							})
-							item = item.ContextMenu(func(m *ui.Menu) {
-								label := "折叠文件夹"
-								if collapsed {
-									label = "展开文件夹"
-								}
-								if menuItem(m, "folder-3-line", label).Chosen() {
-									a.treeCollapsed[key] = !collapsed
-								}
-								if menuItem(m, "clipboard-line", "复制文件夹路径").Chosen() {
-									a.copyTextValue("生成文件夹路径", pp)
-								}
-							})
-							continue
-						}
-						selected := pp == a.genFile
-						item := ui.ButtonBase(c).FillWidth().Height(30).Shrink(0).Padding(4, 6).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(pp)
-						if selected {
-							item = item.Background(p.AccentSoft)
-						} else if item.Hovered() {
-							item = item.Background(p.Hover)
-						}
+				a.genTreeCacheProj = a.proj
+				a.genTreeCacheRev = a.projectRev
+				a.genTreeCacheCollapse = a.treeCollapseRev
+				a.genTreeCacheFilter = filterText
+				a.genTreeCacheRows = rows
+			}
+			rows := a.genTreeCacheRows
+			if filterText != "" && len(rows) == 0 {
+				ui.Column(c).Grow(1).FillWidth().Padding(18, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, remixIcon("search-line")).FontSize(22).TextColor(alphaColor(p.Text3, 0.7)).Shrink(0)
+					textT(c, "没有匹配的生成文件").FontSize(11.5).TextColor(p.Text3).SingleLine()
+				})
+			} else {
+				a.genTreeListState.Key = func(i int) any { return rows[i].Node.Path }
+				a.genTreeListState.Label = func(i int) string { return rows[i].Node.Name }
+				ui.List(c.Key("gen-files-list"), &a.genTreeListState, len(rows), func(i int) {
+					row := rows[i]
+					n := row.Node
+					pp := n.Path
+					indent := float32(row.Depth * 12)
+					if n.IsDir {
+						key := "gen:" + pp
+						collapsed := a.treeCollapsed[key]
+						item := ui.ButtonBase(c).FillWidth().Height(28).Shrink(0).Padding(3, 6).Radius(6).Cursor(ui.CursorPointer).Tooltip(pp + " · 文件夹（点击折叠/展开）")
+						hoverBg(item, p.Hover, 6)
 						if item.Clicked() {
-							a.genFile = pp
+							a.treeCollapsed[key] = !collapsed
+							a.treeCollapseRev++
 						}
 						item.Children(func() {
-							fileIcon := fileIconForName(n.Name)
-							iconCol := p.Text3
-							if selected {
-								iconCol = p.Accent
-							}
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 								if indent > 0 {
 									ui.Box(c).Width(indent).Shrink(0)
 								}
-								ui.Icon(c, remixIcon(fileIcon)).FontSize(14).TextColor(iconCol).Shrink(0)
-								textT(c, n.Name).FontSize(11).TextColor(p.Text2).SingleLine().Grow(1)
+								chev := "arrow-down-s-line"
+								if collapsed {
+									chev = "arrow-right-s-line"
+								}
+								ui.Icon(c, remixIcon(chev)).FontSize(13).TextColor(p.Text3).Shrink(0)
+								folderIcon := "folder-open-line"
+								if collapsed {
+									folderIcon = "folder-3-line"
+								}
+								ui.Icon(c, remixIcon(folderIcon)).FontSize(14).TextColor(p.Text3).Shrink(0)
+								textT(c, n.Name).FontSize(11).Bold().TextColor(p.Text2).SingleLine().Grow(1)
+								textT(c, fmt.Sprintf("%d", n.Count)).FontSize(9.2).TextColor(p.Text4).Shrink(0)
 							})
 						})
 						item = item.ContextMenu(func(m *ui.Menu) {
-							if menuItem(m, "file-text-line", "查看此生成文件").Chosen() {
-								a.genFile = pp
+							label := "折叠文件夹"
+							if collapsed {
+								label = "展开文件夹"
 							}
-							m.Separator()
-							if menuItem(m, "file-copy-line", "复制文件路径").Chosen() {
-								a.copyTextValue("生成文件路径", pp)
+							if menuItem(m, "folder-3-line", label).Chosen() {
+								a.treeCollapsed[key] = !collapsed
+								a.treeCollapseRev++
 							}
-							if menuItem(m, "clipboard-line", "复制文件内容").Chosen() {
-								a.copyTextValue("生成文件内容", byPath[pp])
-							}
-							if menuItem(m, "information-line", "复制文件摘要").Chosen() {
-								content := byPath[pp]
-								a.copyTextValue("生成文件摘要", fmt.Sprintf("%s · %d 行 · %d 字节", pp, strings.Count(content, "\n")+1, len(content)))
-							}
-							m.Separator()
-							if menuItem(m, "file-download-line", "下载此生成文件").Chosen() {
-								a.downloadGeneratedFile(pp)
-							}
-							if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
-								a.openExportDialog()
+							if menuItem(m, "clipboard-line", "复制文件夹路径").Chosen() {
+								a.copyTextValue("生成文件夹路径", pp)
 							}
 						})
+						return
 					}
-				})
-			})
+					selected := pp == a.genFile
+					item := ui.ButtonBase(c).FillWidth().Height(30).Shrink(0).Padding(4, 6).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(pp)
+					if selected {
+						item = item.Background(p.AccentSoft)
+					} else {
+						hoverBg(item, p.Hover, 6)
+					}
+					if item.Clicked() {
+						a.genFile = pp
+					}
+					item.Children(func() {
+						fileIcon := fileIconForName(n.Name)
+						iconCol := p.Text3
+						if selected {
+							iconCol = p.Accent
+						}
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+							if indent > 0 {
+								ui.Box(c).Width(indent).Shrink(0)
+							}
+							ui.Icon(c, remixIcon(fileIcon)).FontSize(14).TextColor(iconCol).Shrink(0)
+							textT(c, n.Name).FontSize(11).TextColor(p.Text2).SingleLine().Grow(1)
+						})
+					})
+					item = item.ContextMenu(func(m *ui.Menu) {
+						if menuItem(m, "file-text-line", "查看此生成文件").Chosen() {
+							a.genFile = pp
+						}
+						m.Separator()
+						if menuItem(m, "file-copy-line", "复制文件路径").Chosen() {
+							a.copyTextValue("生成文件路径", pp)
+						}
+						if menuItem(m, "clipboard-line", "复制文件内容").Chosen() {
+							a.copyTextValue("生成文件内容", byPath[pp])
+						}
+						if menuItem(m, "information-line", "复制文件摘要").Chosen() {
+							content := byPath[pp]
+							a.copyTextValue("生成文件摘要", fmt.Sprintf("%s · %d 行 · %d 字节", pp, strings.Count(content, "\n")+1, len(content)))
+						}
+						m.Separator()
+						if menuItem(m, "file-download-line", "下载此生成文件").Chosen() {
+							a.downloadGeneratedFile(pp)
+						}
+						if menuItem(m, "settings-3-line", "导出设置（目标 / 目录）…").Disabled(a.dialogBusy).Chosen() {
+							a.openExportDialog()
+						}
+					})
+				}).Grow(1).FillWidth().Gap(2).Padding(0, 8, 12, 8)
+			}
 		})
 		ui.Box(c).Width(1).FillHeight().Background(p.Border)
 		// Code view.
@@ -2616,11 +2461,7 @@ func (a *App) codeTab(c *ui.Context, p palette) {
 				})
 			}
 			content := byPath[a.genFile]
-			ui.ScrollBoth(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).Padding(10, 12, 16, 12).Gap(0).Children(func() {
-					codePreviewView(c, p, content, a.genFile, 1200)
-				})
-			})
+			codePreviewList(c.Key("code-preview:"+a.genFile), &a.codePreviewListState, p, content, a.genFile, 1200)
 		})
 	})
 }
@@ -2659,11 +2500,7 @@ func (a *App) businessTab(c *ui.Context, p palette) {
 				content = "/* 暂无业务代码 */"
 			}
 			ui.Column(c).Grow(1).FillWidth().Background(p.CodeBg).Radius(8).Border(1, p.Border).Children(func() {
-				ui.ScrollBoth(c).Grow(1).FillWidth().Children(func() {
-					ui.Column(c).Padding(12).Gap(0).Children(func() {
-						codePreviewView(c, p, content, "business.c", 2000)
-					})
-				})
+				codePreviewList(c.Key("business-preview"), &a.businessPreviewListState, p, content, "business.c", 2000)
 			})
 		} else {
 			ta := ui.TextArea(c, &a.businessEdit).Grow(1).FillWidth().Font(monoFont).FontSize(12.5).Background(p.CodeBg).TextColor(p.Text).Padding(12).Label(T("业务代码"))
@@ -2885,7 +2722,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 								*pb = ""
 							}
 						})
-						candidates := a.proj.VariableCandidates()
+						candidates := a.variableCandidatesForUI()
 						if len(candidates) > 0 {
 							pick := a.varPickBuffer(b, pd)
 							const manualLabel = "手动输入 / 自定义"
@@ -2994,7 +2831,7 @@ func (a *App) inspectorSection(c *ui.Context, p palette) {
 						a.openBatchPinDialog()
 					}
 				} else {
-					n := len(SelectSimilarBlockIDs(r, b.ID))
+					n := a.similarBlockCountForUI(r, b.ID)
 					similar := iconButtonCompact(c, "shape-line", fmt.Sprintf("选择同类积木（%d）", n), "选中本画布中与当前积木同型号 / 同类型的全部积木").FillWidth()
 					if similar.Clicked() {
 						a.selectSimilarBlocksAction()
@@ -3294,6 +3131,51 @@ func (a *App) pinUsageList(c *ui.Context, p palette) {
 	a.pinUsageListWithUses(c, p, a.pinUsesForUI())
 }
 
+func (a *App) renderPinUsageRow(c *ui.Context, p palette, use PinUse) {
+	row := ui.ButtonBase(c).FillWidth().Height(32).Shrink(0).Padding(4, 6).Gap(8).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("点击定位到「" + use.RoutineName + " / " + use.BlockLabel + "」")
+	hoverBg(row, p.Hover, 6)
+	if row.Clicked() {
+		a.gotoBlock(use.RoutineID, use.BlockID)
+	}
+	row = row.ContextMenu(func(m *ui.Menu) {
+		if menuItem(m, "map-pin-line", "定位到代码块").Chosen() {
+			a.gotoBlock(use.RoutineID, use.BlockID)
+		}
+		m.Separator()
+		if menuItem(m, "clipboard-line", "复制引脚名").Chosen() {
+			a.copyTextValue("引脚名", use.Pin)
+		}
+		if menuItem(m, "file-copy-line", "复制占用描述").Chosen() {
+			a.copyTextValue("引脚占用描述", fmt.Sprintf("%s · %s · %s / %s", use.Pin, use.Role, use.RoutineName, use.BlockLabel))
+		}
+	})
+	row.Children(func() {
+		textT(c, use.Pin).Font(monoFont).FontSize(11).Bold().TextColor(p.Accent).Width(62).SingleLine()
+		ui.Column(c).Grow(1).Gap(0).Children(func() {
+			textT(c, use.Role).FontSize(11).TextColor(p.Text2).SingleLine()
+			textT(c, use.RoutineName+" · "+use.BlockLabel).FontSize(9.8).TextColor(p.Text3).SingleLine()
+		})
+	})
+}
+
+func (a *App) pinUsageVirtualList(c *ui.Context, p palette) {
+	uses := a.pinUsesForUI()
+	if len(uses) == 0 {
+		ui.Column(c).Grow(1).FillWidth().Padding(10).Children(func() {
+			textT(c, "暂无引脚占用").FontSize(11).TextColor(p.Text3).SingleLine()
+		})
+		return
+	}
+	a.pinUseListState.Key = func(i int) any {
+		u := uses[i]
+		return u.RoutineID + ":" + u.BlockID + ":" + u.Pin + ":" + u.Role
+	}
+	a.pinUseListState.Label = func(i int) string { return uses[i].Pin + " " + uses[i].Role }
+	ui.List(c.Key("pin-usage-list"), &a.pinUseListState, len(uses), func(i int) {
+		a.renderPinUsageRow(c, p, uses[i])
+	}).Grow(1).FillWidth().Gap(3).Padding(10)
+}
+
 func (a *App) pinUsageListWithUses(c *ui.Context, p palette, uses []PinUse) {
 	if len(uses) == 0 {
 		textT(c, "暂无引脚占用").FontSize(11).TextColor(p.Text3).SingleLine()
@@ -3301,33 +3183,7 @@ func (a *App) pinUsageListWithUses(c *ui.Context, p palette, uses []PinUse) {
 	}
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
 		for _, u := range uses {
-			use := u
-			row := ui.ButtonBase(c).FillWidth().Height(32).Shrink(0).Padding(4, 6).Gap(8).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("点击定位到「" + use.RoutineName + " / " + use.BlockLabel + "」")
-			if row.Hovered() {
-				row = row.Background(p.Hover)
-			}
-			if row.Clicked() {
-				a.gotoBlock(use.RoutineID, use.BlockID)
-			}
-			row = row.ContextMenu(func(m *ui.Menu) {
-				if menuItem(m, "map-pin-line", "定位到代码块").Chosen() {
-					a.gotoBlock(use.RoutineID, use.BlockID)
-				}
-				m.Separator()
-				if menuItem(m, "clipboard-line", "复制引脚名").Chosen() {
-					a.copyTextValue("引脚名", use.Pin)
-				}
-				if menuItem(m, "file-copy-line", "复制占用描述").Chosen() {
-					a.copyTextValue("引脚占用描述", fmt.Sprintf("%s · %s · %s / %s", use.Pin, use.Role, use.RoutineName, use.BlockLabel))
-				}
-			})
-			row.Children(func() {
-				textT(c, use.Pin).Font(monoFont).FontSize(11).Bold().TextColor(p.Accent).Width(62).SingleLine()
-				ui.Column(c).Grow(1).Gap(0).Children(func() {
-					textT(c, use.Role).FontSize(11).TextColor(p.Text2).SingleLine()
-					textT(c, use.RoutineName+" · "+use.BlockLabel).FontSize(9.8).TextColor(p.Text3).SingleLine()
-				})
-			})
+			a.renderPinUsageRow(c, p, u)
 		}
 	})
 }
@@ -3370,8 +3226,16 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 			iconBadge(c, "information-line", fmt.Sprintf("建议 %d", infos), p.Accent, p.AccentSoft)
 		}
 	})
+	const issueDefaultPage = 25
+	shown := a.issueShown
+	if shown <= 0 {
+		shown = issueDefaultPage
+	}
+	if shown > len(issues) {
+		shown = len(issues)
+	}
 	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		for _, issue := range issues {
+		for _, issue := range issues[:shown] {
 			iss := issue
 			bg := p.Surface2
 			border := p.Border
@@ -3465,6 +3329,13 @@ func (a *App) issueSection(c *ui.Context, p palette) {
 					}
 				}
 			})
+		}
+		if len(issues) > shown {
+			rem := len(issues) - shown
+			moreBtn := iconButtonCompact(c, "arrow-down-s-line", fmt.Sprintf("展开更多建议（还有 %d 条）", rem), "展开后续体检建议").FillWidth()
+			if moreBtn.Clicked() {
+				a.issueShown = shown + 50
+			}
 		}
 	})
 }

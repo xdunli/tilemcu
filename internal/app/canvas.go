@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -351,28 +352,63 @@ func edgeCurveHitsRect(r *Routine, e Edge, minX, minY, maxX, maxY float32) bool 
 }
 
 func fitRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
 		return s
 	}
-	if max <= 1 {
-		return string(r[:max])
+	n := 0
+	cut := 0
+	for i := range s {
+		if n == max-1 {
+			cut = i
+		}
+		if n == max {
+			if max <= 1 {
+				return s[:i]
+			}
+			return s[:cut] + "…"
+		}
+		n++
 	}
-	return string(r[:max-1]) + "…"
+	return s
+}
+
+func runeApproxWidth(r rune) float32 {
+	switch {
+	case r == ' ':
+		return 0.34
+	case r < 128:
+		return 0.58
+	default:
+		return 1.0
+	}
 }
 
 func fitRunesWidth(s string, maxW, fontSize float32) string {
-	if approxTextWidth(s, fontSize) <= maxW {
+	if s == "" || fontSize <= 0 {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && approxTextWidth(string(r)+"…", fontSize) > maxW {
-		r = r[:len(r)-1]
+	maxEm := maxW / fontSize
+	ellipsisEm := float32(1.0)
+	var w float32
+	cut := 0
+	for i, r := range s {
+		rw := runeApproxWidth(r)
+		if w+rw <= maxEm {
+			if w+rw+ellipsisEm <= maxEm {
+				cut = i + utf8.RuneLen(r)
+			}
+			w += rw
+			continue
+		}
+		if cut == 0 {
+			return "…"
+		}
+		return s[:cut] + "…"
 	}
-	if len(r) == 0 {
-		return "…"
-	}
-	return string(r) + "…"
+	return s
 }
 
 // approxTextWidth estimates rendered width: CJK glyphs are square, Latin and
@@ -381,14 +417,7 @@ func fitRunesWidth(s string, maxW, fontSize float32) string {
 func approxTextWidth(s string, fontSize float32) float32 {
 	var w float32
 	for _, r := range s {
-		switch {
-		case r == ' ':
-			w += 0.34
-		case r < 128:
-			w += 0.58
-		default:
-			w += 1.0
-		}
+		w += runeApproxWidth(r)
 	}
 	return w * fontSize
 }
@@ -458,16 +487,88 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		return
 	}
 
+	// Reuse an O(1) block lookup map on App instead of O(N) scanning
+	// route.Blocks twice per edge or allocating a fresh map every frame.
+	var blockByID map[string]*Block
+	if len(route.Edges) > 0 || len(route.Blocks) > 8 {
+		if a.canvasBlockMap == nil {
+			a.canvasBlockMap = make(map[string]*Block, len(route.Blocks))
+		} else {
+			clear(a.canvasBlockMap)
+		}
+		for _, b := range route.Blocks {
+			if b != nil {
+				a.canvasBlockMap[b.ID] = b
+			}
+		}
+		blockByID = a.canvasBlockMap
+	}
+	lookupBlock := func(id string) *Block {
+		if blockByID != nil {
+			return blockByID[id]
+		}
+		return route.BlockByID(id)
+	}
+
+	// Reusable paths avoid per-edge slice allocations during paint.
+	var edgePath, headPath ui.Path
+	// World-space viewport bounds with generous margin for fast edge culling.
+	viewMinWX, viewMinWY := a.screenToWorld(-120, -120)
+	viewMaxWX, viewMaxWY := a.screenToWorld(w+120, h+120)
+	edgePadW := float32(blockWidth + 120)
+	// Level-of-detail thresholds when zoomed far out over large graphs.
+	// computeFit clamps huge canvases to z = 0.30, so <= 0.35 catches fit-all view.
+	lodSimpleEdges := z <= 0.36
+	lodSkipPorts := z <= 0.32
+	lodCompactText := z <= 0.36
+	lodSkipFooter := z <= 0.48
+
 	// Edges (drawn beneath blocks).
 	for _, e := range route.Edges {
-		fb, tb := route.BlockByID(e.From), route.BlockByID(e.To)
+		fb, tb := lookupBlock(e.From), lookupBlock(e.To)
 		if fb == nil || tb == nil {
 			continue
 		}
-		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
-		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
-		fdx, fdy, ok3 := portWorldDir(fb, BlockDefByType(fb.Type), true, e.FromPort)
-		tdx, tdy, ok4 := portWorldDir(tb, BlockDefByType(tb.Type), false, e.ToPort)
+		// Fast world-space AABB cull before port/Bezier math.
+		if (fb.X+edgePadW < viewMinWX && tb.X+edgePadW < viewMinWX) ||
+			(fb.X-edgePadW > viewMaxWX && tb.X-edgePadW > viewMaxWX) ||
+			(fb.Y+edgePadW < viewMinWY && tb.Y+edgePadW < viewMinWY) ||
+			(fb.Y-edgePadW > viewMaxWY && tb.Y-edgePadW > viewMaxWY) {
+			continue
+		}
+		col := pal.Edge
+		ew := float32(2.2) * z
+		if ew < 1.4 {
+			ew = 1.4
+		}
+		if e.ID == a.selectedEdgeID || a.isEdgeSelected(e.ID) {
+			col = pal.EdgeSelected
+			ew = float32(3.2) * z
+			if ew < 2.2 {
+				ew = 2.2
+			}
+		}
+		if e.FromPort == "exit" || e.FromPort == "false" {
+			col = alphaColor(col, 0.72)
+		}
+		if lodSimpleEdges {
+			// When zoomed far out, draw a direct line between block centers to
+			// avoid flattening hundreds of tiny Bezier curves & arrowheads.
+			fcx, fcy := blockCenter(fb)
+			tcx, tcy := blockCenter(tb)
+			x1, y1 := a.worldToScreen(fcx, fcy)
+			x2, y2 := a.worldToScreen(tcx, tcy)
+			if max(x1, x2) < -40 || min(x1, x2) > w+40 || max(y1, y2) < -40 || min(y1, y2) > h+40 {
+				continue
+			}
+			p.Line(x1, y1, x2, y2, ew, col)
+			continue
+		}
+		fdef, tdef := BlockDefByType(fb.Type), BlockDefByType(tb.Type)
+		fx, fy, ok1 := portWorldPos(fb, fdef, true, e.FromPort)
+		tx, ty, ok2 := portWorldPos(tb, tdef, false, e.ToPort)
+		fdx, fdy, ok3 := portWorldDir(fb, fdef, true, e.FromPort)
+		tdx, tdy, ok4 := portWorldDir(tb, tdef, false, e.ToPort)
 		if !ok1 || !ok2 || !ok3 || !ok4 {
 			continue
 		}
@@ -483,25 +584,10 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		if maxX < -40 || minX > w+40 || maxY < -40 || minY > h+40 {
 			continue
 		}
-		col := pal.Edge
-		w := float32(2.2) * z
-		if w < 1.4 {
-			w = 1.4
-		}
-		if e.ID == a.selectedEdgeID || a.isEdgeSelected(e.ID) {
-			col = pal.EdgeSelected
-			w = float32(3.2) * z
-			if w < 2.2 {
-				w = 2.2
-			}
-		}
-		if e.FromPort == "exit" || e.FromPort == "false" {
-			col = alphaColor(col, 0.72)
-		}
-		var path ui.Path
-		path.MoveTo(x1, y1)
-		path.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
-		p.StrokePath(&path, w, col)
+		edgePath.Reset()
+		edgePath.MoveTo(x1, y1)
+		edgePath.CubeTo(c1x, c1y, c2x, c2y, x2, y2)
+		p.StrokePath(&edgePath, ew, col)
 		// Arrowhead at the target input, oriented along the curve's final
 		// tangent so it points into the port from any of the four sides.
 		aw := float32(9) * z
@@ -518,12 +604,12 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		tipX, tipY := x2-ux*aw*0.22, y2-uy*aw*0.22
 		baseX, baseY := tipX-ux*aw, tipY-uy*aw
 		px, py := -uy, ux
-		var head ui.Path
-		head.MoveTo(tipX, tipY)
-		head.LineTo(baseX+px*ah, baseY+py*ah)
-		head.LineTo(baseX-px*ah, baseY-py*ah)
-		head.Close()
-		p.FillPath(&head, col)
+		headPath.Reset()
+		headPath.MoveTo(tipX, tipY)
+		headPath.LineTo(baseX+px*ah, baseY+py*ah)
+		headPath.LineTo(baseX-px*ah, baseY-py*ah)
+		headPath.Close()
+		p.FillPath(&headPath, col)
 	}
 
 	// Linking preview.
@@ -621,58 +707,83 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 			}
 			p.Fill(ui.Rect{X: sx, Y: sy + 8*z, W: stripW, H: sh - 16*z}, blockCol, stripW/2)
 
-			// Ports are drawn in the card's local coordinates; the painter
-			// transform rotates the circles together with the card shell.
-			drawPortDots := func(output bool) {
-				ports := def.Inputs
-				if output {
-					ports = def.Outputs
+			// Ports are drawn with SDF rounded rects (radius = pr) instead of
+			// Bezier Path.Circle flattening: visually identical circles with
+			// zero path tessellation cost.
+			if !lodSkipPorts {
+				drawPortDots := func(output bool) {
+					ports := def.Inputs
+					if output {
+						ports = def.Outputs
+					}
+					for _, port := range ports {
+						lx, ly, ok := portLocalPos(def, output, port.ID)
+						if !ok {
+							continue
+						}
+						psx, psy := sx+lx*z, sy+ly*z
+						hot := false
+						if output == !a.linkAnchorOutput && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
+							hot = true
+						}
+						pr := float32(5.2) * z
+						if pr < 3 {
+							pr = 3
+						}
+						fill := pal.CanvasBg
+						stroke := pal.Edge
+						if selected {
+							stroke = pal.Accent
+						}
+						if hot {
+							fill = pal.Accent
+							stroke = pal.Accent
+							pr *= 1.35
+						}
+						prRect := ui.Rect{X: psx - pr, Y: psy - pr, W: pr * 2, H: pr * 2}
+						p.Fill(prRect, fill, pr)
+						p.Stroke(prRect, stroke, pr, 1.8*z+0.4)
+					}
 				}
-				for _, port := range ports {
-					lx, ly, ok := portLocalPos(def, output, port.ID)
-					if !ok {
-						continue
-					}
-					psx, psy := sx+lx*z, sy+ly*z
-					hot := false
-					if output == !a.linkAnchorOutput && a.linkFromID != "" && a.linkHoverID == b.ID && a.linkHoverPort == port.ID {
-						hot = true
-					}
-					pr := float32(5.2) * z
-					if pr < 3 {
-						pr = 3
-					}
-					fill := pal.CanvasBg
-					stroke := pal.Edge
-					if selected {
-						stroke = pal.Accent
-					}
-					if hot {
-						fill = pal.Accent
-						stroke = pal.Accent
-						pr *= 1.35
-					}
-					var cpath ui.Path
-					cpath.Circle(psx, psy, pr)
-					p.FillPath(&cpath, fill)
-					p.StrokePath(&cpath, 1.8*z+0.4, stroke)
-				}
+				drawPortDots(false)
+				drawPortDots(true)
 			}
-			drawPortDots(false)
-			drawPortDots(true)
 		}
 
 		drawUprightText := func() {
+			if lodCompactText {
+				// Birds-eye zoom: draw only a compact title if the card is wide
+				// enough to fit readable text; smaller tiles stay crisp solid cards.
+				if sw < 56 {
+					return
+				}
+				sx, sy := centerX-sw/2, centerY-sh/2
+				title := BlockLabel(b, a.proj)
+				titleSize := float32(14.5) * z
+				if titleSize < 7.5 {
+					titleSize = 7.5
+				}
+				title = fitRunesWidth(title, sw-10, titleSize)
+				titleCol := pal.Text
+				if muted {
+					titleCol = pal.Text3
+				}
+				p.Text(sx+6, sy+max(float32(2), (sh-titleSize)/2-1), title, titleSize, titleCol)
+				return
+			}
 			title := BlockLabel(b, a.proj)
 			typeText := def.Name
 			if b.Type == "code.function" {
 				typeText = "导入函数"
 			}
 			summary := BlockSummary(b, a.proj)
-			footer := blockFooter(b)
+			footer := ""
+			if !lodSkipFooter {
+				footer = blockFooter(b)
+			}
 			if muted {
 				typeText = "已禁用"
-				if rot%2 != 0 {
+				if rot%2 != 0 && !lodSkipFooter {
 					footer = "已禁用 · 跳过生成"
 				}
 			}
@@ -860,17 +971,20 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 		drawUprightText()
 	}
 
+	var selectedBlocks []*Block
 	for _, b := range route.Blocks {
-		if !a.isBlockSelected(b.ID) {
-			drawBlock(b)
+		if a.isBlockSelected(b.ID) {
+			if b.ID != a.selectedBlockID {
+				selectedBlocks = append(selectedBlocks, b)
+			}
+			continue
 		}
+		drawBlock(b)
 	}
-	for _, b := range route.Blocks {
-		if a.isBlockSelected(b.ID) && b.ID != a.selectedBlockID {
-			drawBlock(b)
-		}
+	for _, b := range selectedBlocks {
+		drawBlock(b)
 	}
-	if sb := route.BlockByID(a.selectedBlockID); sb != nil {
+	if sb := lookupBlock(a.selectedBlockID); sb != nil {
 		drawBlock(sb)
 	}
 
@@ -898,7 +1012,7 @@ func (a *App) drawCanvasLocal(p *ui.Painter, w, h float32, pal palette, route *R
 	}
 
 	if canvasMinimapShown(w, h, route) {
-		a.drawCanvasMinimap(p, w, h, pal, route)
+		a.drawCanvasMinimapWithIndex(p, w, h, pal, route, blockByID)
 	}
 
 	// Empty-state guidance: four short numbered steps a first-time user can
@@ -1127,17 +1241,16 @@ func (a *App) canvasInput(ev ui.InputEvent) bool {
 	}
 	wx, wy := a.screenToWorld(ev.X, ev.Y)
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && a.canvasMinimapHit(ev.X, ev.Y) {
-		a.minimapDrag = true
-		a.canvasMinimapPanTo(ev.X, ev.Y)
+		a.canvasMinimapBeginDrag(ev.X, ev.Y)
 		return true
 	}
 	if a.minimapDrag {
 		switch ev.Kind {
 		case ui.InputPointerMove:
-			a.canvasMinimapPanTo(ev.X, ev.Y)
+			a.canvasMinimapDragTo(ev.X, ev.Y)
 			return true
 		case ui.InputPointerUp:
-			a.minimapDrag = false
+			a.canvasMinimapEndDrag()
 			return true
 		}
 	}

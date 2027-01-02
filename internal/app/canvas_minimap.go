@@ -134,15 +134,78 @@ func (a *App) canvasMinimapHit(lx, ly float32) bool {
 	return lx >= g.Outer.X && lx <= g.Outer.X+g.Outer.W && ly >= g.Outer.Y && ly <= g.Outer.Y+g.Outer.H
 }
 
-// canvasMinimapPanTo centers the canvas viewport on the world point under the
-// given local canvas coordinates. Points outside the map are clamped so
-// dragging past an edge keeps panning to the boundary instead of jumping.
-func (a *App) canvasMinimapPanTo(lx, ly float32) bool {
+func (a *App) canvasMinimapViewportRect(g canvasMinimapGeometry, w, h float32) ui.Rect {
+	vx0, vy0 := a.screenToWorld(0, 0)
+	vx1, vy1 := a.screenToWorld(w, h)
+	sx1, sy1 := g.worldToMini(vx0, vy0)
+	sx2, sy2 := g.worldToMini(vx1, vy1)
+	vr := ui.Rect{X: sx1, Y: sy1, W: sx2 - sx1, H: sy2 - sy1}
+	if vr.W < 2 {
+		vr.W = 2
+	}
+	if vr.H < 2 {
+		vr.H = 2
+	}
+	return vr
+}
+
+// canvasMinimapBeginDrag freezes the minimap's world-to-mini mapping for the
+// duration of the drag so moving the viewport never rescales the map under the
+// pointer (which used to create a runaway feedback loop). Clicking inside the
+// viewport box preserves the grab offset for smooth 1:1 dragging; clicking
+// outside jumps the viewport center to that point.
+func (a *App) canvasMinimapBeginDrag(lx, ly float32) bool {
 	route := a.currentRoutine()
 	if route == nil {
 		return false
 	}
 	g := a.canvasMinimapGeometry(a.canvasW, a.canvasH, route)
+	if !g.OK || g.Scale <= 0 {
+		return false
+	}
+	a.minimapDrag = true
+	a.minimapDragGeom = g
+	vr := a.canvasMinimapViewportRect(g, a.canvasW, a.canvasH)
+	if lx >= vr.X && lx <= vr.X+vr.W && ly >= vr.Y && ly <= vr.Y+vr.H {
+		a.minimapGrabDX = lx - (vr.X + vr.W/2)
+		a.minimapGrabDY = ly - (vr.Y + vr.H/2)
+		return true
+	}
+	a.minimapGrabDX = 0
+	a.minimapGrabDY = 0
+	return a.canvasMinimapPanWithGeom(g, lx, ly)
+}
+
+func (a *App) canvasMinimapDragTo(lx, ly float32) bool {
+	if !a.minimapDrag || !a.minimapDragGeom.OK {
+		return false
+	}
+	return a.canvasMinimapPanWithGeom(a.minimapDragGeom, lx-a.minimapGrabDX, ly-a.minimapGrabDY)
+}
+
+func (a *App) canvasMinimapEndDrag() {
+	a.minimapDrag = false
+	a.minimapDragGeom = canvasMinimapGeometry{}
+	a.minimapGrabDX = 0
+	a.minimapGrabDY = 0
+}
+
+// canvasMinimapPanTo centers the canvas viewport on the world point under the
+// given local canvas coordinates. Points outside the map are clamped so
+// dragging past an edge keeps panning to the boundary instead of jumping.
+func (a *App) canvasMinimapPanTo(lx, ly float32) bool {
+	if a.minimapDrag && a.minimapDragGeom.OK {
+		return a.canvasMinimapPanWithGeom(a.minimapDragGeom, lx, ly)
+	}
+	route := a.currentRoutine()
+	if route == nil {
+		return false
+	}
+	g := a.canvasMinimapGeometry(a.canvasW, a.canvasH, route)
+	return a.canvasMinimapPanWithGeom(g, lx, ly)
+}
+
+func (a *App) canvasMinimapPanWithGeom(g canvasMinimapGeometry, lx, ly float32) bool {
 	if !g.OK || g.Scale <= 0 {
 		return false
 	}
@@ -170,7 +233,16 @@ func (a *App) canvasMinimapPanTo(lx, ly float32) bool {
 // viewport directly to that part of the graph, which makes navigating large
 // templates and 50+ block projects much faster.
 func (a *App) drawCanvasMinimap(p *ui.Painter, w, h float32, pal palette, route *Routine) {
-	g := a.canvasMinimapGeometry(w, h, route)
+	a.drawCanvasMinimapWithIndex(p, w, h, pal, route, nil)
+}
+
+func (a *App) drawCanvasMinimapWithIndex(p *ui.Painter, w, h float32, pal palette, route *Routine, blockByID map[string]*Block) {
+	var g canvasMinimapGeometry
+	if a.minimapDrag && a.minimapDragGeom.OK {
+		g = a.minimapDragGeom
+	} else {
+		g = a.canvasMinimapGeometry(w, h, route)
+	}
 	if !g.OK {
 		return
 	}
@@ -178,20 +250,35 @@ func (a *App) drawCanvasMinimap(p *ui.Painter, w, h float32, pal palette, route 
 	p.Stroke(g.Outer, pal.Border, 10, 1)
 	p.Fill(g.Inner, alphaColor(pal.CanvasBg, 0.85), 4)
 
-	// Edges first, matching the layering of the main canvas.
+	if blockByID == nil && len(route.Edges) > 0 && len(route.Blocks) > 8 {
+		blockByID = make(map[string]*Block, len(route.Blocks))
+		for _, b := range route.Blocks {
+			if b != nil {
+				blockByID[b.ID] = b
+			}
+		}
+	}
+	lookupBlock := func(id string) *Block {
+		if blockByID != nil {
+			return blockByID[id]
+		}
+		return route.BlockByID(id)
+	}
+
+	// Edges first, matching the layering of the main canvas. In the tiny
+	// 196x132 minimap, block centers are visually indistinguishable from port
+	// endpoints and avoid two BlockDefByType + portWorldPos lookups per edge.
+	edgeCol := alphaColor(pal.Edge, 0.55)
 	for _, e := range route.Edges {
-		fb, tb := route.BlockByID(e.From), route.BlockByID(e.To)
+		fb, tb := lookupBlock(e.From), lookupBlock(e.To)
 		if fb == nil || tb == nil {
 			continue
 		}
-		fx, fy, ok1 := portWorldPos(fb, BlockDefByType(fb.Type), true, e.FromPort)
-		tx, ty, ok2 := portWorldPos(tb, BlockDefByType(tb.Type), false, e.ToPort)
-		if !ok1 || !ok2 {
-			continue
-		}
+		fx, fy := blockCenter(fb)
+		tx, ty := blockCenter(tb)
 		x1, y1 := g.worldToMini(fx, fy)
 		x2, y2 := g.worldToMini(tx, ty)
-		p.Line(x1, y1, x2, y2, 1, alphaColor(pal.Edge, 0.55))
+		p.Line(x1, y1, x2, y2, 1, edgeCol)
 	}
 
 	for _, b := range route.Blocks {
@@ -220,18 +307,10 @@ func (a *App) drawCanvasMinimap(p *ui.Painter, w, h float32, pal palette, route 
 		p.Fill(ui.Rect{X: x1, Y: y1, W: rw, H: rh}, alphaColor(col, 0.86), 1.5)
 	}
 
-	// Current viewport indicator.
-	vx0, vy0 := a.screenToWorld(0, 0)
-	vx1, vy1 := a.screenToWorld(w, h)
-	sx1, sy1 := g.worldToMini(vx0, vy0)
-	sx2, sy2 := g.worldToMini(vx1, vy1)
-	vr := ui.Rect{X: sx1, Y: sy1, W: sx2 - sx1, H: sy2 - sy1}
-	if vr.W < 2 {
-		vr.W = 2
-	}
-	if vr.H < 2 {
-		vr.H = 2
-	}
-	p.Fill(vr, alphaColor(pal.Accent, 0.12), 2)
-	p.Stroke(vr, pal.Accent, 2, 1.2)
+	// Current viewport indicator, clipped inside the minimap frame.
+	vr := a.canvasMinimapViewportRect(g, w, h)
+	p.Clip(g.Outer, 10, func() {
+		p.Fill(vr, alphaColor(pal.Accent, 0.14), 2)
+		p.Stroke(vr, pal.Accent, 2, 1.4)
+	})
 }

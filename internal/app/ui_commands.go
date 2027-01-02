@@ -302,7 +302,28 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 		a.commandLastQuery = a.commandQuery
 		a.commandScroll.Y = 0
 	}
-	rows := a.commandPaletteRows(a.commandQuery)
+	var rows []commandPaletteRow
+	if a.cmdPaletteCacheValid &&
+		a.cmdPaletteCacheQuery == a.commandQuery &&
+		a.cmdPaletteCacheInsert == a.commandInsertOnly &&
+		a.cmdPaletteCacheProjRev == a.projectRev &&
+		a.cmdPaletteCacheWireEdge == a.wireInsertEdgeID &&
+		a.cmdPaletteCacheWireBlk == a.wireInsertAfterID &&
+		a.cmdPaletteCacheSnips == len(a.snippets) &&
+		a.cmdPaletteCacheRecents == len(a.recentProjects) {
+		rows = a.cmdPaletteCacheRows
+	} else {
+		rows = a.commandPaletteRows(a.commandQuery)
+		a.cmdPaletteCacheValid = true
+		a.cmdPaletteCacheQuery = a.commandQuery
+		a.cmdPaletteCacheInsert = a.commandInsertOnly
+		a.cmdPaletteCacheProjRev = a.projectRev
+		a.cmdPaletteCacheWireEdge = a.wireInsertEdgeID
+		a.cmdPaletteCacheWireBlk = a.wireInsertAfterID
+		a.cmdPaletteCacheSnips = len(a.snippets)
+		a.cmdPaletteCacheRecents = len(a.recentProjects)
+		a.cmdPaletteCacheRows = rows
+	}
 	activeIdx := a.commandPaletteActiveIndex(len(rows))
 	ui.DialogBase(c, &a.commandOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.46))
@@ -364,8 +385,8 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 				btn := ui.ButtonBase(c).FillWidth().Height(46).Padding(6, 10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if active {
 					btn = btn.Background(p.AccentSoft)
-				} else if btn.Hovered() {
-					btn = btn.Background(p.Hover)
+				} else {
+					hoverBg(btn, p.Hover, 8)
 				}
 				if btn.Clicked() {
 					a.commandActive = idx
@@ -387,8 +408,8 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 				btn := ui.ButtonBase(c).FillWidth().Height(46).Padding(6, 10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if active {
 					btn = btn.Background(p.AccentSoft)
-				} else if btn.Hovered() {
-					btn = btn.Background(p.Hover)
+				} else {
+					hoverBg(btn, p.Hover, 8)
 				}
 				if btn.Clicked() {
 					a.commandActive = idx
@@ -409,50 +430,63 @@ func (a *App) commandPaletteDialog(c *ui.Context, p palette) {
 					badge(c, p, "插入", p.Accent, p.AccentSoft)
 				})
 			}
-			ui.Scroll(c).TrackScroll(&a.commandScroll).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(8, 14, 12, 14).Gap(4).Children(func() {
-					if len(rows) == 0 {
-						msg := "没有匹配的命令或积木"
-						if a.commandInsertOnly && q == "" {
-							msg = "输入关键词搜索可插入的积木、传感器与无线模组"
-						} else if a.commandInsertOnly {
-							msg = "没有匹配的积木，换个关键词试试"
-						}
-						ui.Column(c).FillWidth().Padding(18).Children(func() {
-							textT(c, msg).FontSize(11.5).TextColor(p.Text3).SingleLine()
-						})
+			if len(rows) == 0 {
+				msg := "没有匹配的命令或积木"
+				if a.commandInsertOnly && q == "" {
+					msg = "输入关键词搜索可插入的积木、传感器与无线模组"
+				} else if a.commandInsertOnly {
+					msg = "没有匹配的积木，换个关键词试试"
+				}
+				ui.Column(c).Grow(1).FillWidth().Padding(26, 20).Children(func() {
+					textT(c, msg).FontSize(11.5).TextColor(p.Text3).SingleLine()
+				})
+			} else {
+				type cmdDisplayRow struct {
+					isHeader bool
+					icon     string
+					title    string
+					badge    string
+					rowIdx   int
+				}
+				insertTotal := 0
+				templateTotal := 0
+				for _, row := range rows {
+					switch row.section {
+					case "insert":
+						insertTotal++
+					case "template":
+						templateTotal++
+					}
+				}
+				display := make([]cmdDisplayRow, 0, len(rows)+2)
+				insertHeaderShown := false
+				templateHeaderShown := false
+				for i, row := range rows {
+					if !a.commandInsertOnly && row.section == "insert" && !insertHeaderShown {
+						display = append(display, cmdDisplayRow{isHeader: true, icon: "add-line", title: "插入积木到画布", badge: fmt.Sprintf("%d 个结果", insertTotal)})
+						insertHeaderShown = true
+					}
+					if !a.commandInsertOnly && row.section == "template" && !templateHeaderShown {
+						display = append(display, cmdDisplayRow{isHeader: true, icon: "book-open-line", title: "模板库", badge: fmt.Sprintf("%d 个结果", templateTotal)})
+						templateHeaderShown = true
+					}
+					display = append(display, cmdDisplayRow{rowIdx: i})
+				}
+				ui.List(c.Key("cmd-palette-list"), &a.cmdPaletteListState, len(display), func(i int) {
+					d := display[i]
+					if d.isHeader {
+						sectionLabel(c, p, d.icon, d.title, d.badge)
 						return
 					}
-					insertHeaderShown := false
-					templateHeaderShown := false
-					insertTotal := 0
-					templateTotal := 0
-					for _, row := range rows {
-						switch row.section {
-						case "insert":
-							insertTotal++
-						case "template":
-							templateTotal++
-						}
+					row := rows[d.rowIdx]
+					active := d.rowIdx == activeIdx
+					if row.command {
+						renderCommand(row.cmd, active, d.rowIdx)
+						return
 					}
-					for i, row := range rows {
-						active := i == activeIdx
-						if !a.commandInsertOnly && row.section == "insert" && !insertHeaderShown {
-							sectionLabel(c, p, "add-line", "插入积木到画布", fmt.Sprintf("%d 个结果", insertTotal))
-							insertHeaderShown = true
-						}
-						if !a.commandInsertOnly && row.section == "template" && !templateHeaderShown {
-							sectionLabel(c, p, "book-open-line", "模板库", fmt.Sprintf("%d 个结果", templateTotal))
-							templateHeaderShown = true
-						}
-						if row.command {
-							renderCommand(row.cmd, active, i)
-							continue
-						}
-						renderInsert(row.insert, active, i)
-					}
-				})
-			})
+					renderInsert(row.insert, active, d.rowIdx)
+				}).TrackScroll(&a.commandScroll).Grow(1).FillWidth().Padding(8, 14, 12, 14).Gap(4)
+			}
 			dialogFooterRow(c, p, func() {
 				textT(c, "↑↓ 选择 · Enter 执行 · Esc 关闭").FontSize(10.5).TextColor(p.Text3).SingleLine().Grow(1)
 				closeBtn := iconButton(c, "close-line", "关闭", "关闭命令面板")

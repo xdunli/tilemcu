@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -206,6 +207,16 @@ func blockPrefixColorIndex(prefix string) (int, bool) {
 	return 0, false
 }
 
+type blockColorCacheKey struct {
+	typ  string
+	dark bool
+}
+
+var (
+	blockColorCacheMu sync.RWMutex
+	blockColorCache   = map[blockColorCacheKey]ui.Color{}
+)
+
 // blockColorForBlock is the single source of truth for a block's visual
 // colour. It is shared by the canvas, minimap, inspector and palette cards so
 // dragging a palette entry never changes its colour.
@@ -213,6 +224,30 @@ func blockColorForBlock(b *Block, def *BlockDef, p palette) ui.Color {
 	if def == nil {
 		return p.Accent
 	}
+	// Fast path: most block types have a static color determined solely by
+	// def.Type and theme polarity (dark/light).
+	staticKey := !strings.HasPrefix(def.Type, "component.") &&
+		!strings.HasPrefix(def.Type, "module.") &&
+		!strings.HasPrefix(def.Type, "model.") &&
+		!strings.HasPrefix(def.Type, "part.")
+	if staticKey {
+		ck := blockColorCacheKey{typ: def.Type, dark: p.Dark}
+		blockColorCacheMu.RLock()
+		col, ok := blockColorCache[ck]
+		blockColorCacheMu.RUnlock()
+		if ok {
+			return col
+		}
+		col = computeBlockColorForBlock(b, def, p)
+		blockColorCacheMu.Lock()
+		blockColorCache[ck] = col
+		blockColorCacheMu.Unlock()
+		return col
+	}
+	return computeBlockColorForBlock(b, def, p)
+}
+
+func computeBlockColorForBlock(b *Block, def *BlockDef, p palette) ui.Color {
 	if def.ModelKind == "component" && def.FamilyID != "" {
 		return componentFamilyColor(def.FamilyID, p)
 	}

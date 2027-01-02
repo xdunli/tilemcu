@@ -569,15 +569,28 @@ func (a *App) templateDialog(c *ui.Context, p palette) {
 		activeCat = TemplateCategoryAll
 		a.templateCategory = activeCat
 	}
-	catCounts := make(map[string]int, len(templateCategoriesForUI()))
-	for _, cat := range templateCategoriesForUI() {
-		catCounts[cat] = 0
+	var catCounts map[string]int
+	var visible []ProjectTemplate
+	if a.templateCacheValid && a.templateCacheCat == activeCat && a.templateCacheQuery == a.templateAppliedQuery && a.templateCacheTotal == len(templates) {
+		catCounts = a.templateCacheCatCounts
+		visible = a.templateCacheVisible
+	} else {
+		catCounts = make(map[string]int, len(templateCategoriesForUI()))
+		for _, cat := range templateCategoriesForUI() {
+			catCounts[cat] = 0
+		}
+		for _, t := range templates {
+			catCounts[TemplateCategoryOf(t)]++
+		}
+		catCounts[TemplateCategoryAll] = len(templates)
+		visible = filterTemplatesByQuery(TemplatesByCategory(templates, activeCat), a.templateAppliedQuery)
+		a.templateCacheValid = true
+		a.templateCacheCat = activeCat
+		a.templateCacheQuery = a.templateAppliedQuery
+		a.templateCacheTotal = len(templates)
+		a.templateCacheCatCounts = catCounts
+		a.templateCacheVisible = visible
 	}
-	for _, t := range templates {
-		catCounts[TemplateCategoryOf(t)]++
-	}
-	catCounts[TemplateCategoryAll] = len(templates)
-	visible := filterTemplatesByQuery(TemplatesByCategory(templates, activeCat), a.templateAppliedQuery)
 	liveQueryActive := strings.TrimSpace(a.templateQuery) != ""
 	filtering := a.templateFilterBusy()
 	pageSize := templatePageSizeForMobile(mobile)
