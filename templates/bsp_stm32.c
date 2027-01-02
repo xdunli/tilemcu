@@ -312,14 +312,15 @@ void bsp_exti_attach(const char *pin, const char *edge, void (*handler)(void))
     bsp_gpio_clock_enable(p.index);
     memset(&init, 0, sizeof(init));
     init.Pin = p.pin;
-    init.Pull = GPIO_PULLUP;
-    init.Speed = GPIO_SPEED_FREQ_HIGH;
     if (edge && strcmp(edge, BSP_EDGE_FALLING) == 0) {
         init.Mode = GPIO_MODE_IT_FALLING;
+        init.Pull = GPIO_PULLUP;
     } else if (edge && strcmp(edge, BSP_EDGE_BOTH) == 0) {
         init.Mode = GPIO_MODE_IT_RISING_FALLING;
+        init.Pull = GPIO_NOPULL;
     } else {
         init.Mode = GPIO_MODE_IT_RISING;
+        init.Pull = GPIO_PULLDOWN;
     }
     HAL_GPIO_Init(p.port, &init);
     if (line <= 4) irqn = (IRQn_Type)(EXTI0_IRQn + line);
@@ -742,7 +743,10 @@ BSP_WEAK void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         bsp_uart_ctx_t *ctx = &g_uart[i];
         if (ctx->inited && &ctx->handle == huart) {
             __HAL_UART_CLEAR_OREFLAG(huart);
-            HAL_UART_Receive_IT(&ctx->handle, &ctx->rx_byte, 1);
+            __HAL_UART_CLEAR_FEFLAG(huart);
+            __HAL_UART_CLEAR_NEFLAG(huart);
+            __HAL_UART_CLEAR_PEFLAG(huart);
+            (void)HAL_UART_Receive_IT(&ctx->handle, &ctx->rx_byte, 1);
             return;
         }
     }
@@ -835,31 +839,30 @@ void bsp_at_on_urc(const char *instance, const char *keyword, bsp_uart_rx_cb_t h
 static int bsp_at_wait_response(bsp_uart_ctx_t *ctx, const char *expect, uint32_t timeout_ms, char *resp, int resp_len)
 {
     uint32_t start = HAL_GetTick();
+    char local_buf[128];
+    char *buf = (resp && resp_len >= 2) ? resp : local_buf;
+    int cap = (resp && resp_len >= 2) ? resp_len : (int)sizeof(local_buf);
     int pos = 0;
     uint8_t b;
     if (resp && resp_len > 0) resp[0] = '\0';
+    buf[0] = '\0';
     while ((HAL_GetTick() - start) < timeout_ms) {
         if (bsp_uart_ring_pop(ctx, &b)) {
-            if (resp && pos < resp_len - 1) {
-                resp[pos++] = (char)b;
-                resp[pos] = '\0';
-            } else if (resp && resp_len > 0) {
-                memmove(resp, resp + 1, (size_t)(resp_len - 2));
-                resp[resp_len - 2] = (char)b;
-                resp[resp_len - 1] = '\0';
+            if (pos < cap - 1) {
+                buf[pos++] = (char)b;
+                buf[pos] = '\0';
+            } else {
+                memmove(buf, buf + 1, (size_t)(cap - 2));
+                buf[cap - 2] = (char)b;
+                buf[cap - 1] = '\0';
             }
-            if (expect && expect[0] && resp && strstr(resp, expect)) return 1;
-            if (expect && expect[0] && pos >= resp_len - 1) {
-                /* 窗口滚动匹配，避免长响应丢失期望字符串 */
-                if (strstr(resp, expect)) return 1;
-                pos = resp_len - 2;
-            }
+            if (expect && expect[0] && strstr(buf, expect)) return 1;
             if (!expect || !expect[0]) return 1;
         } else {
             HAL_Delay(1);
         }
     }
-    return (expect && expect[0] && resp && strstr(resp, expect)) ? 1 : 0;
+    return (expect && expect[0] && strstr(buf, expect)) ? 1 : 0;
 }
 
 int bsp_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)
@@ -1316,9 +1319,11 @@ void bsp_i2c_init(const char *instance, int speed, const char *scl, const char *
     if (!want_sw) {
         ctx->sw = 0;
 #if defined(BSP_FAMILY_F1)
-        __HAL_RCC_AFIO_CLK_ENABLE();
-        if (remap) __HAL_AFIO_REMAP_I2C1_ENABLE();
-        else __HAL_AFIO_REMAP_I2C1_DISABLE();
+        if (idx == 0) {
+            __HAL_RCC_AFIO_CLK_ENABLE();
+            if (remap) __HAL_AFIO_REMAP_I2C1_ENABLE();
+            else __HAL_AFIO_REMAP_I2C1_DISABLE();
+        }
 #else
         (void)remap;
 #endif
@@ -1670,16 +1675,9 @@ void bsp_spi_init(const char *instance, const char *sck, const char *mosi, const
 {
     int idx = bsp_spi_index(instance);
     bsp_spi_ctx_t *ctx = &g_spi[idx];
-    if (ctx->inited) return;
-    bsp_spi_clock(idx);
-    bsp_gpio_config_af((sck && sck[0]) ? sck : "PA5", GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
-    bsp_gpio_config_af((mosi && mosi[0]) ? mosi : "PA7", GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
-#if defined(BSP_FAMILY_F1)
-    /* STM32F1 的 MISO 必须配置为浮空/上拉输入；配置成 AF_PP 会让主机输出级把 MISO 拉低，SPI 读回全是 0 */
-    bsp_gpio_init((miso && miso[0]) ? miso : "PA6", BSP_GPIO_IN_PULLUP);
-#else
-    bsp_gpio_config_af((miso && miso[0]) ? miso : "PA6", GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
-#endif
+    const char *def_sck = (idx == 1) ? "PB13" : "PA5";
+    const char *def_mosi = (idx == 1) ? "PB15" : "PA7";
+    const char *def_miso = (idx == 1) ? "PB14" : "PA6";
     if (cs && cs[0]) {
         strncpy(ctx->cs, cs, sizeof(ctx->cs) - 1);
         ctx->cs[sizeof(ctx->cs) - 1] = '\0';
@@ -1687,6 +1685,16 @@ void bsp_spi_init(const char *instance, const char *sck, const char *mosi, const
         bsp_gpio_init(ctx->cs, BSP_GPIO_OUT_PP);
         bsp_gpio_write(ctx->cs, 1); /* 片选空闲保持高电平，避免多从机同时被选中 */
     }
+    if (ctx->inited) return;
+    bsp_spi_clock(idx);
+    bsp_gpio_config_af((sck && sck[0]) ? sck : def_sck, GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
+    bsp_gpio_config_af((mosi && mosi[0]) ? mosi : def_mosi, GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
+#if defined(BSP_FAMILY_F1)
+    /* STM32F1 的 MISO 必须配置为浮空/上拉输入；配置成 AF_PP 会让主机输出级把 MISO 拉低，SPI 读回全是 0 */
+    bsp_gpio_init((miso && miso[0]) ? miso : def_miso, BSP_GPIO_IN_PULLUP);
+#else
+    bsp_gpio_config_af((miso && miso[0]) ? miso : def_miso, GPIO_MODE_AF_PP, GPIO_AF5_SPI1);
+#endif
     ctx->handle.Instance = (idx == 1) ?
 #ifdef SPI2
         SPI2
@@ -1735,6 +1743,12 @@ static uint32_t bsp_adc_channel(int channel)
     case 7: return ADC_CHANNEL_7;
     case 8: return ADC_CHANNEL_8;
     case 9: return ADC_CHANNEL_9;
+    case 10: return ADC_CHANNEL_10;
+    case 11: return ADC_CHANNEL_11;
+    case 12: return ADC_CHANNEL_12;
+    case 13: return ADC_CHANNEL_13;
+    case 14: return ADC_CHANNEL_14;
+    case 15: return ADC_CHANNEL_15;
     default: return ADC_CHANNEL_0;
     }
 }
@@ -1746,6 +1760,10 @@ int bsp_adc_read(const char *instance, int channel)
     ADC_ChannelConfTypeDef cfg;
     (void)instance;
     if (!inited) {
+#if defined(BSP_FAMILY_F1)
+        /* STM32F1 ADC 时钟上限 14MHz：72MHz PCLK2 下必须设为 6 分频 (12MHz) */
+        MODIFY_REG(RCC->CFGR, RCC_CFGR_ADCPRE, RCC_CFGR_ADCPRE_DIV6);
+#endif
         __HAL_RCC_ADC1_CLK_ENABLE();
         memset(&hadc1, 0, sizeof(hadc1));
         hadc1.Instance = ADC1;
@@ -1770,16 +1788,19 @@ int bsp_adc_read(const char *instance, int channel)
         hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
 #endif
         if (HAL_ADC_Init(&hadc1) != HAL_OK) return 0;
+#if defined(BSP_FAMILY_F1)
+        (void)HAL_ADCEx_Calibration_Start(&hadc1);
+#endif
         inited = 1;
     }
     memset(&cfg, 0, sizeof(cfg));
     cfg.Channel = bsp_adc_channel(channel);
 #if defined(BSP_FAMILY_F1)
     cfg.Rank = ADC_REGULAR_RANK_1;
-    cfg.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
+    cfg.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
 #else
     cfg.Rank = 1;
-    cfg.SamplingTime = ADC_SAMPLETIME_56CYCLES;
+    cfg.SamplingTime = ADC_SAMPLETIME_144CYCLES;
 #endif
     if (HAL_ADC_ConfigChannel(&hadc1, &cfg) != HAL_OK) return 0;
     HAL_ADC_Start(&hadc1);
@@ -3491,17 +3512,33 @@ static int bsp_dht_read_raw(const char *pin, uint8_t out[5])
     bsp_delay_ms(20);
     bsp_gpio_write(pin, 1);
     bsp_gpio_init(pin, BSP_GPIO_IN_PULLUP);
-    /* DHT 响应：低 80us -> 高 80us -> 低 50us，随后进入 40 位数据 */
-    if (!bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed)) return 0;
-    if (!bsp_dht_wait_level_reg(p, 1, edge_timeout, &elapsed)) return 0;
-    if (!bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed)) return 0;
-    for (i = 0; i < 5; ++i) {
-        for (j = 0; j < 8; ++j) {
-            if (!bsp_dht_wait_level_reg(p, 1, edge_timeout, &elapsed)) return 0;
-            if (!bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed)) return 0;
-            high_cycles = elapsed;
-            out[i] = (uint8_t)((out[i] << 1) | (high_cycles > bit_threshold ? 1 : 0));
+    /* DHT 响应：低 80us -> 高 80us -> 低 50us，随后进入 40 位数据（关中断保护微秒级时序） */
+    {
+        int ok = 1;
+#if defined(__ARM_ARCH)
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+#endif
+        if (!bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed) ||
+            !bsp_dht_wait_level_reg(p, 1, edge_timeout, &elapsed) ||
+            !bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed)) {
+            ok = 0;
         }
+        for (i = 0; ok && i < 5; ++i) {
+            for (j = 0; j < 8; ++j) {
+                if (!bsp_dht_wait_level_reg(p, 1, edge_timeout, &elapsed) ||
+                    !bsp_dht_wait_level_reg(p, 0, edge_timeout, &elapsed)) {
+                    ok = 0;
+                    break;
+                }
+                high_cycles = elapsed;
+                out[i] = (uint8_t)((out[i] << 1) | (high_cycles > bit_threshold ? 1 : 0));
+            }
+        }
+#if defined(__ARM_ARCH)
+        __set_PRIMASK(primask);
+#endif
+        if (!ok) return 0;
     }
     return ((uint8_t)(out[0] + out[1] + out[2] + out[3]) == out[4]) ? 1 : 0;
 }
@@ -3599,14 +3636,24 @@ static void bsp_ds18b20_write_byte(const char *pin, uint8_t value)
     int i;
     for (i = 0; i < 8; ++i) {
         int bit = value & 1;
+#if defined(__ARM_ARCH)
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+#endif
         bsp_ds18b20_low(pin);
         if (bit) {
             bsp_ds18b20_delay_us(3);
             bsp_ds18b20_high(pin);
+#if defined(__ARM_ARCH)
+            __set_PRIMASK(primask);
+#endif
             bsp_ds18b20_delay_us(60);
         } else {
             bsp_ds18b20_delay_us(60);
             bsp_ds18b20_high(pin);
+#if defined(__ARM_ARCH)
+            __set_PRIMASK(primask);
+#endif
             bsp_ds18b20_delay_us(3);
         }
         value >>= 1;
@@ -3616,6 +3663,10 @@ static void bsp_ds18b20_write_byte(const char *pin, uint8_t value)
 static int bsp_ds18b20_read_bit(const char *pin)
 {
     int bit;
+#if defined(__ARM_ARCH)
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+#endif
     bsp_ds18b20_low(pin);
     bsp_ds18b20_delay_us(2);
 #if BSP_DS18B20_PP_MODE
@@ -3627,6 +3678,9 @@ static int bsp_ds18b20_read_bit(const char *pin)
 #endif
     bsp_ds18b20_delay_us(12);
     bit = bsp_gpio_read(pin) ? 1 : 0;
+#if defined(__ARM_ARCH)
+    __set_PRIMASK(primask);
+#endif
     bsp_ds18b20_delay_us(50);
     return bit;
 }
@@ -3886,27 +3940,12 @@ static unsigned char bsp_ow_crc8(const unsigned char *data, int len)
 
 static void bsp_ow_write_byte(const char *pin, unsigned char v)
 {
-    int b;
-    for (b = 0; b < 8; ++b) {
-        bsp_gpio_write(pin, 0);
-        bsp_delay_ms(0);
-        bsp_gpio_write(pin, (v >> b) & 1 ? 1 : 0);
-        bsp_delay_ms(0);
-        bsp_gpio_write(pin, 1);
-    }
+    bsp_ds18b20_write_byte(pin, (uint8_t)v);
 }
 
 static unsigned char bsp_ow_read_byte(const char *pin)
 {
-    unsigned char v = 0;
-    int b;
-    for (b = 0; b < 8; ++b) {
-        bsp_gpio_write(pin, 0);
-        bsp_delay_ms(0);
-        bsp_gpio_write(pin, 1);
-        if (bsp_gpio_read(pin)) v |= (unsigned char)(1u << b);
-    }
-    return v;
+    return (unsigned char)bsp_ds18b20_read_byte(pin);
 }
 
 static int bsp_ds18b20_read_x100(const char *pin)
@@ -4239,35 +4278,37 @@ static int bsp_gas_sen5x_read_x10(const char *bus, int addr, const char *ch)
     if (addr <= 0) addr = BSP_SEN5X_ADDR;
     if (!bsp_gw_i2c_cmd16(bus, addr, BSP_SEN5X_CMD_READ_VALUES, d, 24)) return 0;
     if (!bsp_sen5x_parse_values(d, 24, &v)) return 0;
-    if (strstr(ch, "pm1")) return v.pm1p0_x10 == 0xFFFF ? 0 : v.pm1p0_x10 * 10;
-    if (strstr(ch, "pm2")) return v.pm2p5_x10 == 0xFFFF ? 0 : v.pm2p5_x10 * 10;
-    if (strstr(ch, "pm4")) return v.pm4p0_x10 == 0xFFFF ? 0 : v.pm4p0_x10 * 10;
-    if (strstr(ch, "pm10")) return v.pm10p0_x10 == 0xFFFF ? 0 : v.pm10p0_x10 * 10;
-    if (strstr(ch, "voc")) return v.voc_x10 == 0x7FFF ? 0 : v.voc_x10 * 10;
-    if (strstr(ch, "nox")) return v.nox_x10 == 0x7FFF ? 0 : v.nox_x10 * 10;
+    if (strstr(ch, "pm10")) return v.pm10p0_x10 == 0xFFFF ? 0 : v.pm10p0_x10;
+    if (strstr(ch, "pm1")) return v.pm1p0_x10 == 0xFFFF ? 0 : v.pm1p0_x10;
+    if (strstr(ch, "pm2")) return v.pm2p5_x10 == 0xFFFF ? 0 : v.pm2p5_x10;
+    if (strstr(ch, "pm4")) return v.pm4p0_x10 == 0xFFFF ? 0 : v.pm4p0_x10;
+    if (strstr(ch, "voc")) return v.voc_x10 == 0x7FFF ? 0 : v.voc_x10;
+    if (strstr(ch, "nox")) return v.nox_x10 == 0x7FFF ? 0 : v.nox_x10;
     if (strstr(ch, "humidity") || strstr(ch, "rh")) return v.rh_x100 == 0x7FFF ? 0 : v.rh_x100;
     if (strstr(ch, "temp")) return v.t_x200 == 0x7FFF ? 0 : v.t_x200 * 50 / 100;
-    return v.pm2p5_x10 == 0xFFFF ? 0 : v.pm2p5_x10 * 10;
+    return v.pm2p5_x10 == 0xFFFF ? 0 : v.pm2p5_x10;
 }
 
 static int bsp_sps30_word_to_x10(unsigned int bits)
 {
     int exp = (int)((bits >> 23) & 0xFF);
     unsigned int mant = bits & 0x7FFFFFU;
-    long sig, e;
+    long long sig;
+    int e;
     if (exp == 0xFF) return 0xFFFF; /* invalid marker */
     if (exp == 0) {
         if (mant == 0) return 0;
-        sig = (long)mant;
+        sig = (long long)mant;
         e = -149;
     } else {
-        sig = (long)mant | (1L << 23);
+        sig = (long long)(mant | (1U << 23));
         e = exp - 150;
     }
     if (bits & 0x80000000U) sig = -sig;
-    while (e > 0) { sig *= 2; --e; }
-    while (e < 0) { sig /= 2; ++e; }
-    return (int)((sig * 10L + (sig >= 0 ? 5L : -5L)) / 10L);
+    sig *= 10LL; /* scale to x10 before binary shift */
+    while (e > 0 && e < 30) { sig <<= 1; --e; }
+    while (e < 0) { sig >>= 1; ++e; }
+    return (int)sig;
 }
 
 
@@ -4291,10 +4332,10 @@ static int bsp_gas_sps30_read_x10(const char *bus, int addr, const char *ch)
         else if (strstr(ch, "10")) idx = 8;
         else idx = 5;
     } else if (strstr(ch, "size") || strstr(ch, "tps")) idx = 9;
+    else if (strstr(ch, "pm10")) idx = 3;
     else if (strstr(ch, "pm1")) idx = 0;
     else if (strstr(ch, "pm2")) idx = 1;
     else if (strstr(ch, "pm4")) idx = 2;
-    else if (strstr(ch, "pm10")) idx = 3;
     bits = ((unsigned int)d[idx * 6] << 24) | ((unsigned int)d[idx * 6 + 1] << 16) |
            ((unsigned int)d[idx * 6 + 3] << 8) | (unsigned int)d[idx * 6 + 4];
     return bsp_sps30_word_to_x10(bits);
@@ -4486,13 +4527,12 @@ static int bsp_flow_sfm_common_read_slm(const char *bus, int addr, int start_cmd
 
 static int bsp_pressure_honeywell_parse(const unsigned char *d, int len, bsp_honeywell_raw_t *out)
 {
-    int st0, st1;
+    int st0;
     if (!d || !out || len < 4) return 0;
     st0 = (d[0] >> 6) & 0x03;
-    st1 = (d[2] >> 6) & 0x03;
-    out->status = (st0 == 0 && st1 == 0) ? BSP_HONEYWELL_STATUS_OK : (st0 | (st1 << 2));
+    out->status = (st0 == 0) ? BSP_HONEYWELL_STATUS_OK : st0;
     out->p_raw14 = ((int)(d[0] & 0x3F) << 8) | (int)d[1];
-    out->t_raw11 = ((int)(d[2] & 0x07) << 8) | (int)d[3];
+    out->t_raw11 = ((int)d[2] << 3) | ((int)d[3] >> 5);
     return 1;
 }
 
@@ -4563,7 +4603,9 @@ static int bsp_opt_as7265x_read_channel(const char *bus, int addr, const char *c
 static int bsp_opt_veml_read(const char *bus, int addr, const char *ch)
 {
     int raw, reg = 0x04;
+    unsigned char cfg[2] = {0x00, 0x00}; /* SD=0 power-on, gain x1, IT 100ms */
     if (addr <= 0) addr = 0x10;
+    bsp_i2c_write_bytes(bus, addr, 0x00, cfg, 2);
     /* VEML7700/6030: ALS 0x04, WHITE 0x05 (16-bit LE).
      * VEML6046: R 0x10, G 0x12, B 0x14, IR 0x16 (16-bit LE). */
     if (strstr(ch, "6046")) {
@@ -4832,6 +4874,7 @@ static int bsp_opt_tcs34xx_read(const char *bus, int addr, const char *ch)
 {
     int reg = 0x94, raw;
     if (addr <= 0) addr = 0x39;
+    bsp_i2c_write_reg(bus, addr, 0x80, 0x03); /* PON | AEN */
     /* TCS344x/TCS3472: 16-bit little-endian channel registers (clear/red 0x94, green 0x96, blue 0x98, IR 0x9A) */
     if (strstr(ch, "y") || strstr(ch, "green")) reg = 0x96;
     else if (strstr(ch, "z") || strstr(ch, "blue")) reg = 0x98;
@@ -6976,7 +7019,7 @@ static int bsp_gap_current_ma_from_md(const char *md, const char *ch)
 }
 
 /* ---- 2026-12-28 block1: community datasheet-verified drivers ----
- * Sources are recorded in D:\tilemcu-gap-catalog\reports\community_ports_block1_evidence.csv
+ * Sources are recorded in community_ports_block1_evidence.csv
  * (Bosch BMP3 SensorAPI, ST STMems/Linux st_pressure/lsm6dsx, TI OPT3001 Linux driver,
  *  Infineon TLV493D Linux driver, AKM AK09918 datasheet, ADXL345/KXTJ3/LIS2DH datasheets,
  *  Nyfea FHT30/FHTC3 + GXCAS GXHT30/GXHTC3/GXHT4x datasheets, Hi-Link LD2410 UART protocol).
@@ -7416,8 +7459,8 @@ static int bsp_th_hts221_read(const char *bus, int addr, const char *ch)
     t1o = (short)(cfg[14] | (cfg[15] << 8));
     h0o = (short)(cfg[6] | (cfg[7] << 8));
     h1o = (short)(cfg[10] | (cfg[11] << 8));
-    rhs = (long long)(d[0] | (d[1] << 8));
-    ts = (long long)(d[2] | (d[3] << 8));
+    rhs = (long long)(short)(d[0] | (d[1] << 8));
+    ts = (long long)(short)(d[2] | (d[3] << 8));
     if (t1o == t0o || h1o == h0o) return 0;
     val = ((long long)(t1 - t0) * (ts - t0o)) / (t1o - t0o) + t0;
     tx100 = (val * 100LL) / 8LL;
@@ -7456,17 +7499,26 @@ static int bsp_pressure_ms56xx_read(const char *bus, int addr, const char *md, c
     cmd = 0x48;
     bsp_i2c_write_raw(bus, addr, &cmd, 1);
     bsp_delay_ms(12);
+    cmd = 0x00;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
     if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
     d1 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
     cmd = 0x58;
     bsp_i2c_write_raw(bus, addr, &cmd, 1);
     bsp_delay_ms(12);
+    cmd = 0x00;
+    bsp_i2c_write_raw(bus, addr, &cmd, 1);
     if (bsp_i2c_read_bytes(bus, addr, b, 3) != 3) return 0;
     d2 = ((long long)b[0] << 16) | ((long long)b[1] << 8) | b[2];
     dt = d2 - ((long long)c[5] << 8);
     temp = 2000LL + (dt * (long long)c[6]) / 8388608LL;
-    off = ((long long)c[2] << 16) + ((long long)c[4] * dt) / 128LL;
-    sens = ((long long)c[1] << 15) + ((long long)c[3] * dt) / 256LL;
+    if (strstr(md, "MS5607") != 0) {
+        off = ((long long)c[2] << 17) + ((long long)c[4] * dt) / 64LL;
+        sens = ((long long)c[1] << 16) + ((long long)c[3] * dt) / 128LL;
+    } else {
+        off = ((long long)c[2] << 16) + ((long long)c[4] * dt) / 128LL;
+        sens = ((long long)c[1] << 15) + ((long long)c[3] * dt) / 256LL;
+    }
     if (is_ms56 && temp < 2000LL) {
         long long t2, off2 = 0, sens2 = 0, d = temp - 2000LL;
         t2 = (dt * dt) >> 31;
@@ -7497,7 +7549,7 @@ static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
     if (addr <= 0 || addr == 0x76) addr = 0x60;
     id = bsp_gap_i2c_reg8(bus, addr, 0x0C);
     if (id != 0xC4) return 0;
-    bsp_gap_i2c_wreg(bus, addr, 0x26, 0xB9); /* ALT=1, OS=128, SBYB=1 */
+    bsp_gap_i2c_wreg(bus, addr, 0x26, 0x39); /* ALT=0 (barometer), OS=128, SBYB=1 */
     bsp_gap_i2c_wreg(bus, addr, 0x13, 0x07); /* PT_DATA_CFG */
     bsp_delay_ms(600);
     for (i = 0; i < 50; ++i) {
@@ -7507,11 +7559,11 @@ static int bsp_pressure_mpl3115_read(const char *bus, int addr, const char *ch)
     }
     if (st < 0 || !(st & 0x04)) return 0;
     if (bsp_i2c_read_reg_bytes(bus, addr, 0x01, d, 5) != 5) return 0;
-    rawp = ((long)d[0] << 16) | ((long)d[1] << 8) | d[2];
+    rawp = (((long)d[0] << 16) | ((long)d[1] << 8) | d[2]) >> 4;
     rawt = (short)((d[3] << 8) | d[4]);
     if (ch && strstr(ch, "raw")) return (int)rawp;
     if (ch && strstr(ch, "temp")) return (int)((rawt * 100L) / 256L);
-    return (int)(rawp * 25L); /* Pa * 100 */
+    return (int)(rawp * 25L); /* Pa * 100 (rawp is Q18.2 Pa) */
 }
 
 /* NXP MMA8451Q/MMA8452Q, 14-bit left-justified, +-2g, 100 Hz, 0.244 mg/LSB. */
@@ -7591,7 +7643,7 @@ static int bsp_gas_sgp30_read(const char *bus, int addr, const char *ch)
         bsp_delay_ms(15);
         inited = 1;
     }
-    w[0] = 0x02; w[1] = 0x08;
+    w[0] = 0x20; w[1] = 0x08;
     bsp_i2c_write_raw(bus, addr, w, 2);
     bsp_delay_ms(15);
     if (bsp_i2c_read_bytes(bus, addr, d, 6) != 6) return 0;
@@ -7633,16 +7685,11 @@ static int bsp_temp_ow_mys_x100(const char *pin, int offset_c, int read_cmd)
 {
     unsigned char sp[9];
     int raw, i, n;
-    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0;
+    if (!bsp_ds18b20_reset(pin)) return 0;
     bsp_ow_write_byte(pin, 0xCC);
     bsp_ow_write_byte(pin, 0x44);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(25);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0;
+    bsp_delay_ms(25);
+    if (!bsp_ds18b20_reset(pin)) return 0;
     bsp_ow_write_byte(pin, 0xCC);
     bsp_ow_write_byte(pin, (unsigned char)read_cmd);
     n = (read_cmd == 0xBC) ? 3 : 9;
@@ -8360,15 +8407,14 @@ static int bsp_th_aosong_i2c_x100(const char *bus, int addr, const char *ch)
     bsp_i2c_write_raw(bus, a, cmd, 3);
     for (tries = 0; tries < 8; ++tries) {
         bsp_delay_ms(15);
-        if (bsp_i2c_read_bytes(bus, a, d, 8) == 8) {
+        if (bsp_i2c_read_bytes(bus, a, d, 7) == 7) {
             if ((d[0] & 0x80) == 0) break;
         }
     }
     if (d[0] & 0x80) return 0;
-    if (bsp_crc8_31_ff(d, 7) != d[7]) return 0;
-    sr = ((unsigned)d[1] << 16) | ((unsigned)d[2] << 8) | d[3];
-    st = ((unsigned)d[4] << 16) | ((unsigned)d[5] << 8) | d[6];
-    sr &= 0xFFFFFu; st &= 0xFFFFFu;
+    if (bsp_crc8_31_ff(d, 6) != d[6]) return 0;
+    sr = ((unsigned)d[1] << 12) | ((unsigned)d[2] << 4) | ((unsigned)d[3] >> 4);
+    st = (((unsigned)d[3] & 0x0Fu) << 16) | ((unsigned)d[4] << 8) | (unsigned)d[5];
     if (want_h) return (int)((sr * 625u) / 65536u); /* %RH x100 = raw*10000/2^20 */
     return (int)((st * 625u) / 32768u) - 5000;       /* degC x100 = raw*20000/2^20 - 50C */
 }
@@ -8525,7 +8571,7 @@ static int bsp_imu_bma253_read_raw(const char *bus, int addr, const char *ch)
         bsp_gap_i2c_wreg(bus, a, 0x0F, 0x03); /* PMU_RANGE: +/-2g, 0.98mg/LSB */
         bsp_gap_i2c_wreg(bus, a, 0x11, 0x00); /* PMU_LPW: normal mode */
         bsp_delay_ms(50);
-        if (bsp_i2c_read_reg_bytes(bus, a, 0x82, d, 6) != 6) continue;
+        if (bsp_i2c_read_reg_bytes(bus, a, 0x02, d, 6) != 6) continue;
         ax = (int16_t)(((unsigned int)d[1] << 8) | d[0]) >> 4;
         ay = (int16_t)(((unsigned int)d[3] << 8) | d[2]) >> 4;
         az = (int16_t)(((unsigned int)d[5] << 8) | d[4]) >> 4;
@@ -8818,7 +8864,7 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
     if (!md) md = "";
     /* 2026-12-28 block16-fork-temp1: LMT85LP analog temperature (V=1569mV-8.20mV/C*T) */
     if (bsp_gap_has(md, "LMT85")) {
-        long lmt_mv = (long)bsp_adc_read(g_comp_bus, 0) * 3300 / 4095;
+        long lmt_mv = (long)bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 3300 / 4095;
         *out = (int)((1569L - lmt_mv) * 10000L / 820L);
         return 1;
     }
@@ -8928,14 +8974,14 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
         bsp_gap_has(md, "SGP30") || bsp_gap_has(md, "SGP5") || bsp_gap_has(md, "STC31") || (bsp_gap_has(md, "SY-") && !bsp_gap_has(md, "SY-US") && !bsp_gap_has(md, "SY-DP") && !bsp_gap_has(md, "SY-FRF"))) { *out = 0; return 1; }
     if (bsp_gap_has(md, "ZE08") || bsp_gap_has(md, "ZE03") || bsp_gap_has(md, "WZ-S") || bsp_gap_has(md, "HCHO") || bsp_gap_has(md, "ME3")) {
         int ppb = bsp_gas_ze08_read_ppb(g_comp_bus);
-        *out = ppb >= 0 ? ppb / 1000 : bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 5000 / 4095;
+        *out = ppb >= 0 ? ppb : bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 3300 / 4095;
         return 1;
     }
     if (bsp_gap_has(md, "TGS") || bsp_gap_has(md, "MQ-") || bsp_gap_has(md, "SGPC") || bsp_gap_has(md, "WSP")) {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
-        int rs = bsp_gas_tgs_rs_ohm(adc, 4095, 5000, 10000, 5000);
+        int rs = bsp_gas_tgs_rs_ohm(adc, 4095, 3300, 10000, 5000);
         if (strstr(ch, "raw")) *out = adc;
-        else if (strstr(ch, "voltage")) *out = adc * 5000 / 4095;
+        else if (strstr(ch, "voltage")) *out = adc * 3300 / 4095;
         else *out = rs > 0 ? bsp_gas_tgs_ppm_from_ratio(rs, 10000, 800, 100, 300, 1000) : adc;
         return 1;
     }
@@ -9397,8 +9443,6 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_RAIN:
     case BSP_COMP_ID_FLAME:
     case BSP_COMP_ID_SOUND:
-    case BSP_COMP_ID_VIBRATION:
-    case BSP_COMP_ID_TILT:
     case BSP_COMP_ID_DISSOLVED_OXYGEN:
     case BSP_COMP_ID_ORP:
         g_comp_cur->adc_ch = bsp_analog_adc_channel(g_comp_pin, address);
@@ -9422,6 +9466,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_INPUT_HID:
     case BSP_COMP_ID_IR:
     case BSP_COMP_ID_IR_SLOT:
+    case BSP_COMP_ID_VIBRATION:
+    case BSP_COMP_ID_TILT:
     case BSP_COMP_ID_WATER_FLOW:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_IN_PULLUP); break;
     case BSP_COMP_ID_SEVENSEG: {
@@ -9430,6 +9476,10 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
         for (bi = 12; bi < 16; ++bi) { char pb[8]; snprintf(pb, sizeof(pb), "PB%d", bi); bsp_gpio_init(pb, BSP_GPIO_OUT_PP); bsp_gpio_write(pb, 1); }
         break;
     }
+    case BSP_COMP_ID_ULTRASONIC:
+        bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
+        if (g_comp_cur->pin2[0]) bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_IN_PULLDOWN);
+        break;
     case BSP_COMP_ID_RELAY:
     case BSP_COMP_ID_LED:
     case BSP_COMP_ID_PWM_LED:
@@ -9437,9 +9487,8 @@ void bsp_component_init_model(int driver_id, const char *model, const char *pin,
     case BSP_COMP_ID_MOTOR:
     case BSP_COMP_ID_SERVO:
     case BSP_COMP_ID_STEPPER:
-    case BSP_COMP_ID_ULTRASONIC:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
-        if (g_comp_cur->pin2[0]) bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_IN_PULLDOWN);
+        if (g_comp_cur->pin2[0]) { bsp_gpio_init(g_comp_cur->pin2, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_cur->pin2, 0); }
         break;
     case BSP_COMP_ID_HEATER:
         bsp_gpio_init(g_comp_pin, BSP_GPIO_OUT_PP); bsp_gpio_write(g_comp_pin, 0);
@@ -9538,15 +9587,17 @@ static int bsp_hcsr04_measure_us(const char *trig, const char *echo)
 {
     uint32_t t0, cycles_per_us;
     if (!trig || !trig[0] || !echo || !echo[0]) return 0;
-    bsp_gpio_write(trig, 0);
-    bsp_delay_us_rough(2);
-    bsp_gpio_write(trig, 1);
-    bsp_delay_us_rough(10);
-    bsp_gpio_write(trig, 0);
     bsp_dwt_enable();
 #if defined(DWT) && defined(CoreDebug)
     cycles_per_us = SystemCoreClock / 1000000UL;
     if (cycles_per_us == 0) cycles_per_us = 1;
+    bsp_gpio_write(trig, 0);
+    t0 = DWT->CYCCNT;
+    while ((uint32_t)(DWT->CYCCNT - t0) < 2UL * cycles_per_us) {}
+    bsp_gpio_write(trig, 1);
+    t0 = DWT->CYCCNT;
+    while ((uint32_t)(DWT->CYCCNT - t0) < 12UL * cycles_per_us) {}
+    bsp_gpio_write(trig, 0);
     t0 = DWT->CYCCNT;
     while (!bsp_gpio_read(echo)) {
         if ((uint32_t)(DWT->CYCCNT - t0) > 20000UL * cycles_per_us) return 0;
@@ -9557,6 +9608,11 @@ static int bsp_hcsr04_measure_us(const char *trig, const char *echo)
     }
     return (int)((DWT->CYCCNT - t0) / cycles_per_us);
 #else
+    bsp_gpio_write(trig, 0);
+    bsp_delay_us_rough(2);
+    bsp_gpio_write(trig, 1);
+    bsp_delay_us_rough(10);
+    bsp_gpio_write(trig, 0);
     t0 = bsp_millis();
     while (!bsp_gpio_read(echo)) {
         if ((uint32_t)(bsp_millis() - t0) > 20u) return 0;
@@ -9615,11 +9671,10 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         return x10 >= 0 ? (x10 + 5) / 10 : (x10 - 5) / 10;
     }
     case BSP_COMP_ID_TH_I2C: {
-        int reg = strstr(md, "SHT") ? 0xF3 : (strstr(md, "AHT") ? 0xAC : (strstr(md, "Si70") ? 0xE0 : 0x00));
-        if (addr == 0) addr = strstr(md, "SHT") ? 0x44 : (strstr(md, "AHT") ? 0x38 : 0x40);
-        raw = bsp_i2c_read_reg(g_comp_bus, addr, reg);
-        if (strstr(ch, "humidity")) return (raw & 0xFF) * 100 / 255;
-        return ((raw & 0xFF) * 80 / 255) - 20;
+        int val = bsp_th_i2c_read_x100(g_comp_bus, addr, md, ch);
+        if (strstr(ch, "x100")) return val;
+        if (strstr(ch, "x10")) return val / 10;
+        return val / 100;
     }
     case BSP_COMP_ID_LIGHT_I2C: {
         int la = addr ? addr : 0x23;
@@ -9640,8 +9695,11 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     case BSP_COMP_ID_THERMOCOUPLE:
     case BSP_COMP_ID_SPI_FLASH:
     case BSP_COMP_ID_DAC_ADC: {
-        int hi = (int)bsp_spi_transfer(g_comp_bus, 0x00);
-        int lo = (int)bsp_spi_transfer(g_comp_bus, 0x00);
+        int hi, lo;
+        if (g_comp_pin[0]) bsp_gpio_write(g_comp_pin, 0);
+        hi = (int)bsp_spi_transfer(g_comp_bus, 0x00);
+        lo = (int)bsp_spi_transfer(g_comp_bus, 0x00);
+        if (g_comp_pin[0]) bsp_gpio_write(g_comp_pin, 1);
         raw = ((hi & 0xFF) << 8) | (lo & 0xFF);
         if (driver_id == BSP_COMP_ID_THERMOCOUPLE) return (raw >> 3) / 4;
         return raw;
@@ -9725,15 +9783,15 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
                    strstr(md, "空气质量") || strstr(md, "异味") || strstr(md, "air quality") || strstr(md, "Air Quality"))) {
             int vout = adc * 3300 / 4095;
             int ratio_x100;
+            int r0 = g_comp_cur->mq_r0 > 0 ? g_comp_cur->mq_r0 : 10000;
             if (vout < 50) vout = 50;
             if (vout > 4900) vout = 4900;
             {
                 long rs = 10000L * (5000L - vout) / vout;
-                int r0 = g_comp_cur->mq_r0 > 0 ? g_comp_cur->mq_r0 : 10000;
                 ratio_x100 = (int)(rs * 100L / r0);
             }
             if (strstr(ch, "ratio")) return ratio_x100;
-            if (strstr(ch, "rs")) return ratio_x100 * g_comp_cur->mq_r0 / 100;
+            if (strstr(ch, "rs")) return (int)((long)ratio_x100 * r0 / 100L);
             if (strstr(ch, "air") || strstr(ch, "odor") || strstr(ch, "quality")) {
                 return bsp_clamp((ratio_x100 - 100) * 100 / 500, 0, 100); /* 数值越高空气越清洁 */
             }
@@ -9792,9 +9850,16 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     case BSP_COMP_ID_TOF:
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x29, 0x00);
         return (raw & 0xFF) * 10;
-    case BSP_COMP_ID_IMU:
-        raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x68, strstr(ch, "gyro") ? 0x43 : 0x3B);
-        return (int)(int16_t)raw;
+    case BSP_COMP_ID_IMU: {
+        int ia = addr ? addr : 0x68;
+        unsigned char d2[2] = {0, 0};
+        int reg = strstr(ch, "gyro") ? 0x43 : 0x3B;
+        if (strstr(ch, "_y") || strcmp(ch, "y") == 0) reg += 2;
+        else if (strstr(ch, "_z") || strcmp(ch, "z") == 0) reg += 4;
+        bsp_i2c_write_reg(g_comp_bus, ia, 0x6B, 0x00); /* wake MPU6050 */
+        if (bsp_i2c_read_reg_bytes(g_comp_bus, ia, reg, d2, 2) != 2) return 0;
+        return (int)(int16_t)(((unsigned)d2[0] << 8) | d2[1]);
+    }
     case BSP_COMP_ID_POWER_I2C:
         raw = bsp_i2c_read_reg(g_comp_bus, addr ? addr : 0x40, strstr(ch, "current") ? 0x01 : (strstr(ch, "power") ? 0x03 : 0x02));
         return raw;
@@ -9816,10 +9881,9 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
     }
     case BSP_COMP_ID_PHOTO_LM393: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
-        if (strstr(ch, "state")) return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+        if (strstr(ch, "state")) return g_comp_cur->analog ? ((adc < g_comp_threshold) ? 1 : 0) : (bsp_gpio_read(g_comp_pin) ? 0 : 1);
         if (strstr(ch, "alarm")) return (adc < g_comp_threshold) ? 1 : 0;
-        if (strstr(ch, "lux")) return adc * 100 / 4095;
-        if (strstr(ch, "light")) return 100 - bsp_clamp(adc * 100 / 4095, 0, 100);
+        if (strstr(ch, "lux") || strstr(ch, "light")) return 100 - bsp_clamp(adc * 100 / 4095, 0, 100);
         return adc;
     }
     case BSP_COMP_ID_NTC: {
@@ -9856,7 +9920,7 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         if (strstr(ch, "raw")) return adc;
         if (strstr(ch, "voltage")) return adc * 3300 / 4095;
         if (strstr(ch, "state")) return (adc > g_comp_threshold) ? 1 : 0;
-        return 700 + (4095 - adc) * 700 / 4095;
+        return bsp_clamp(adc * 1400 / 4095, 0, 1400);
     }
     case BSP_COMP_ID_TDS: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
@@ -9910,9 +9974,9 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         return g_comp_cur->curtain_state;
     case BSP_COMP_ID_RAIN: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
-        if (strstr(ch, "state")) return bsp_gpio_read(g_comp_pin) ? 0 : 1;
+        if (strstr(ch, "state")) return g_comp_cur->analog ? ((adc < g_comp_threshold) ? 1 : 0) : (bsp_gpio_read(g_comp_pin) ? 0 : 1);
         if (strstr(ch, "raw")) return adc;
-        return bsp_clamp(adc * 100 / 4095, 0, 100);
+        return 100 - bsp_clamp(adc * 100 / 4095, 0, 100);
     }
     case BSP_COMP_ID_FLAME: {
         int adc = bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch);
@@ -9946,11 +10010,18 @@ int bsp_component_read_model(int driver_id, const char *model, const char *chann
         return bsp_gpio_read(g_comp_pin) ? 0 : 1;
     case BSP_COMP_ID_WATER_FLOW:
         if (strstr(ch, "pulses")) return (int)g_water_flow_pulses;
-        if (strstr(ch, "total")) return (int)g_water_flow_pulses * 1000 / 450;
+        if (strstr(ch, "total")) return (int)((unsigned long long)g_water_flow_pulses * 1000ULL / 450ULL);
         if (strstr(ch, "flow")) {
+            static unsigned last_pulses = 0;
             unsigned now = bsp_millis();
             unsigned dt = now - g_water_flow_last_ms;
-            if (dt > 0) return (int)(g_water_flow_pulses * 60000U / 450U / dt);
+            unsigned cur = g_water_flow_pulses;
+            unsigned dp = cur - last_pulses;
+            if (dt > 0) {
+                g_water_flow_last_ms = now;
+                last_pulses = cur;
+                return (int)((unsigned long long)dp * 60000ULL / 450ULL / dt);
+            }
             return 0;
         }
         return (int)g_water_flow_pulses;
@@ -10129,6 +10200,8 @@ void bsp_component_write_model(int driver_id, const char *model, const char *cha
         }
         break;
     case BSP_COMP_ID_BUZZER:
+        if (strcmp(val, "on") == 0 || strcmp(val, "ON") == 0) iv = 1;
+        if (strcmp(val, "off") == 0 || strcmp(val, "OFF") == 0) iv = 0;
         if (strstr(ch, "beep")) {
             bsp_gpio_write(g_comp_pin, 1);
             bsp_delay_ms((unsigned)(iv > 0 ? iv : 100));

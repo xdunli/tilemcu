@@ -197,7 +197,7 @@ void bsp_wave_start(const char *timer, const char *channel, const char *pin,
     if (bsp_soft_wave_period < 2) bsp_soft_wave_period = 2;
     bsp_soft_copy(bsp_soft_wave_timer, sizeof(bsp_soft_wave_timer), timer);
     bsp_soft_copy(bsp_soft_wave_channel, sizeof(bsp_soft_wave_channel), channel);
-    bsp_soft_wave_step = (uint32_t)(((uint64_t)(uint32_t)freq_hz << 32) / (uint32_t)carrier_hz);
+    bsp_soft_wave_step = (uint32_t)(((uint64_t)(uint32_t)freq_hz << 32) / 1000u);
     if (bsp_soft_wave_step == 0) bsp_soft_wave_step = 1;
     bsp_soft_wave_phase = bsp_soft_phase_from_deg(phase_deg);
     bsp_soft_wave_on = 1;
@@ -218,7 +218,7 @@ void bsp_wave_update(int freq_hz, int amp_pct, int bias_pct, int phase_deg)
     bsp_soft_wave_amp = amp_pct;
     bsp_soft_wave_bias = bias_pct;
     if (bsp_soft_wave_carrier > 0) {
-        bsp_soft_wave_step = (uint32_t)(((uint64_t)(uint32_t)freq_hz << 32) / (uint32_t)bsp_soft_wave_carrier);
+        bsp_soft_wave_step = (uint32_t)(((uint64_t)(uint32_t)freq_hz << 32) / 1000u);
         if (bsp_soft_wave_step == 0) bsp_soft_wave_step = 1;
     }
     if (bsp_soft_wave_on) {
@@ -275,15 +275,18 @@ void bsp_car_init(const char *pwm1, const char *pwm2, const char *pwm3, const ch
     bsp_soft_car_arr = 1000000 / hz;
     if (bsp_soft_car_arr < 1) bsp_soft_car_arr = 1;
     if (bsp_soft_car_arr > 65535) bsp_soft_car_arr = 65535;
-    for (i = 0; i < 4; ++i) {
-        bsp_soft_copy(bsp_soft_car_pwm[i], sizeof(bsp_soft_car_pwm[i]), pwms[i]);
-        bsp_soft_copy(bsp_soft_car_in1[i], sizeof(bsp_soft_car_in1[i]), in1s[i]);
-        bsp_soft_copy(bsp_soft_car_in2[i], sizeof(bsp_soft_car_in2[i]), in2s[i]);
-        bsp_gpio_init(bsp_soft_car_in1[i], BSP_GPIO_OUT_PP);
-        bsp_gpio_write(bsp_soft_car_in1[i], 0);
-        bsp_gpio_init(bsp_soft_car_in2[i], BSP_GPIO_OUT_PP);
-        bsp_gpio_write(bsp_soft_car_in2[i], 0);
-        bsp_hw_pwm_output(bsp_soft_car_pwm[i], "CH1", hz, 0);
+    {
+        static const char *const car_chs[4] = {"CH1", "CH2", "CH3", "CH4"};
+        for (i = 0; i < 4; ++i) {
+            bsp_soft_copy(bsp_soft_car_pwm[i], sizeof(bsp_soft_car_pwm[i]), pwms[i]);
+            bsp_soft_copy(bsp_soft_car_in1[i], sizeof(bsp_soft_car_in1[i]), in1s[i]);
+            bsp_soft_copy(bsp_soft_car_in2[i], sizeof(bsp_soft_car_in2[i]), in2s[i]);
+            bsp_gpio_init(bsp_soft_car_in1[i], BSP_GPIO_OUT_PP);
+            bsp_gpio_write(bsp_soft_car_in1[i], 0);
+            bsp_gpio_init(bsp_soft_car_in2[i], BSP_GPIO_OUT_PP);
+            bsp_gpio_write(bsp_soft_car_in2[i], 0);
+            bsp_pwm_output("TIM2", car_chs[i], bsp_soft_car_pwm[i], hz, 0);
+        }
     }
     bsp_soft_copy(bsp_soft_car_en, sizeof(bsp_soft_car_en), en);
     if (bsp_soft_car_en[0]) {
@@ -296,6 +299,7 @@ void bsp_car_init(const char *pwm1, const char *pwm2, const char *pwm3, const ch
 
 void bsp_car_set_motor(int motor, int speed)
 {
+    static const char *const car_chs[4] = {"CH1", "CH2", "CH3", "CH4"};
     int pwm;
     if (!bsp_soft_car_inited || motor < 0 || motor > 3) return;
     if (speed > 1000) speed = 1000;
@@ -303,7 +307,7 @@ void bsp_car_set_motor(int motor, int speed)
     if (speed == 0) {
         bsp_gpio_write(bsp_soft_car_in1[motor], 0);
         bsp_gpio_write(bsp_soft_car_in2[motor], 0);
-        bsp_hw_pwm_output(bsp_soft_car_pwm[motor], "CH1", 1000, 0);
+        bsp_pwm_output("TIM2", car_chs[motor], bsp_soft_car_pwm[motor], 1000, 0);
         return;
     }
     if (speed > 0) {
@@ -316,8 +320,8 @@ void bsp_car_set_motor(int motor, int speed)
         bsp_gpio_write(bsp_soft_car_in2[motor], 1);
     }
     if (pwm > bsp_soft_car_arr) pwm = bsp_soft_car_arr;
-    bsp_hw_pwm_output(bsp_soft_car_pwm[motor], "CH1", 1000,
-                      (int)((int64_t)pwm * 100 / bsp_soft_car_arr));
+    bsp_pwm_output("TIM2", car_chs[motor], bsp_soft_car_pwm[motor], 1000,
+                   (int)((int64_t)pwm * 100 / bsp_soft_car_arr));
 }
 
 void bsp_car_move(int action, int speed)

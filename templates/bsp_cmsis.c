@@ -35,12 +35,12 @@ extern void SystemClock_Config(void);
 
 static volatile uint32_t g_bsp_ticks;
 
-void SysTick_Handler(void)
+__WEAK void SysTick_Handler(void)
 {
     g_bsp_ticks++;
 }
 
-void SystemClock_Config(void)
+__WEAK void SystemClock_Config(void)
 {
     /* Board clock tree is configured through the vendor SystemInit(); users may
        override this weak hook with an explicit PLL/clock setup. */
@@ -250,13 +250,29 @@ void bsp_at_on_urc(const char *instance, const char *keyword, bsp_uart_rx_cb_t h
 
 int bsp_at_command(const char *instance, const char *cmd, const char *expect, int timeout_ms, char *resp, int resp_len)
 {
-    uint8_t rx[96];
+    uint8_t rx[128];
     int n = 0;
-    if (cmd) bsp_uart_send(instance, cmd);
-    bsp_delay_ms(timeout_ms > 0 && timeout_ms < 50 ? (unsigned)timeout_ms : 50U);
-    n = bsp_uart_recv(instance, rx, (int)sizeof(rx) - 1);
-    if (n < 0) n = 0;
-    rx[n] = '\0';
+    unsigned start, limit;
+    if (cmd && cmd[0]) {
+        size_t clen = strlen(cmd);
+        bsp_uart_send(instance, cmd);
+        if (cmd[clen - 1] != '\n') bsp_uart_send(instance, "\r\n");
+    }
+    start = bsp_millis();
+    limit = timeout_ms > 0 ? (unsigned)timeout_ms : 500U;
+    rx[0] = '\0';
+    while ((unsigned)(bsp_millis() - start) < limit) {
+        if (n < (int)sizeof(rx) - 1) {
+            int r = bsp_uart_recv(instance, rx + n, (int)sizeof(rx) - 1 - n);
+            if (r > 0) {
+                n += r;
+                rx[n] = '\0';
+                if (expect && expect[0] && strstr((const char *)rx, expect)) break;
+                if (strstr((const char *)rx, "ERROR") || strstr((const char *)rx, "FAIL")) break;
+            }
+        }
+        bsp_delay_ms(5U);
+    }
     if (resp && resp_len > 0) {
         int copy = n < resp_len - 1 ? n : resp_len - 1;
         memcpy(resp, rx, (size_t)copy);
@@ -297,14 +313,14 @@ int bsp_at_tcp_connect(const char *instance, const char *host, int port, int tim
     const char *a = "AT+CIPSTART=\"TCP\",\"";
     while (*a && p + 1 < sizeof(cmd)) cmd[p++] = *a++;
     if (host) while (*host && p + 4 < sizeof(cmd)) cmd[p++] = *host++;
-    if (p + 3 < sizeof(cmd)) { cmd[p++] = '"'; cmd[p++] = ','; cmd[p++] = '"'; }
+    if (p + 2 < sizeof(cmd)) { cmd[p++] = '"'; cmd[p++] = ','; }
     if (port == 0) { if (p + 1 < sizeof(cmd)) cmd[p++] = '0'; }
     else {
         char tmp[12]; int n = 0;
         while (port > 0 && n < 12) { tmp[n++] = (char)('0' + port % 10); port /= 10; }
         while (n > 0 && p + 1 < sizeof(cmd)) cmd[p++] = tmp[--n];
     }
-    if (p + 3 < sizeof(cmd)) { cmd[p++] = '"'; cmd[p++] = '\r'; cmd[p++] = '\n'; }
+    if (p + 2 < sizeof(cmd)) { cmd[p++] = '\r'; cmd[p++] = '\n'; }
     cmd[p] = '\0';
     return bsp_at_command(instance, cmd, "OK", timeout_ms, NULL, 0);
 }
@@ -579,6 +595,10 @@ static int bsp_pin_adc_channel(const char *pin)
         int ch = pin[2] - '0';
         return (ch >= 0 && ch <= 1) ? 8 + ch : 0;
     }
+    if (pin[1] == 'C' || pin[1] == 'c') {
+        int ch = pin[2] - '0';
+        return (ch >= 0 && ch <= 5) ? 10 + ch : 0;
+    }
     return 0;
 }
 
@@ -618,15 +638,43 @@ static unsigned char bsp_ow_crc8(const unsigned char *data, int len)
     return crc;
 }
 
+static void bsp_cmsis_delay_us(unsigned us)
+{
+    uint32_t mhz = SystemCoreClock / 1000000UL;
+    volatile uint32_t loops;
+    if (mhz < 1UL) mhz = 8UL;
+    loops = (us * mhz + 3UL) / 4UL;
+    if (loops < 1UL) loops = 1UL;
+    while (loops--) { }
+}
+
+static int bsp_ow_reset(const char *pin)
+{
+    int presence;
+    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
+    bsp_gpio_write(pin, 0);
+    bsp_cmsis_delay_us(500);
+    bsp_gpio_write(pin, 1);
+    bsp_cmsis_delay_us(70);
+    presence = (bsp_gpio_read(pin) == 0);
+    bsp_cmsis_delay_us(410);
+    return presence;
+}
+
 static void bsp_ow_write_byte(const char *pin, unsigned char v)
 {
     int b;
     for (b = 0; b < 8; ++b) {
         bsp_gpio_write(pin, 0);
-        bsp_delay_ms(0);
-        bsp_gpio_write(pin, (v >> b) & 1 ? 1 : 0);
-        bsp_delay_ms(0);
-        bsp_gpio_write(pin, 1);
+        if ((v >> b) & 1) {
+            bsp_cmsis_delay_us(4);
+            bsp_gpio_write(pin, 1);
+            bsp_cmsis_delay_us(60);
+        } else {
+            bsp_cmsis_delay_us(60);
+            bsp_gpio_write(pin, 1);
+            bsp_cmsis_delay_us(4);
+        }
     }
 }
 
@@ -636,9 +684,11 @@ static unsigned char bsp_ow_read_byte(const char *pin)
     int b;
     for (b = 0; b < 8; ++b) {
         bsp_gpio_write(pin, 0);
-        bsp_delay_ms(0);
+        bsp_cmsis_delay_us(2);
         bsp_gpio_write(pin, 1);
+        bsp_cmsis_delay_us(12);
         if (bsp_gpio_read(pin)) v |= (unsigned char)(1u << b);
+        bsp_cmsis_delay_us(50);
     }
     return v;
 }
@@ -649,16 +699,11 @@ static int bsp_ds18b20_read_x100(const char *pin)
     int raw, i;
     /* updated 2026-12-26: 1-Wire reset + presence, 0xCC/0x44 convert,
      * 0xBE read scratchpad + CRC, 12bit raw*0.0625C from DS18B20 datasheet */
-    bsp_gpio_init(pin, BSP_GPIO_OUT_OD);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0; /* no presence pulse */
+    if (!bsp_ow_reset(pin)) return 0; /* no presence pulse */
     bsp_ow_write_byte(pin, 0xCC);
     bsp_ow_write_byte(pin, 0x44);
     bsp_gpio_write(pin, 1); bsp_delay_ms(750);
-    bsp_gpio_write(pin, 0); bsp_delay_ms(1);
-    bsp_gpio_write(pin, 1); bsp_delay_ms(1);
-    if (bsp_gpio_read(pin)) return 0;
+    if (!bsp_ow_reset(pin)) return 0;
     bsp_ow_write_byte(pin, 0xCC);
     bsp_ow_write_byte(pin, 0xBE);
     for (i = 0; i < 9; ++i) sp[i] = bsp_ow_read_byte(pin);
@@ -3690,7 +3735,7 @@ static int bsp_gap_current_ma_from_md(const char *md, const char *ch)
 }
 
 /* ---- 2026-12-28 block1: community datasheet-verified drivers ----
- * Sources are recorded in D:\tilemcu-gap-catalog\reports\community_ports_block1_evidence.csv
+ * Sources are recorded in community_ports_block1_evidence.csv
  * (Bosch BMP3 SensorAPI, ST STMems/Linux st_pressure/lsm6dsx, TI OPT3001 Linux driver,
  *  Infineon TLV493D Linux driver, AKM AK09918 datasheet, ADXL345/KXTJ3/LIS2DH datasheets,
  *  Nyfea FHT30/FHTC3 + GXCAS GXHT30/GXHTC3/GXHT4x datasheets, Hi-Link LD2410 UART protocol).
@@ -5532,7 +5577,7 @@ static int bsp_gap_model_refine(const char *md, const char *ch, int *out)
     if (!md) md = "";
     /* 2026-12-28 block16-fork-temp1: LMT85LP analog temperature (V=1569mV-8.20mV/C*T) */
     if (bsp_gap_has(md, "LMT85")) {
-        long lmt_mv = (long)bsp_adc_read(g_comp_bus, 0) * 3300 / 4095;
+        long lmt_mv = (long)bsp_adc_read(g_comp_bus, g_comp_cur->adc_ch) * 3300 / 4095;
         *out = (int)((1569L - lmt_mv) * 10000L / 820L);
         return 1;
     }
