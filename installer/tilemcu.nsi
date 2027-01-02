@@ -4,10 +4,10 @@
 
 ; Optional defines supplied by build-installer.ps1
 !ifndef APP_VERSION
-  !define APP_VERSION "0.0.4"
+  !define APP_VERSION "0.0.5"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "0.0.4.0"
+  !define VI_VERSION "0.0.5.0"
 !endif
 !ifndef EST_SIZE_KB
   !define EST_SIZE_KB 64000

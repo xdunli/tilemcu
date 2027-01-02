@@ -58,6 +58,7 @@ typedef struct {
     const char *cs;
     int addr;
     int spi;
+    int sh1106;
     int i2c_speed;
     int i2c_mode;
     int width;
@@ -78,6 +79,7 @@ static oled_ctx_t *g_oled = &g_oled_ctx[0];
 #define g_oled_cs (g_oled->cs)
 #define g_oled_addr (g_oled->addr)
 #define g_oled_spi (g_oled->spi)
+#define g_oled_sh1106 (g_oled->sh1106)
 #define g_oled_i2c_speed (g_oled->i2c_speed)
 #define g_oled_i2c_mode (g_oled->i2c_mode)
 #define g_oled_width (g_oled->width)
@@ -100,6 +102,7 @@ void oled_instance_select(int slot)
         g_oled_cs = "";
         g_oled_addr = 0x3C;
         g_oled_spi = 0;
+        g_oled_sh1106 = 0;
         g_oled_i2c_speed = 0;
         g_oled_i2c_mode = 0;
         g_oled_width = OLED_FB_WIDTH;
@@ -144,8 +147,10 @@ static void oled_write_cmds(const unsigned char *cmds, int len)
     if (!cmds || len <= 0) return;
     oled_ensure();
     if (g_oled_spi) {
-        tile_spi_transfer(g_oled_bus, 0x00);
+        if (g_oled_miso && g_oled_miso[0]) tile_gpio_write(g_oled_miso, 0); /* DC=0: command */
+        if (g_oled_cs && g_oled_cs[0]) tile_gpio_write(g_oled_cs, 0);
         for (i = 0; i < len; ++i) tile_spi_transfer(g_oled_bus, cmds[i]);
+        if (g_oled_cs && g_oled_cs[0]) tile_gpio_write(g_oled_cs, 1);
     } else {
         tile_i2c_write_bytes(g_oled_bus, g_oled_addr, 0x00, cmds, len);
     }
@@ -157,8 +162,10 @@ static void oled_write_data(const unsigned char *data, int len)
     if (!data || len <= 0) return;
     oled_ensure();
     if (g_oled_spi) {
-        tile_spi_transfer(g_oled_bus, 0x40);
+        if (g_oled_miso && g_oled_miso[0]) tile_gpio_write(g_oled_miso, 1); /* DC=1: data */
+        if (g_oled_cs && g_oled_cs[0]) tile_gpio_write(g_oled_cs, 0);
         for (i = 0; i < len; ++i) tile_spi_transfer(g_oled_bus, data[i]);
+        if (g_oled_cs && g_oled_cs[0]) tile_gpio_write(g_oled_cs, 1);
     } else {
         tile_i2c_write_bytes(g_oled_bus, g_oled_addr, 0x40, data, len);
     }
@@ -192,7 +199,7 @@ static void oled_flush_pages(int first, int last)
     for (page = first; page <= last; ++page) {
         unsigned char cmds[3];
         cmds[0] = (unsigned char)(0xB0 | (page & 0x0F));
-        cmds[1] = 0x00;
+        cmds[1] = g_oled_sh1106 ? 0x02 : 0x00;
         cmds[2] = 0x10;
         oled_write_cmds(cmds, 3);
         oled_write_data(&g_oled_fb[page * OLED_FB_WIDTH], width);
@@ -254,18 +261,33 @@ void oled_init(const char *interface, const char *bus, const char *address, int 
     g_oled_i2c_speed = 0;
     mode = g_oled_i2c_mode;
     g_oled_i2c_mode = 0;
-    if (g_oled_spi) tile_spi_init(g_oled_bus, g_oled_sck, g_oled_mosi, g_oled_miso, g_oled_cs);
-    else {
+    if (g_oled_spi) {
+        tile_spi_init(g_oled_bus, g_oled_sck, g_oled_mosi, "", g_oled_cs);
+        if (g_oled_miso && g_oled_miso[0]) { tile_gpio_init(g_oled_miso, TILE_GPIO_OUT_PP); tile_gpio_write(g_oled_miso, 0); }
+        if (g_oled_cs && g_oled_cs[0]) { tile_gpio_init(g_oled_cs, TILE_GPIO_OUT_PP); tile_gpio_write(g_oled_cs, 1); }
+    } else {
         if (mode == 1 || mode == 2) tile_i2c_set_mode(g_oled_bus, mode);
         tile_i2c_init(g_oled_bus, speed, g_oled_scl, g_oled_sda);
     }
-    if (driver && strstr(driver, "SH1106")) {
-        oled_cmd(0xAE);
+    g_oled_sh1106 = (driver && strstr(driver, "SH1106")) ? 1 : 0;
+    if (g_oled_sh1106) {
+        static const unsigned char sh_seq[] = {
+            0xAE, 0x02, 0x10, 0x40, 0xB0, 0x81, 0xCF, 0xA1, 0xA6,
+            0xA8, 0x3F, 0xAD, 0x8B, 0x33, 0xC8, 0xD3, 0x00, 0xD5,
+            0x80, 0xD9, 0x1F, 0xDA, 0x12, 0xDB, 0x40
+        };
+        oled_write_cmds(sh_seq, (int)sizeof(sh_seq));
         oled_clear();
         oled_flush();
         oled_cmd(0xAF);
     } else {
-        oled_write_cmds(seq, (int)sizeof(seq));
+        unsigned char init_seq[sizeof(seq)];
+        memcpy(init_seq, seq, sizeof(seq));
+        if (g_oled_height == 32) {
+            init_seq[13] = 0x1F; /* MUX ratio = 32 */
+            init_seq[22] = 0x02; /* COM pins = sequential */
+        }
+        oled_write_cmds(init_seq, (int)sizeof(init_seq));
         oled_clear();
         oled_flush();
         oled_cmd(0xAF);

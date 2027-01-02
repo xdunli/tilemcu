@@ -422,11 +422,7 @@ func (a *App) mobileCodeTab(c *ui.Context, p palette, paths []string, byPath map
 			ui.Icon(c, remixIcon("code-s-line")).FontSize(12).TextColor(p.Text3).Shrink(0)
 			textT(c, fmt.Sprintf("%d 行 · 可选中复制", lineCount)).FontSize(10).TextColor(p.Text3).Grow(1).SingleLine()
 		})
-		ui.ScrollBoth(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).Padding(8, 10, 16, 10).Gap(0).Children(func() {
-				codePreviewView(c, p, content, a.genFile, 1200)
-			})
-		})
+		codePreviewList(c.Key("mobile-code-preview:"+a.genFile), &a.codePreviewListState, p, content, a.genFile, 1200)
 	})
 }
 

@@ -134,7 +134,11 @@ func (a *App) rightPanelBottomPane(c *ui.Context, p palette, showVars, showPins 
 	active := a.effectiveRightPanelBottomTab(showVars, showPins)
 	varCount := 0
 	if a.proj != nil {
-		a.proj.NormalizeVariables()
+		if a.varsNormProj != a.proj || a.varsNormRev != a.projectRev {
+			a.proj.NormalizeVariables()
+			a.varsNormProj = a.proj
+			a.varsNormRev = a.projectRev
+		}
 		varCount = len(a.proj.Variables)
 	}
 	pinCount := 0
@@ -156,13 +160,13 @@ func (a *App) rightPanelBottomPane(c *ui.Context, p palette, showVars, showPins 
 			paneKey = "right-panel-bottom-pins"
 		}
 		motionPane(c, paneKey, func() {
+			if active == rightPanelTabPins {
+				a.pinUsageVirtualList(c, p)
+				return
+			}
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(10).Gap(8).Children(func() {
-					if active == rightPanelTabPins {
-						a.pinUsageList(c, p)
-					} else {
-						a.variableSectionBody(c, p)
-					}
+					a.variableSectionBody(c, p)
 				})
 			})
 		})
@@ -194,8 +198,8 @@ func (a *App) rightPanelBottomTabButton(c *ui.Context, p palette, tab int, iconN
 			activeBg = p.Surface3
 		}
 		btn = btn.Background(activeBg).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.18))
-	} else if btn.Hovered() {
-		btn = btn.Background(p.Hover)
+	} else {
+		hoverBg(btn, p.Hover, 7)
 	}
 	if btn.Clicked() {
 		a.rightPanelBottomTab = tab

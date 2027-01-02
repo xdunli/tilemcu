@@ -214,7 +214,7 @@ static int tile_keypad_read_raw(const tile_keypad_state_t *p)
     int r, c, i, key = 0;
     int inactive = p->active_high ? 0 : 1;
     int active = p->active_high ? 1 : 0;
-    unsigned spin;
+    volatile unsigned spin;
     for (r = 0; r < (int)p->rows; r++) {
         for (i = 0; i < (int)p->rows; i++) tile_gpio_write(p->row_pins[i], inactive);
         tile_gpio_write(p->row_pins[r], active);

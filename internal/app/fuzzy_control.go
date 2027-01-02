@@ -239,8 +239,8 @@ func (g *genCtx) emitFuzzyControlBlock(b *Block, pad string) string {
 		fmt.Fprintf(&sb, "%s    static unsigned relay_last_%s = 0;\n", pad, id)
 		fmt.Fprintf(&sb, "%s    unsigned relay_now_%s = tile_millis();\n", pad, id)
 		fmt.Fprintf(&sb, "%s    float relay_in_%s = (float)(%s);\n", pad, id, inExpr)
-		fmt.Fprintf(&sb, "%s    if (!relay_init_%s) { tile_gpio_init(%s, TILE_GPIO_OUT_PP); tile_gpio_write(%s, %d); relay_init_%s = 1; relay_last_%s = relay_now_%s; }\n",
-			pad, id, pinLit, pinLit, offLevel, id, id, id)
+		fmt.Fprintf(&sb, "%s    if (!relay_init_%s) { tile_gpio_write(%s, %d); tile_gpio_init(%s, TILE_GPIO_OUT_PP); tile_gpio_write(%s, %d); relay_init_%s = 1; relay_last_%s = relay_now_%s; }\n",
+			pad, id, pinLit, offLevel, pinLit, pinLit, offLevel, id, id, id)
 		fmt.Fprintf(&sb, "%s    if (!relay_state_%s && relay_in_%s >= (float)(%s)) {\n", pad, id, id, onTh)
 		fmt.Fprintf(&sb, "%s        if ((unsigned)(relay_now_%s - relay_last_%s) >= %dU) { relay_state_%s = 1; relay_last_%s = relay_now_%s; tile_gpio_write(%s, %d); }\n",
 			pad, id, id, minMs, id, id, id, pinLit, onLevel)

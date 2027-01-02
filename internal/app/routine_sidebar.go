@@ -261,8 +261,8 @@ func (a *App) routinePinButton(c *ui.Context, p palette, r *Routine) {
 		Shrink(0).Tooltip(tip)
 	if r.Pinned {
 		btn = btn.Background(p.WarnSoft)
-	} else if btn.Hovered() {
-		btn = btn.Background(p.Hover)
+	} else {
+		hoverBg(btn, p.Hover, 14)
 	}
 	if btn.Clicked() {
 		a.toggleRoutinePinned(r.ID)
